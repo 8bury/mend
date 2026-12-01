@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/mend-core", "crates/mend-cli", "crates/mend-app", "crates/no-comments"]
+default-members = ["crates/mend-core", "crates/mend-cli", "crates/no-comments"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+mend-core = { path = "crates/mend-core" }
+harper-core = "3.2.0"
+clap = { version = "4", features = ["derive"] }
+
+rune = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+
+[profile.dev.package."*"]
+opt-level = 2

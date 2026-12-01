@@ -1,0 +1,10 @@
+[package]
+name = "no-comments"
+description = "Fails when the workspace's Rust, TOML or YAML files contain comments."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+ra-ap-rustc_lexer = "0.186.0"

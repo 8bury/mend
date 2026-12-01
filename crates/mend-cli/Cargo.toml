@@ -1,0 +1,14 @@
+[package]
+name = "mend-cli"
+description = "The `mend` command: check or fix English text from a file or stdin."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mend"
+path = "src/main.rs"
+
+[dependencies]
+mend-core = { workspace = true }
+clap = { workspace = true }

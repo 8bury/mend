@@ -1,0 +1,9 @@
+[package]
+name = "mend-core"
+description = "Mend's checking engine: Harper lints turned into byte-ranged issues and safe fixes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+harper-core = { workspace = true }
