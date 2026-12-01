@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mend
+Comment=Local English spelling and grammar checking
+Exec=mend-app
+Icon=accessories-text-editor
+Terminal=false
+Categories=Utility;TextTools;
+StartupNotify=false
+StartupWMClass=app.mend

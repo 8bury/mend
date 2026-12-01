@@ -1,0 +1,28 @@
+[package]
+name = "mend-input"
+description = "Reads the selected text in the focused app and pastes a replacement over it, restoring the clipboard."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true }
+objc2-foundation = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dirs = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+wayland-client = { workspace = true }
+wayland-protocols = { workspace = true }
+wayland-protocols-wlr = { workspace = true }
+x11-clipboard = { workspace = true }
+x11rb = { workspace = true }
+xkbcommon = { workspace = true }
+zbus = { workspace = true }

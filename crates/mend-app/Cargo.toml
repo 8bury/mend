@@ -1,14 +1,30 @@
 [package]
 name = "mend-app"
-description = "Mend's desktop app. For now a playground: type, see Harper's issues underlined, apply fixes."
+description = "Mend's desktop app: the tray, the global shortcut, the review popup overlay and the checker playground."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "mend-app"
+
+[lib]
+name = "mend_app"
+path = "src/lib.rs"
 
 [[bin]]
 name = "mend-app"
 path = "src/main.rs"
 
+[[bin]]
+name = "popup-preview"
+path = "src/bin/popup-preview.rs"
+
+[[bin]]
+name = "overlay-preview"
+path = "src/bin/overlay-preview.rs"
+
 [dependencies]
 mend-core = { workspace = true }
+mend-input = { workspace = true }
 rune = { workspace = true, default-features = true }
+rune-kit = { workspace = true }
+rune-theme-opencode = { workspace = true }

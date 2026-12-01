@@ -14,15 +14,18 @@ shortcut and in-place replacement come next.
   casual tone, built-in dev tool and slang word lists, the user's own words, and the Brazilian
   English rule pack in `rules/` (Weir) and `src/rules/` (Rust).
 - `crates/mend-cli`: the `mend` command.
-- `crates/mend-app`: the desktop app, built with [Rune](https://github.com/anomalyco/rune). For
-  now a playground: type, see issues underlined, press a suggestion to apply it.
+- `crates/mend-app`: the desktop app, built with [Rune](https://github.com/anomalyco/rune). It runs
+  in the background with a tray icon. Select text in any app, press the shortcut, review the
+  popup, and Enter pastes the fix. The tray's "Try Mend" opens a playground window.
+- `crates/mend-input`: reads the selected text in the focused app and pastes over it, restoring
+  the clipboard, on Linux (Wayland and X11), macOS and Windows. Adapted from Hex.
 
 ## Use it
 
 ```sh
 cargo gc run -p mend-cli -- check notes.md --format markdown
 echo "This is an test." | cargo gc run -p mend-cli -- fix     # This is a test.
-cargo gc run -p mend-app                                         # the playground window
+cargo gc run -p mend-app                                         # the background app (tray + shortcut)
 cargo gc run -p mend-app -- --snap mend.png                     # render it headless
 ```
 
@@ -44,6 +47,17 @@ mend words remove Pedrinho
 ```sh
 wl-paste --primary | mend fix | wl-copy && wtype -M ctrl v -m ctrl
 ```
+
+## Shortcut
+
+The shortcut is Ctrl+Alt+M (Ctrl+Option+M on macOS). On GNOME and KDE the desktop asks once to
+allow it. On Hyprland, bind it yourself in `hyprland.conf`:
+
+```
+bind = CTRL ALT, M, global, app.mend:check-selection
+```
+
+`hyprctl globalshortcuts` lists the exact name while Mend runs.
 
 ## Rune pin
 

@@ -1,0 +1,316 @@
+use std::collections::{HashMap, VecDeque};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use zbus::MatchRule;
+use zbus::blocking::{Connection, MessageIterator};
+use zbus::message;
+use zbus::zvariant::OwnedObjectPath;
+use zbus::zvariant::{OwnedValue, Type};
+
+use crate::Error;
+
+const DESKTOP: &str = "org.freedesktop.portal.Desktop";
+const DESKTOP_PATH: &str = "/org/freedesktop/portal/desktop";
+const REQUEST: &str = "org.freedesktop.portal.Request";
+const SESSION: &str = "org.freedesktop.portal.Session";
+
+const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
+const KEYBOARD: u32 = 1;
+const PERSIST_UNTIL_REVOKED: u32 = 2;
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
+const WAIT_POLL: Duration = Duration::from_millis(50);
+
+pub(crate) type Results = HashMap<String, OwnedValue>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Event {
+    Closed,
+}
+
+enum Signal {
+    Session(String, Event),
+    Response(String, u32, Results),
+}
+
+fn parse(message: &zbus::Message) -> Option<Signal> {
+    let header = message.header();
+    let path = header.path()?.to_string();
+    let body = message.body();
+    match (header.interface()?.as_str(), header.member()?.as_str()) {
+        (SESSION, "Closed") => Some(Signal::Session(path, Event::Closed)),
+        (REQUEST, "Response") => {
+            let (code, results): (u32, Results) = body.deserialize().ok()?;
+            Some(Signal::Response(path, code, results))
+        }
+        _ => None,
+    }
+}
+
+fn unknown(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::MethodError(name, _, _) => name
+            .as_str()
+            .starts_with("org.freedesktop.DBus.Error.Unknown"),
+        _ => false,
+    }
+}
+
+pub(crate) fn offers(interface: &str) -> bool {
+    let Ok(connection) = Connection::session() else {
+        return false;
+    };
+    let property = (interface, "version");
+    connection
+        .call_method(
+            Some(DESKTOP),
+            DESKTOP_PATH,
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &property,
+        )
+        .is_ok()
+}
+
+pub(crate) struct PortalBus {
+    connection: Connection,
+    signals: Receiver<Signal>,
+    pending: VecDeque<(String, Event)>,
+    sender: String,
+    next_token: u32,
+    interface: &'static str,
+    pub(crate) version: u32,
+}
+
+impl PortalBus {
+    pub(crate) fn open(interface: &'static str) -> Result<Option<Self>, Error> {
+        let Ok(connection) = Connection::session() else {
+            return Ok(None);
+        };
+        let Some(sender) = connection
+            .unique_name()
+            .map(|name| name.trim_start_matches(':').replace('.', "_"))
+        else {
+            return Ok(None);
+        };
+        let (signals, received) = channel();
+        let (ready, opened) = channel();
+        let pumping = connection.clone();
+        let spawned = thread::Builder::new()
+            .name("mend-portal-signals".into())
+            .spawn(move || {
+                let Ok(builder) = MatchRule::builder()
+                    .msg_type(message::Type::Signal)
+                    .path_namespace(DESKTOP_PATH)
+                else {
+                    let _ = ready.send(false);
+                    return;
+                };
+                let Ok(mut messages) =
+                    MessageIterator::for_match_rule(builder.build(), &pumping, None)
+                else {
+                    let _ = ready.send(false);
+                    return;
+                };
+                if ready.send(true).is_err() {
+                    return;
+                }
+                for message in &mut messages {
+                    let Ok(message) = message else { break };
+                    if let Some(signal) = parse(&message)
+                        && signals.send(signal).is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .map_err(|error| Error::Failed(format!("could not watch the portal: {error}")))?;
+        if opened.recv_timeout(OPEN_TIMEOUT) != Ok(true) {
+            drop(spawned);
+            return Ok(None);
+        }
+        let mut bus = Self {
+            connection,
+            signals: received,
+            pending: VecDeque::new(),
+            sender,
+            next_token: 0,
+            interface,
+            version: 0,
+        };
+        match bus.call::<_, OwnedValue>(
+            DESKTOP_PATH,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            &(interface, "version"),
+        ) {
+            Ok(version) => bus.version = u32::try_from(&version).unwrap_or(1),
+            Err(_) => return Ok(None),
+        }
+        Ok(Some(bus))
+    }
+
+    pub(crate) fn call<B, R>(
+        &self,
+        path: &str,
+        interface: &str,
+        method: &str,
+        body: &B,
+    ) -> zbus::Result<R>
+    where
+        B: serde::Serialize + Type,
+        R: for<'d> serde::Deserialize<'d> + Type,
+    {
+        let reply =
+            self.connection
+                .call_method(Some(DESKTOP), path, Some(interface), method, body)?;
+        reply.body().deserialize()
+    }
+
+    pub(crate) fn call_portal<B>(&self, method: &str, body: &B) -> Result<(), Error>
+    where
+        B: serde::Serialize + Type,
+    {
+        self.call::<_, ()>(DESKTOP_PATH, self.interface, method, body)
+            .map_err(|error| {
+                Error::Failed(format!(
+                    "the {} portal refused {method}: {error}",
+                    self.interface
+                ))
+            })
+    }
+
+    fn token(&mut self) -> String {
+        self.next_token += 1;
+        format!("mend{}_{}", std::process::id(), self.next_token)
+    }
+
+    fn request<B>(
+        &mut self,
+        method: &str,
+        body: impl FnOnce(&str) -> B,
+        timeout: Duration,
+    ) -> Result<Results, Error>
+    where
+        B: serde::Serialize + Type,
+    {
+        let token = self.token();
+        let path = format!("{DESKTOP_PATH}/request/{}/{token}", self.sender);
+        let interface = self.interface;
+        if let Err(error) =
+            self.call::<_, OwnedObjectPath>(DESKTOP_PATH, interface, method, &body(&token))
+        {
+            return Err(Error::Failed(format!(
+                "the {interface} portal refused {method}: {error}"
+            )));
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.signals.recv_timeout(WAIT_POLL) {
+                Ok(Signal::Response(answered, code, results)) if answered == path => {
+                    return match code {
+                        0 => Ok(results),
+                        1 => Err(Error::Failed(format!(
+                            "the {interface} request {method} was dismissed"
+                        ))),
+                        _ => Err(Error::Failed(format!(
+                            "the {interface} portal could not complete {method}"
+                        ))),
+                    };
+                }
+                Ok(Signal::Session(session, event)) => self.pending.push_back((session, event)),
+                Ok(Signal::Response(..)) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(Error::Failed("the portal connection closed".into()));
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::Failed(format!(
+                    "the {interface} portal did not answer {method}"
+                )));
+            }
+        }
+    }
+
+    pub(crate) fn create_session(&mut self) -> Result<OwnedObjectPath, Error> {
+        let session_token = self.token();
+        let results = self.request(
+            "CreateSession",
+            |token| {
+                HashMap::from([
+                    ("handle_token", token.to_owned()),
+                    ("session_handle_token", session_token.clone()),
+                ])
+            },
+            RESPONSE_TIMEOUT,
+        )?;
+        results
+            .get("session_handle")
+            .and_then(|handle| <&str>::try_from(handle).ok())
+            .and_then(|handle| OwnedObjectPath::try_from(handle.to_owned()).ok())
+            .ok_or_else(|| {
+                Error::Failed(format!("the {} portal returned no session", self.interface))
+            })
+    }
+
+    pub(crate) fn select_devices(
+        &mut self,
+        session: &OwnedObjectPath,
+        restore: Option<&str>,
+    ) -> Result<(), Error> {
+        let persists = self.version >= 2;
+        self.request(
+            "SelectDevices",
+            |token| {
+                let mut options: HashMap<&str, zbus::zvariant::Value<'_>> =
+                    HashMap::from([("handle_token", token.to_owned().into())]);
+                options.insert("types", KEYBOARD.into());
+                if persists {
+                    options.insert("persist_mode", PERSIST_UNTIL_REVOKED.into());
+                }
+                if let Some(restore) = restore {
+                    options.insert("restore_token", restore.into());
+                }
+                (session.clone(), options)
+            },
+            RESPONSE_TIMEOUT,
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn start(&mut self, session: &OwnedObjectPath) -> Result<Results, Error> {
+        self.request(
+            "Start",
+            |token| {
+                (
+                    session.clone(),
+                    String::new(),
+                    HashMap::from([("handle_token", token.to_owned())]),
+                )
+            },
+            RESPONSE_TIMEOUT,
+        )
+    }
+
+    pub(crate) fn close_session(&self, session: &str) {
+        match self.call::<_, ()>(session, SESSION, "Close", &()) {
+            Ok(()) => {}
+            Err(error) if unknown(&error) => {}
+            Err(_) => {}
+        }
+    }
+
+    pub(crate) fn events(&mut self) -> Vec<(String, Event)> {
+        let mut queued = std::mem::take(&mut self.pending);
+        queued.extend(self.signals.try_iter().filter_map(session_event));
+        queued.into()
+    }
+}
+
+fn session_event(signal: Signal) -> Option<(String, Event)> {
+    match signal {
+        Signal::Session(session, event) => Some((session, event)),
+        Signal::Response(..) => None,
+    }
+}

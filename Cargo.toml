@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/mend-core", "crates/mend-cli", "crates/mend-app", "crates/no-comments"]
-default-members = ["crates/mend-core", "crates/mend-cli", "crates/no-comments"]
+members = ["crates/mend-core", "crates/mend-cli", "crates/mend-app", "crates/mend-input", "crates/no-comments"]
+default-members = ["crates/mend-core", "crates/mend-cli", "crates/mend-input", "crates/no-comments"]
 
 [workspace.package]
 version = "0.0.1"
@@ -10,11 +10,35 @@ license = "MIT"
 
 [workspace.dependencies]
 mend-core = { path = "crates/mend-core" }
+mend-input = { path = "crates/mend-input" }
 harper-core = "3.2.0"
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+objc2 = "0.6.4"
+objc2-app-kit = { version = "0.3.2", features = ["NSPasteboard", "NSPasteboardItem", "NSRunningApplication", "NSWorkspace"] }
+objc2-foundation = "0.3.2"
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+x11-clipboard = "0.9"
+x11rb = { version = "0.13", features = ["xfixes", "xtest"] }
+xkbcommon = { version = "0.9", default-features = false }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
 
 rune = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
 
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
