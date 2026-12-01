@@ -17,7 +17,7 @@ text look non-native, and leave the writer's casual voice alone.
 4. **Brazilian English rule pack.** Harper catches native speakers' slips, not Portuguese
    speakers' patterns. Rules, written in Harper's Weir language with tests, for: "I have 25
    years", "the people is", "make a question", "search a job", "everybody are", tense after
-   time words ("yesterday I go"), and false friends (util, pretend, assist, push).
+   time words ("yesterday I go"), and false friends (util, pretend, assist).
 5. **Settings with Hex's look,** using the same `rune-theme-opencode` theme: shortcut,
    exceptions, Casual or Formal, US or UK English, launch at login.
 6. **Local only.** Nothing goes over the network.
@@ -41,10 +41,21 @@ Built new for Mend:
   overlay itself never takes the keyboard
 - reading the selection: simulated Copy with clipboard restore, and the primary selection on Linux
 
+## v1.1: Deep check
+
+An optional local model for what rules cannot catch. Off by default: Mend without it stays small
+and instant, and turning it on downloads the model, as Hex's model picker does.
+
+- The popup opens at once with Harper and the rule pack; the model's suggestions arrive after it,
+  marked as suggestions, and Enter still confirms
+- Runs on llama.cpp with a small GGUF model (Qwen3 1.7B, Gemma 3 1B, or a correction-only model
+  such as CoEdIT), picked after benchmarking on a low-end laptop
+- A model answer that changes too much of the text is dropped, so it never rewrites the writer's
+  style
+
 ## Later
 
 - Rules written by agents: an agent writes a Weir rule with its tests, and Mend enables it only
   when they pass
-- An optional local LLM pass for what rules cannot catch
 - Behavior per app or website
 - History of corrections

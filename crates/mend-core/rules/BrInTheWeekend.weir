@@ -1,0 +1,19 @@
+expr main <(in the weekend), in>
+
+let message "In English you say `on the weekend`, not `in the weekend`."
+let description "Changes `in the weekend` to `on the weekend`."
+let kind "Usage"
+let becomes "on"
+
+test "I will rest in the weekend." "I will rest on the weekend."
+test "We met in the weekend to plan the sprint." "We met on the weekend to plan the sprint."
+test "See you in the weekend." "See you on the weekend."
+test "What did you do in the weekend?" "What did you do on the weekend?"
+test "The deploy happened in the weekend." "The deploy happened on the weekend."
+
+allows "I rest on the weekend."
+allows "See you at the weekend."
+allows "We met in a weekend workshop."
+allows "The bug appeared on the weekend build."
+allows "In the weekends I turn off notifications."
+allows "I sleep in on the weekend."

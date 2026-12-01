@@ -1,0 +1,26 @@
+expr degrees [very, so, really, super, more, quite, too, pretty]
+expr linking [is, are, was, were, be, being, seems, looks, feels]
+expr before [@degrees, @linking]
+expr code [code, stuff, module, modules, package, packages, crate, crates, library, libraries, folder, folders, function, functions, script, scripts, helper, helpers, file, files, tool, tools, directory, test, tests, command, commands]
+
+expr main [<(@before util !@code), util>, <(@before util.), util>, <(@before util,), util>, <(@before util?), util>]
+
+let message "`util` is not an English adjective: say `useful`."
+let description "Flags `util` used as an adjective after degree words and linking verbs, where English wants `useful`."
+let kind "WordChoice"
+let becomes "useful"
+
+test "This helper is very util." "This helper is very useful."
+test "That library is really util for parsing configs." "That library is really useful for parsing configs."
+test "The new endpoint is more util than I expected." "The new endpoint is more useful than I expected."
+test "This cache feels util in practice." "This cache feels useful in practice."
+test "The cache is so util during builds." "The cache is so useful during builds."
+test "Your notes were util for the review." "Your notes were useful for the review."
+
+allows "Open the util module first."
+allows "Add a util function for parsing dates."
+allows "The utils folder holds the shared helpers."
+allows "We moved util into its own crate."
+allows "Run the util script before the tests."
+allows "This is util code."
+allows "A small util keeps the handler readable."

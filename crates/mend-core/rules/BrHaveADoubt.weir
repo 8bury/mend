@@ -1,0 +1,20 @@
+expr verbs [have, has, had, having]
+
+expr main <(@verbs a doubt), (a doubt)>
+
+let message "When you want to know something, English asks `a question`, not `a doubt`."
+let description "Suggests `a question` instead of `a doubt` after `have`, since `doubt` means disbelief in English."
+let kind "WordChoice"
+let becomes ["a question", "a quick question"]
+
+test "I have a doubt about the API." "I have a question about the API."
+test "She has a doubt about the migration." "She has a question about the migration."
+test "Can I have a doubt here?" "Can I have a question here?"
+test "He had a doubt during the standup." "He had a question during the standup."
+
+allows "I have doubts about this plan."
+allows "No doubt it works."
+allows "There is a doubt about the timeline."
+allows "I have no doubt that it ships today."
+allows "Doubt is normal during a reorg."
+allows "We doubted the estimate."

@@ -1,0 +1,23 @@
+expr verbs [explain, explains, explained, explaining]
+expr objects [me, us, him, her, them]
+expr things [the, a, an, this, that, these, those, my, your, his, our, their, how, why, what, where, when, which, it]
+
+expr main <(@verbs @objects @things), ( )>
+
+let message "English puts the listener after `to`: `explain to me how it works`."
+let description "Adds the missing `to` before the person you explain something to."
+let kind "Grammar"
+let becomes " to "
+
+test "Can you explain me how this works?" "Can you explain to me how this works?"
+test "She explained us the whole process." "She explained to us the whole process."
+test "Let me explain her the difference." "Let me explain to her the difference."
+test "The docs explain them the setup steps." "The docs explain to them the setup steps."
+test "I will explain him why the build failed." "I will explain to him why the build failed."
+
+allows "Can you explain them to me?"
+allows "The docs explain them well."
+allows "Please explain the rules to us."
+allows "I already explained this to her."
+allows "He explained what happened."
+allows "Let me explain it in the ticket."

@@ -1,0 +1,24 @@
+expr verbs [search, searches, searched, searching, look, looks, looked, looking]
+expr dets [a, an, the, my, our, your, new]
+expr nouns [job, jobs, work, house, apartment, place, places, flat, new]
+
+expr main <(@verbs @dets @nouns), ( )>
+
+let message "English looks `for` something: `I am looking for a job`."
+let description "Adds the missing `for` after `look` or `search` when the thing you want follows."
+let kind "Usage"
+let becomes " for "
+
+test "I am searching a job in backend." "I am searching for a job in backend."
+test "She is looking a new apartment." "She is looking for a new apartment."
+test "We looked the place yesterday." "We looked for the place yesterday."
+test "He searches a job on every board." "He searches for a job on every board."
+test "They were looking the house all week." "They were looking for the house all week."
+
+allows "I am looking for a job in backend."
+allows "We searched the logs for errors."
+allows "She is looking at the pull request."
+allows "Search the index for the term."
+allows "He searched a database dump."
+allows "I look forward to the review."
+allows "The team is looking into it."

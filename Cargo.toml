@@ -12,6 +12,7 @@ license = "MIT"
 mend-core = { path = "crates/mend-core" }
 harper-core = "3.2.0"
 clap = { version = "4", features = ["derive"] }
+dirs = "6"
 
 rune = { git = "https://github.com/anomalyco/rune", rev = "c52eab5944f33fda2f959c0be4237c4e6202b565" }
 

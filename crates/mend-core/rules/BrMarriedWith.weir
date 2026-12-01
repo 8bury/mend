@@ -1,0 +1,26 @@
+expr verbs [married, marry, marries, marrying]
+expr dets [a, an, the, my, his, her, their, your, our, this, that]
+expr people [woman, man, girl, boy, guy, lady, person, wife, husband, partner, fiance, fiancee, brazilian, american, italian, portuguese, engineer, doctor, teacher, student, lawyer, nurse, friend, friends, cousin, brother, sister, colleague, colleagues, neighbor, neighbour, partners]
+
+expr main <([(@verbs with @dets @people), (@verbs with @dets ADJ @people), (@verbs with @dets PROPN @people)]), with>
+
+let message "In English you are `married to` someone, not `married with` them."
+let description "Changes `married with` to `married to` when a person follows."
+let kind "Grammar"
+let becomes "to"
+
+test "She is married with a Brazilian engineer." "She is married to a Brazilian engineer."
+test "He is married with my cousin." "He is married to my cousin."
+test "I am married with the woman I love." "I am married to the woman I love."
+test "They got married with their partners." "They got married to their partners."
+test "My sister is married with an Italian doctor." "My sister is married to an Italian doctor."
+test "She is married with a German engineer." "She is married to a German engineer."
+test "He is married with a brilliant nurse." "He is married to a brilliant nurse."
+
+allows "He is married with three kids."
+allows "They are married with children."
+allows "She is married to a teacher."
+allows "I traveled with my wife."
+allows "He married with a small ceremony."
+allows "The couple is married with the consent of both families."
+allows "They are married with a registry office next door."

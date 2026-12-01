@@ -10,7 +10,9 @@ shortcut and in-place replacement come next.
 ## Layout
 
 - `crates/mend-core`: the engine. Wraps Harper and returns issues with UTF-8 byte ranges, plus
-  `fix`, which applies only safe edits (one unambiguous suggestion for an actual error).
+  `fix`, which applies only safe edits (one unambiguous suggestion for an actual error). Adds a
+  casual tone, built-in dev tool and slang word lists, the user's own words, and the Brazilian
+  English rule pack in `rules/` (Weir) and `src/rules/` (Rust).
 - `crates/mend-cli`: the `mend` command.
 - `crates/mend-app`: the desktop app, built with [Rune](https://github.com/anomalyco/rune). For
   now a playground: type, see issues underlined, press a suggestion to apply it.
@@ -22,6 +24,19 @@ cargo gc run -p mend-cli -- check notes.md --format markdown
 echo "This is an test." | cargo gc run -p mend-cli -- fix     # This is a test.
 cargo gc run -p mend-app                                         # the playground window
 cargo gc run -p mend-app -- --snap mend.png                     # render it headless
+```
+
+Checking is casual by default: lowercase, slang like `btw` or `tbh` and style suggestions are left
+alone. `--formal` turns them back on. `--no-brazilian` turns off the Brazilian English rule pack,
+and `--dialect us|uk|ca|au|in` picks the English variant.
+
+Words Mend should accept, such as names, are kept in `~/.config/mend/words.txt` (the platform's
+config folder on macOS and Windows):
+
+```sh
+mend words add Pedrinho
+mend words list
+mend words remove Pedrinho
 ```
 
 `mend fix` reads stdin and writes stdout, so it already works as a shortcut on Linux:

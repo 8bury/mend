@@ -1,0 +1,21 @@
+expr verbs [discuss, discusses, discussed, discussing]
+
+expr main <(@verbs about), ( about)>
+
+let message "`discuss` takes a direct object: `discuss the plan`, not `discuss about the plan`."
+let description "Removes the `about` that `discuss` does not take."
+let kind "Grammar"
+let becomes ""
+
+test "We discussed about the roadmap." "We discussed the roadmap."
+test "Let's discuss about it tomorrow." "Let's discuss it tomorrow."
+test "She discusses about the bug in every standup." "She discusses the bug in every standup."
+test "They were discussing about the release." "They were discussing the release."
+test "I want to discuss about the timeline with you." "I want to discuss the timeline with you."
+
+allows "We had a discussion about the roadmap."
+allows "We discussed the roadmap."
+allows "The book is about testing."
+allows "There is a long thread about it."
+allows "We discussed this with the team."
+allows "Let's discuss the release offline."

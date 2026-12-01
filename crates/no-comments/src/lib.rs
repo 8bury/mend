@@ -12,6 +12,7 @@ pub enum Language {
     Rust,
     Toml,
     Yaml,
+    Weir,
 }
 
 impl Language {
@@ -20,6 +21,7 @@ impl Language {
             "rs" => Some(Language::Rust),
             "toml" => Some(Language::Toml),
             "yml" | "yaml" => Some(Language::Yaml),
+            "weir" => Some(Language::Weir),
             _ => None,
         }
     }
@@ -29,6 +31,7 @@ impl Language {
             Language::Rust => rust(src),
             Language::Toml => toml(src),
             Language::Yaml => yaml(src),
+            Language::Weir => weir(src),
         }
     }
 }
@@ -154,6 +157,28 @@ pub fn yaml(src: &str) -> Vec<Range<usize>> {
     out
 }
 
+pub fn weir(src: &str) -> Vec<Range<usize>> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut in_string = false;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if in_string => i += 1,
+            b'"' => in_string = !in_string,
+            b'#' if !in_string => {
+                let end = line_end(b, i);
+                out.push(i..end);
+                i = end;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
 fn starts_scalar(prev: u8) -> bool {
     prev.is_ascii_whitespace() || matches!(prev, b':' | b'[' | b'{' | b',' | b'-')
 }
@@ -261,6 +286,12 @@ mod tests {
     fn yaml_needs_space_before_hash_and_skips_quotes() {
         let src = "a: b#c\nd: \"# no\" # one\ne: don't # two\n# three\nf: '#'\n";
         assert_eq!(found(Language::Yaml, src), ["# one", "# two", "# three"]);
+    }
+
+    #[test]
+    fn weir_skips_hashes_in_quoted_strings() {
+        let src = "# head\nexpr main <(all ready ADJ), (all ready)>\nlet message \"# not a comment\"\ntest \"a # b\" \"c\"\nallows \"say \\\"# no\\\" here\"\n# tail\n";
+        assert_eq!(found(Language::Weir, src), ["# head", "# tail"]);
     }
 
     #[test]
