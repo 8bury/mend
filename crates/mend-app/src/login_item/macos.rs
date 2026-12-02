@@ -22,11 +22,13 @@ pub fn set(on: bool) -> Result<(), String> {
         let service = unsafe { SMAppService::mainAppService() };
         let current = status()?;
         if on && !current {
-            unsafe { service.registerAndReturnError() }
-                .map_err(|error| format!("macOS refused to add Mend to the login items: {error}"))?;
+            unsafe { service.registerAndReturnError() }.map_err(|error| {
+                format!("macOS refused to add Mend to the login items: {error}")
+            })?;
         } else if !on && current {
-            unsafe { service.unregisterAndReturnError() }
-                .map_err(|error| format!("macOS refused to remove Mend from the login items: {error}"))?;
+            unsafe { service.unregisterAndReturnError() }.map_err(|error| {
+                format!("macOS refused to remove Mend from the login items: {error}")
+            })?;
         }
         Ok(())
     })
@@ -53,8 +55,12 @@ mod tests {
 
     #[test]
     fn only_a_bundle_counts() {
-        assert!(in_app_bundle(Path::new("/Applications/Mend.app/Contents/MacOS/mend-app")));
-        assert!(!in_app_bundle(Path::new("/Users/me/mend/target/debug/mend-app")));
+        assert!(in_app_bundle(Path::new(
+            "/Applications/Mend.app/Contents/MacOS/mend-app"
+        )));
+        assert!(!in_app_bundle(Path::new(
+            "/Users/me/mend/target/debug/mend-app"
+        )));
         assert!(!in_app_bundle(Path::new("/tmp/application/mend-app")));
     }
 }

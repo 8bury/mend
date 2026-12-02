@@ -18,14 +18,14 @@ use mend_core::model::ModelId;
 use mend_core::settings::Settings as Saved;
 use mend_core::{Dialect, Options, Tone};
 use rune::{
-    App, AppSpec, Cx, El, KeyEvent, ScrollSpec, Shortcut, ShortcutError, TextEdit, Tx,
-    WindowSpec, col, el, row, text,
+    App, AppSpec, Cx, El, KeyEvent, ScrollSpec, Shortcut, ShortcutError, TextEdit, Tx, WindowSpec,
+    col, el, row, text,
 };
 use rune_kit::{Keybind, ShortcutRecorder, ShortcutRecorderState, shortcut_error_message};
 
 use crate::controller::{Attempt, Effect};
 use crate::shortcut::{self, Keys, Owner};
-use layout::{NAV_GAP, ROW_H_COMPACT, SIDEBAR_W, Paint};
+use layout::{NAV_GAP, Paint, ROW_H_COMPACT, SIDEBAR_W};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TRY_DELAY: f64 = 0.18;
@@ -77,11 +77,17 @@ pub struct TryLink {
 
 impl TryLink {
     pub fn live(jobs: Sender<Effect>) -> Self {
-        TryLink { jobs: Some(jobs), results: Arc::new(Mutex::new(Vec::new())) }
+        TryLink {
+            jobs: Some(jobs),
+            results: Arc::new(Mutex::new(Vec::new())),
+        }
     }
 
     pub fn detached() -> Self {
-        TryLink { jobs: None, results: Arc::new(Mutex::new(Vec::new())) }
+        TryLink {
+            jobs: None,
+            results: Arc::new(Mutex::new(Vec::new())),
+        }
     }
 
     pub fn ask(&self, text: &str) -> bool {
@@ -104,7 +110,10 @@ impl TryLink {
     }
 
     pub fn take(&self) -> Option<Attempt> {
-        self.results.lock().ok().and_then(|mut results| results.pop())
+        self.results
+            .lock()
+            .ok()
+            .and_then(|mut results| results.pop())
     }
 }
 
@@ -278,7 +287,9 @@ impl Ui {
 
     pub fn change_shortcut(&mut self, next: Option<&Shortcut>) -> Result<(), ShortcutError> {
         let Some(next) = next else {
-            return Err(ShortcutError::InvalidAccelerator("Mend keeps a shortcut".to_string()));
+            return Err(ShortcutError::InvalidAccelerator(
+                "Mend keeps a shortcut".to_string(),
+            ));
         };
         self.keys.change(next).map_err(ShortcutError::Backend)?;
         self.shortcut_error = None;
@@ -403,7 +414,10 @@ impl Ui {
 }
 
 fn type_key(p: Paint, words: &str) -> El {
-    text(words).key("type").font(layout::DESCRIPTION).color(p.faint())
+    text(words)
+        .key("type")
+        .font(layout::DESCRIPTION)
+        .color(p.faint())
 }
 
 fn sidebar(ui: &Ui, p: Paint) -> El {
@@ -453,7 +467,11 @@ fn nav_row(ui: &Ui, p: Paint, pane: Pane) -> El {
     slot.child(
         rune::icon(pane.icon(), 16.0)
             .key("icon")
-            .color(if on { p.k.c.icon_base } else { p.k.c.icon_muted })
+            .color(if on {
+                p.k.c.icon_base
+            } else {
+                p.k.c.icon_muted
+            })
             .a11y_hidden(),
     )
     .child(
@@ -478,19 +496,31 @@ fn quit_row(p: Paint) -> El {
         .hover(p.k.c.hover)
         .press(p.k.c.pressed)
         .on_press_tx(|_: &mut Ui, tx: &mut Tx| tx.quit())
-        .child(text("Quit Mend").key("label").font(p.k.ty.ui).color(p.muted()).truncate())
+        .child(
+            text("Quit Mend")
+                .key("label")
+                .font(p.k.ty.ui)
+                .color(p.muted())
+                .truncate(),
+        )
 }
 
 fn shortcut_control(ui: &Ui, p: Paint) -> El {
     let recording = ui.recorder.is_recording();
     let change: &str = if recording { "Cancel" } else { "Change" };
-    let recorder = ShortcutRecorder::new("shortcut-recorder", &ui.recorder, |ui: &mut Ui| &mut ui.recorder)
-        .label("Check selection")
-        .width(132.0)
-        .error_message(shortcut_words)
-        .on_change(|ui: &mut Ui, next: Option<&Shortcut>, _: &mut Tx| ui.change_shortcut(next))
-        .build(p.k);
-    let mut row = row().key("shortcut-control").gap(8.0).center_y().child(recorder);
+    let recorder = ShortcutRecorder::new("shortcut-recorder", &ui.recorder, |ui: &mut Ui| {
+        &mut ui.recorder
+    })
+    .label("Check selection")
+    .width(132.0)
+    .error_message(shortcut_words)
+    .on_change(|ui: &mut Ui, next: Option<&Shortcut>, _: &mut Tx| ui.change_shortcut(next))
+    .build(p.k);
+    let mut row = row()
+        .key("shortcut-control")
+        .gap(8.0)
+        .center_y()
+        .child(recorder);
     let toggle = rune_kit::Button::new(change)
         .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| {
             if ui.recorder.is_recording() {
@@ -515,7 +545,9 @@ fn shortcut_words(error: &ShortcutError, next: Option<&Shortcut>) -> String {
 }
 
 fn keycaps(ui: &Ui, p: Paint) -> El {
-    Keybind::new(&ui.recorder.keycaps()).build(p.k).key("keycaps")
+    Keybind::new(&ui.recorder.keycaps())
+        .build(p.k)
+        .key("keycaps")
 }
 
 fn panel(ui: &Ui, p: Paint) -> El {
@@ -565,7 +597,13 @@ fn panel(ui: &Ui, p: Paint) -> El {
                         .color(p.text()),
                 ),
         )
-        .child(el().key("header-rule").w_full().h(p.hair).fill(p.k.c.border_weak).a11y_hidden())
+        .child(
+            el().key("header-rule")
+                .w_full()
+                .h(p.hair)
+                .fill(p.k.c.border_weak)
+                .a11y_hidden(),
+        )
         .child(
             col()
                 .key("body")
@@ -635,7 +673,11 @@ fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
 
 fn drain_download(ui: &mut Ui, tx: &mut Tx) -> bool {
     let mut events: Vec<DownloadEvent> = Vec::new();
-    if let Some(receiver) = ui.picker.download.as_ref().and_then(|download| download.events.as_ref())
+    if let Some(receiver) = ui
+        .picker
+        .download
+        .as_ref()
+        .and_then(|download| download.events.as_ref())
     {
         while let Ok(event) = receiver.try_recv() {
             events.push(event);
@@ -690,14 +732,26 @@ pub fn spec() -> AppSpec<Ui> {
 }
 
 const FLOATING_DESKTOPS: &[&str] = &[
-    "KDE", "GNOME", "XFCE", "X-Cinnamon", "Cinnamon", "MATE", "LXQt", "LXDE", "Budgie", "Pantheon",
-    "Unity", "Deepin",
+    "KDE",
+    "GNOME",
+    "XFCE",
+    "X-Cinnamon",
+    "Cinnamon",
+    "MATE",
+    "LXQt",
+    "LXDE",
+    "Budgie",
+    "Pantheon",
+    "Unity",
+    "Deepin",
 ];
 
 fn desktop_floats_windows(desktops: &str) -> bool {
-    desktops
-        .split(':')
-        .any(|desktop| FLOATING_DESKTOPS.iter().any(|floating| desktop.eq_ignore_ascii_case(floating)))
+    desktops.split(':').any(|desktop| {
+        FLOATING_DESKTOPS
+            .iter()
+            .any(|floating| desktop.eq_ignore_ascii_case(floating))
+    })
 }
 
 pub fn window_spec(ui: Ui) -> WindowSpec<Ui> {
@@ -706,7 +760,10 @@ pub fn window_spec(ui: Ui) -> WindowSpec<Ui> {
     if !desktop_floats_windows(&desktops) {
         app = app.float_on_open();
     }
-    let options = rune::WindowOptions { visible: false, ..rune::WindowOptions::default() };
+    let options = rune::WindowOptions {
+        visible: false,
+        ..rune::WindowOptions::default()
+    };
     WindowSpec::from_app("settings", app).options(options)
 }
 
@@ -736,7 +793,15 @@ mod tests {
     }
 
     fn frame(state: Ui) -> Runtime<Ui> {
-        let mut rt = Runtime::new(state, view, (860.0, 620.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (860.0, 620.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
         rt.poll = Some(poll);
         rt.on_key = Some(on_key);
         rt.frame(0.0);
@@ -757,7 +822,10 @@ mod tests {
     }
 
     fn escape(rt: &mut Runtime<Ui>) {
-        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: rune::Mods::default(),
+        });
         rt.frame(1.0 / 60.0);
     }
 
@@ -766,19 +834,32 @@ mod tests {
         let mut rt = frame(picker_ui());
         rt.update(|ui, _| ui.pane = Pane::Writing);
         rt.frame(1.0);
-        assert!(rt.find("model-row").is_some(), "the row sits under Checking");
+        assert!(
+            rt.find("model-row").is_some(),
+            "the row sits under Checking"
+        );
         assert!(rt.find("model-change").is_some());
         assert!(rt.find("picker").is_none(), "the picker starts closed");
         press(&mut rt, "model-change");
         assert!(rt.state.picker.open);
         assert!(rt.find("picker").is_some());
-        assert!(rt.find("picker-col-gec-t5-small").is_some(), "every model is a column");
+        assert!(
+            rt.find("picker-col-gec-t5-small").is_some(),
+            "every model is a column"
+        );
         assert!(rt.find("picker-col-gec-t5-small-fp32").is_some());
         press(&mut rt, "picker");
-        assert!(rt.state.picker.open, "a press inside the sheet leaves it open");
+        assert!(
+            rt.state.picker.open,
+            "a press inside the sheet leaves it open"
+        );
         press(&mut rt, "general");
         assert!(!rt.state.picker.open, "a press outside the sheet closes it");
-        assert_eq!(rt.state.pane, Pane::Writing, "and does not reach what it covered");
+        assert_eq!(
+            rt.state.pane,
+            Pane::Writing,
+            "and does not reach what it covered"
+        );
         rt.update(|ui, _| ui.open_picker());
         rt.frame(1.0);
         escape(&mut rt);
@@ -800,7 +881,10 @@ mod tests {
         assert_eq!(rt.state.saved.model, ModelId::RulesOnly);
         assert_eq!(rt.state.store().settings().model, ModelId::RulesOnly);
         assert_eq!(rt.state.options().model, None, "rules only loads no model");
-        assert!(rt.find("download-gec-t5-small-fp32").is_some(), "a missing model offers a download");
+        assert!(
+            rt.find("download-gec-t5-small-fp32").is_some(),
+            "a missing model offers a download"
+        );
     }
 
     #[test]
@@ -816,10 +900,16 @@ mod tests {
         assert!(rt.find("confirm-gec-t5-small-delete").is_none());
         press(&mut rt, "delete-gec-t5-small");
         assert_eq!(rt.state.picker.armed_delete, Some(ModelId::GecT5Small));
-        assert!(rt.find("confirm-gec-t5-small-delete").is_some(), "the first click arms it");
+        assert!(
+            rt.find("confirm-gec-t5-small-delete").is_some(),
+            "the first click arms it"
+        );
         press(&mut rt, "cancel-gec-t5-small-delete");
         assert_eq!(rt.state.picker.armed_delete, None);
-        assert!(rt.find("delete-gec-t5-small").is_some(), "cancelling puts the row back");
+        assert!(
+            rt.find("delete-gec-t5-small").is_some(),
+            "cancelling puts the row back"
+        );
     }
 
     #[test]
@@ -833,7 +923,11 @@ mod tests {
         let error = rt.state.picker.error.clone().expect("the failure is kept");
         assert!(error.contains("rules-only"), "{error}");
         assert!(rt.find("picker-error").is_some());
-        assert_eq!(rt.state.saved.model, ModelId::GecT5Small, "the choice stands");
+        assert_eq!(
+            rt.state.saved.model,
+            ModelId::GecT5Small,
+            "the choice stands"
+        );
     }
 
     #[test]
@@ -851,12 +945,21 @@ mod tests {
                 events: Some(received),
             });
         });
-        events.send(DownloadEvent::Progress(50, 100)).expect("the download reports progress");
+        events
+            .send(DownloadEvent::Progress(50, 100))
+            .expect("the download reports progress");
         rt.frame(1.0);
-        let fraction = rt.state.picker.download.as_ref().and_then(|download| download.fraction);
+        let fraction = rt
+            .state
+            .picker
+            .download
+            .as_ref()
+            .and_then(|download| download.fraction);
         assert_eq!(fraction, Some(0.5));
         assert!(rt.find("cancel-download").is_some());
-        events.send(DownloadEvent::Done).expect("the download finishes");
+        events
+            .send(DownloadEvent::Done)
+            .expect("the download finishes");
         rt.frame(1.0);
         assert!(rt.state.picker.download.is_none());
         assert_eq!(rt.state.saved.model, ModelId::GecT5SmallFull);
@@ -878,17 +981,24 @@ mod tests {
                 events: Some(received),
             });
         });
-        events.send(DownloadEvent::Failed("the network went away".to_string())).expect("it fails");
+        events
+            .send(DownloadEvent::Failed("the network went away".to_string()))
+            .expect("it fails");
         rt.frame(1.0);
         assert!(rt.state.picker.download.is_none());
-        assert_eq!(rt.state.picker.error.as_deref(), Some("the network went away"));
+        assert_eq!(
+            rt.state.picker.error.as_deref(),
+            Some("the network went away")
+        );
         assert_eq!(rt.state.saved.model, ModelId::GecT5Small);
     }
 
     #[test]
     fn the_sidebar_switches_panes() {
         let mut rt = frame(ui());
-        let (x, y) = rt.find("writing").expect("the writing row is in the sidebar");
+        let (x, y) = rt
+            .find("writing")
+            .expect("the writing row is in the sidebar");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
@@ -916,7 +1026,10 @@ mod tests {
         rt.frame(1.0);
         rt.update(|ui, _| ui.word_edit.replace_text("Gazebo".to_string()));
         rt.update(|ui, _| ui.add_word());
-        assert_eq!(rt.state.words, vec!["Gazebo".to_string(), "Pedrinho".to_string()]);
+        assert_eq!(
+            rt.state.words,
+            vec!["Gazebo".to_string(), "Pedrinho".to_string()]
+        );
         rt.update(|ui, _| ui.remove_word("Pedrinho"));
         assert_eq!(rt.state.words, vec!["Gazebo".to_string()]);
         assert_eq!(rt.state.store().words(), vec!["Gazebo".to_string()]);
@@ -930,7 +1043,11 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
         assert!(rt.state.recorder.is_recording());
-        let mods = rune::Mods { ctrl: true, alt: true, ..rune::Mods::default() };
+        let mods = rune::Mods {
+            ctrl: true,
+            alt: true,
+            ..rune::Mods::default()
+        };
         rt.physical_input(rune::PhysicalInput::Key {
             key: rune::PhysicalKeyCode::KeyJ,
             mods,
@@ -942,7 +1059,10 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.recorder.is_recording());
         assert_eq!(rt.state.saved.shortcut.as_deref(), Some("ctrl+alt+j"));
-        assert_eq!(rt.state.store().settings().shortcut.as_deref(), Some("ctrl+alt+j"));
+        assert_eq!(
+            rt.state.store().settings().shortcut.as_deref(),
+            Some("ctrl+alt+j")
+        );
     }
 
     #[test]
@@ -987,7 +1107,15 @@ mod tests {
             Vec::new(),
             Owner::App,
         );
-        let mut rt = Runtime::new(state, view, (860.0, 620.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (860.0, 620.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
         rt.update(|ui, _| ui.pane = Pane::Writing);
         rt.update(|ui, _| ui.try_edit.replace_text("I have 25 years".to_string()));
         rt.frame(0.0);
@@ -1005,7 +1133,10 @@ mod tests {
         poll(&mut rt.state, 0.8, &mut Tx::default());
         rt.frame(0.8);
         assert_eq!(
-            rt.state.attempt.as_ref().map(|attempt| attempt.fixed.as_str()),
+            rt.state
+                .attempt
+                .as_ref()
+                .map(|attempt| attempt.fixed.as_str()),
             Some("I am 25 years old")
         );
         assert!(rt.find("try-result").is_some());
@@ -1019,10 +1150,14 @@ mod tests {
         rt.update(|ui, _| ui.words = vec!["Gazebo".to_string(), "Tmux".to_string()]);
         rt.frame(1.0);
         let ([row_x, _, row_w, _], _) = rt.presented("word-0").expect("the first word row");
-        let ([rule_x, _, rule_w, _], _) =
-            rt.presented("separator-1/rule").expect("the rule above the second word");
+        let ([rule_x, _, rule_w, _], _) = rt
+            .presented("separator-1/rule")
+            .expect("the rule above the second word");
         let inset = layout::ROW_PX;
-        assert!((rule_x - row_x - inset).abs() < 1.0, "the rule starts at the row inset: {rule_x} vs {row_x}");
+        assert!(
+            (rule_x - row_x - inset).abs() < 1.0,
+            "the rule starts at the row inset: {rule_x} vs {row_x}"
+        );
         assert!(
             (row_x + row_w - rule_x - rule_w - inset).abs() < 1.0,
             "the rule stops at the row inset from the card edge: {} vs {}",
@@ -1048,10 +1183,14 @@ mod tests {
         });
         rt.frame(1.0);
         assert!(rt.find("fixed").is_some(), "the fix draws as a diff");
-        assert!(rt.find("changes").is_some(), "the change count follows the diff");
+        assert!(
+            rt.find("changes").is_some(),
+            "the change count follows the diff"
+        );
         assert!(rt.find("clean-label").is_none());
         rt.update(|ui, _| {
-            ui.try_edit.replace_text("This looks good to me.".to_string());
+            ui.try_edit
+                .replace_text("This looks good to me.".to_string());
             ui.attempt = Some(Attempt {
                 input: "This looks good to me.".to_string(),
                 fixed: "This looks good to me.".to_string(),
@@ -1059,7 +1198,10 @@ mod tests {
             });
         });
         rt.frame(1.0);
-        assert!(rt.find("clean-label").is_some(), "no changes says looks good");
+        assert!(
+            rt.find("clean-label").is_some(),
+            "no changes says looks good"
+        );
         assert!(rt.find("clean-mark").is_some(), "with the success check");
         assert!(rt.find("fixed").is_none());
     }
@@ -1089,7 +1231,10 @@ mod tests {
         let mut rt = frame(state);
         rt.update(|ui, _| ui.set_tone(Tone::Formal));
         rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.note.as_deref(), Some("Could not save: the disk is full"));
+        assert_eq!(
+            rt.state.note.as_deref(),
+            Some("Could not save: the disk is full")
+        );
         assert!(rt.find("save-error").is_some());
     }
 

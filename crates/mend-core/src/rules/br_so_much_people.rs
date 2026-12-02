@@ -118,9 +118,12 @@ impl Linter for SoMuchPeople {
                     lints.push(Lint {
                         span: sentence[index].span,
                         lint_kind: LintKind::Agreement,
-                        suggestions: vec![Suggestion::replace_with_match_case_str("many", original)],
-                        message: "A countable plural takes `many`: `so many people`, `too many things`."
-                            .to_owned(),
+                        suggestions: vec![Suggestion::replace_with_match_case_str(
+                            "many", original,
+                        )],
+                        message:
+                            "A countable plural takes `many`: `so many people`, `too many things`."
+                                .to_owned(),
                         ..Default::default()
                     });
                     continue;
@@ -169,11 +172,26 @@ mod tests {
             fixes("there's so much people that could help build it"),
             ["there's so many people that could help build it"]
         );
-        assert_eq!(fixes("I have too much things to do."), ["I have too many things to do."]);
-        assert_eq!(fixes("How much friends do you have?"), ["How many friends do you have?"]);
-        assert_eq!(fixes("Much people came to the talk."), ["Many people came to the talk."]);
-        assert_eq!(fixes("So much meetings this week."), ["So many meetings this week."]);
-        assert_eq!(fixes("there's too much emails in my inbox"), ["there's too many emails in my inbox"]);
+        assert_eq!(
+            fixes("I have too much things to do."),
+            ["I have too many things to do."]
+        );
+        assert_eq!(
+            fixes("How much friends do you have?"),
+            ["How many friends do you have?"]
+        );
+        assert_eq!(
+            fixes("Much people came to the talk."),
+            ["Many people came to the talk."]
+        );
+        assert_eq!(
+            fixes("So much meetings this week."),
+            ["So many meetings this week."]
+        );
+        assert_eq!(
+            fixes("there's too much emails in my inbox"),
+            ["there's too many emails in my inbox"]
+        );
     }
 
     #[test]
@@ -203,11 +221,20 @@ mod tests {
 
     #[test]
     fn many_becomes_much_before_an_uncountable() {
-        assert_eq!(fixes("we have many work to do today"), ["we have much work to do today"]);
+        assert_eq!(
+            fixes("we have many work to do today"),
+            ["we have much work to do today"]
+        );
         assert_eq!(fixes("too many money"), ["too much money"]);
-        assert_eq!(fixes("i have many homework today"), ["i have much homework today"]);
+        assert_eq!(
+            fixes("i have many homework today"),
+            ["i have much homework today"]
+        );
         assert_eq!(fixes("Many advice here"), ["Much advice here"]);
-        assert_eq!(fixes("she has too many patience"), ["she has too much patience"]);
+        assert_eq!(
+            fixes("she has too many patience"),
+            ["she has too much patience"]
+        );
     }
 
     #[test]

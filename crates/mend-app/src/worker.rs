@@ -27,7 +27,11 @@ pub struct Worker<I: Input, R: Rules> {
 
 impl<I: Input, R: Rules> Worker<I, R> {
     pub fn new(input: I, rules: R) -> Self {
-        Worker { input, rules, selection: None }
+        Worker {
+            input,
+            rules,
+            selection: None,
+        }
     }
 
     pub fn input(&mut self) -> &mut I {
@@ -79,12 +83,18 @@ impl<I: Input, R: Rules> Worker<I, R> {
     }
 
     fn replace(&mut self, text: &str) -> Result<(), String> {
-        let Some((_, held)) = self.selection.take() else { return Ok(()) };
+        let Some((_, held)) = self.selection.take() else {
+            return Ok(());
+        };
         self.input.replace(held, text)
     }
 }
 
-pub fn spawn<I, R>(input: I, build: impl FnOnce() -> R + Send + 'static, events: Sender<Event>) -> Sender<Effect>
+pub fn spawn<I, R>(
+    input: I,
+    build: impl FnOnce() -> R + Send + 'static,
+    events: Sender<Event>,
+) -> Sender<Effect>
 where
     I: Input + Send + 'static,
     R: Rules + Send + 'static,
@@ -115,24 +125,45 @@ mod tests {
     #[test]
     fn replacing_takes_the_selection_out_of_the_worker() {
         let mut worker = Worker::new(
-            FakeInput { captures: vec![Ok("teh cat".to_string())], ..FakeInput::default() },
+            FakeInput {
+                captures: vec![Ok("teh cat".to_string())],
+                ..FakeInput::default()
+            },
             FakeRules::default(),
         );
-        assert_eq!(worker.perform(Effect::Capture), Some(Event::Captured(Ok("teh cat".to_string()))));
-        assert_eq!(worker.perform(Effect::Replace("the cat".to_string())), Some(Event::Applied(Ok(()))));
-        assert_eq!(worker.input.replaced, vec![("teh cat".to_string(), "the cat".to_string())]);
+        assert_eq!(
+            worker.perform(Effect::Capture),
+            Some(Event::Captured(Ok("teh cat".to_string())))
+        );
+        assert_eq!(
+            worker.perform(Effect::Replace("the cat".to_string())),
+            Some(Event::Applied(Ok(())))
+        );
+        assert_eq!(
+            worker.input.replaced,
+            vec![("teh cat".to_string(), "the cat".to_string())]
+        );
         assert_eq!(worker.perform(Effect::Release), None);
-        assert!(worker.input.cancelled.is_empty(), "the selection is gone after a replace");
+        assert!(
+            worker.input.cancelled.is_empty(),
+            "the selection is gone after a replace"
+        );
     }
 
     #[test]
     fn a_captured_selection_is_checked_and_released_on_cancel() {
         let mut worker = Worker::new(
-            FakeInput { captures: vec![Ok("teh cat".to_string())], ..FakeInput::default() },
+            FakeInput {
+                captures: vec![Ok("teh cat".to_string())],
+                ..FakeInput::default()
+            },
             FakeRules::default(),
         );
         worker.perform(Effect::Capture);
-        assert_eq!(worker.perform(Effect::Check), Some(Event::Checked(Vec::new())));
+        assert_eq!(
+            worker.perform(Effect::Check),
+            Some(Event::Checked(Vec::new()))
+        );
         assert_eq!(worker.perform(Effect::Release), None);
         assert_eq!(worker.input.cancelled, vec!["teh cat".to_string()]);
     }
@@ -140,7 +171,10 @@ mod tests {
     #[test]
     fn a_capture_error_reaches_the_controller() {
         let mut worker = Worker::new(
-            FakeInput { captures: vec![Err("Select some text first".to_string())], ..FakeInput::default() },
+            FakeInput {
+                captures: vec![Err("Select some text first".to_string())],
+                ..FakeInput::default()
+            },
             FakeRules::default(),
         );
         assert_eq!(

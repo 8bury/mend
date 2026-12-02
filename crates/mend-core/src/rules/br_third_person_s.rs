@@ -6,15 +6,17 @@ pub struct ThirdPersonS;
 
 const SUBJECTS: &[&str] = &["this", "it", "he", "she"];
 const BLOCKERS: &[&str] = &[
-    "do", "does", "did", "done", "doing", "can", "could", "will", "would", "should", "shall", "may",
-    "might", "must", "to", "let", "lets", "letting", "make", "makes", "made", "making", "help", "helps",
-    "helped", "helping", "see", "sees", "saw", "seen", "seeing", "watch", "watches", "watched",
-    "watching", "hear", "hears", "heard", "hearing", "feel", "feels", "felt", "feeling", "have", "has",
-    "had", "having", "get", "gets", "got", "gotten", "getting", "is", "are", "am", "was", "were", "be",
-    "been", "being",
+    "do", "does", "did", "done", "doing", "can", "could", "will", "would", "should", "shall",
+    "may", "might", "must", "to", "let", "lets", "letting", "make", "makes", "made", "making",
+    "help", "helps", "helped", "helping", "see", "sees", "saw", "seen", "seeing", "watch",
+    "watches", "watched", "watching", "hear", "hears", "heard", "hearing", "feel", "feels", "felt",
+    "feeling", "have", "has", "had", "having", "get", "gets", "got", "gotten", "getting", "is",
+    "are", "am", "was", "were", "be", "been", "being",
 ];
 const OBJECT_PRONOUNS: &[&str] = &["me", "you", "him", "her", "us", "them", "it"];
-const PARTICLES: &[&str] = &["away", "up", "out", "back", "off", "down", "about", "around", "along", "through", "over"];
+const PARTICLES: &[&str] = &[
+    "away", "up", "out", "back", "off", "down", "about", "around", "along", "through", "over",
+];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -59,7 +61,10 @@ fn blocked_before(tokens: &[Token], source: &[char], index: usize) -> bool {
 }
 
 fn is_base_verb(token: &Token) -> bool {
-    token.kind.is_verb() && token.kind.is_verb_lemma() && !token.kind.is_auxiliary_verb() && !token.kind.is_adverb()
+    token.kind.is_verb()
+        && token.kind.is_verb_lemma()
+        && !token.kind.is_auxiliary_verb()
+        && !token.kind.is_adverb()
 }
 
 fn ends_with_consonant_y(word: &str) -> bool {
@@ -169,7 +174,10 @@ impl Linter for ThirdPersonS {
                     suggestions: vec![Suggestion::ReplaceWith(
                         keeps_case(&word, &form).chars().collect(),
                     )],
-                    message: format!("A subject like `{}` takes the `-s` form: `{}`.", subject, form),
+                    message: format!(
+                        "A subject like `{}` takes the `-s` form: `{}`.",
+                        subject, form
+                    ),
                     ..Default::default()
                 });
             }
@@ -192,7 +200,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut ThirdPersonS, text), 0, "ThirdPersonS fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut ThirdPersonS, text),
+            0,
+            "ThirdPersonS fired on {text:?}"
+        );
     }
 
     #[test]
@@ -202,7 +214,10 @@ mod tests {
             fixes("which is kinda sad bc this show how unequal it is"),
             ["which is kinda sad bc this shows how unequal it is"]
         );
-        assert_eq!(fixes("commenting hoping this become true"), ["commenting hoping this becomes true"]);
+        assert_eq!(
+            fixes("commenting hoping this become true"),
+            ["commenting hoping this becomes true"]
+        );
         assert_eq!(fixes("she want to go"), ["she wants to go"]);
         assert_eq!(fixes("it make no sense"), ["it makes no sense"]);
     }
@@ -272,9 +287,18 @@ mod tests {
         allows("ngl this update kinda slaps");
         allows("this design really works");
         allows("this build just broke");
-        assert_eq!(fixes("this show how unequal it is"), ["this shows how unequal it is"]);
+        assert_eq!(
+            fixes("this show how unequal it is"),
+            ["this shows how unequal it is"]
+        );
         assert_eq!(fixes("this give me hope"), ["this gives me hope"]);
-        assert_eq!(fixes("this make me so happy lol"), ["this makes me so happy lol"]);
-        assert_eq!(fixes("commenting hoping this become true"), ["commenting hoping this becomes true"]);
+        assert_eq!(
+            fixes("this make me so happy lol"),
+            ["this makes me so happy lol"]
+        );
+        assert_eq!(
+            fixes("commenting hoping this become true"),
+            ["commenting hoping this becomes true"]
+        );
     }
 }

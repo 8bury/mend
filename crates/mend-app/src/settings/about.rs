@@ -9,7 +9,11 @@ const PRIVACY: &str = "Checks run on your computer. Nothing leaves it.";
 const CREDITS: [(&str, &str, &str); 3] = [
     ("Harper", "Spelling and grammar checking", "Apache-2.0"),
     ("Rune", "The window toolkit", "MIT"),
-    ("Platform code adapted from Hex", "Reading the selection and pasting over it", "MIT"),
+    (
+        "Platform code adapted from Hex",
+        "Reading the selection and pasting over it",
+        "MIT",
+    ),
 ];
 
 pub fn pane(ui: &Ui, p: Paint) -> El {
@@ -19,7 +23,11 @@ pub fn pane(ui: &Ui, p: Paint) -> El {
 }
 
 fn mend_section(ui: &Ui, p: Paint) -> El {
-    let folder = ui.store().folder().map(|path| path.display().to_string()).unwrap_or_default();
+    let folder = ui
+        .store()
+        .folder()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
     let mut rows = vec![
         layout::plain_row(
             p,
@@ -71,7 +79,10 @@ fn credits_section(p: Paint) -> El {
                 &format!("credit-{index}"),
                 name,
                 vec![layout::description(p, *what)],
-                text(*licence).key("licence").font(layout::DESCRIPTION).color(p.faint()),
+                text(*licence)
+                    .key("licence")
+                    .font(layout::DESCRIPTION)
+                    .color(p.faint()),
             )
         })
         .collect();

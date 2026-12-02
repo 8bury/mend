@@ -61,19 +61,25 @@ impl Settings {
                     .ok_or_else(|| format!("tone must be casual or formal, not {value:?}"))?
             }
             "dialect" => {
-                self.dialect = parse_dialect(value)
-                    .ok_or_else(|| format!("dialect must be one of {}, not {value:?}", dialect_names()))?
+                self.dialect = parse_dialect(value).ok_or_else(|| {
+                    format!("dialect must be one of {}, not {value:?}", dialect_names())
+                })?
             }
             "brazilian_rules" => {
-                self.brazilian_rules = parse_flag(value)
-                    .ok_or_else(|| format!("brazilian_rules must be true or false, not {value:?}"))?
+                self.brazilian_rules = parse_flag(value).ok_or_else(|| {
+                    format!("brazilian_rules must be true or false, not {value:?}")
+                })?
             }
             "model" => {
-                self.model = ModelId::parse(value)
-                    .ok_or_else(|| format!("model must be one of {}, not {value:?}", model_names()))?
+                self.model = ModelId::parse(value).ok_or_else(|| {
+                    format!("model must be one of {}, not {value:?}", model_names())
+                })?
             }
             other => {
-                return Err(format!("unknown setting {other:?}; try one of {}", KEYS.join(", ")));
+                return Err(format!(
+                    "unknown setting {other:?}; try one of {}",
+                    KEYS.join(", ")
+                ));
             }
         }
         Ok(())
@@ -89,7 +95,9 @@ pub fn tone_name(tone: Tone) -> &'static str {
 
 pub fn parse_tone(value: &str) -> Option<Tone> {
     let value = value.trim();
-    TONES.into_iter().find(|tone| tone_name(*tone).eq_ignore_ascii_case(value))
+    TONES
+        .into_iter()
+        .find(|tone| tone_name(*tone).eq_ignore_ascii_case(value))
 }
 
 pub fn dialect_name(dialect: Dialect) -> &'static str {
@@ -101,13 +109,21 @@ pub fn dialect_name(dialect: Dialect) -> &'static str {
 
 pub fn parse_dialect(value: &str) -> Option<Dialect> {
     let value = value.trim();
-    DIALECTS.into_iter().find(|dialect| dialect_name(*dialect).eq_ignore_ascii_case(value))
+    DIALECTS
+        .into_iter()
+        .find(|dialect| dialect_name(*dialect).eq_ignore_ascii_case(value))
 }
 
 fn parse_saved_dialect(value: &str) -> Option<Dialect> {
     let value = value.trim();
-    let british = BRITISH_SPELLING.iter().any(|name| name.eq_ignore_ascii_case(value));
-    if british { Some(Dialect::British) } else { parse_dialect(value) }
+    let british = BRITISH_SPELLING
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(value));
+    if british {
+        Some(Dialect::British)
+    } else {
+        parse_dialect(value)
+    }
 }
 
 pub fn parse_flag(value: &str) -> Option<bool> {
@@ -119,11 +135,19 @@ pub fn parse_flag(value: &str) -> Option<bool> {
 }
 
 fn dialect_names() -> String {
-    DIALECTS.into_iter().map(dialect_name).collect::<Vec<_>>().join(", ")
+    DIALECTS
+        .into_iter()
+        .map(dialect_name)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn model_names() -> String {
-    ModelId::ALL.into_iter().map(|id| id.info().key).collect::<Vec<_>>().join(", ")
+    ModelId::ALL
+        .into_iter()
+        .map(|id| id.info().key)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub fn default_path() -> Option<PathBuf> {
@@ -141,12 +165,17 @@ pub fn load(path: &Path) -> io::Result<Settings> {
 
 pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, format!("{} has no parent directory", path.display()))
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} has no parent directory", path.display()),
+        )
     })?;
     fs::create_dir_all(parent)?;
     let staged = parent.join(format!(".{}.{}.next", file_name(path), std::process::id()));
-    let written = fs::File::create(&staged)
-        .and_then(|mut file| file.write_all(render(settings).as_bytes()).and_then(|()| file.sync_all()));
+    let written = fs::File::create(&staged).and_then(|mut file| {
+        file.write_all(render(settings).as_bytes())
+            .and_then(|()| file.sync_all())
+    });
     if let Err(error) = written {
         let _ = fs::remove_file(&staged);
         return Err(error);
@@ -159,7 +188,9 @@ pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
 }
 
 fn file_name(path: &Path) -> String {
-    path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| "settings".into())
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "settings".into())
 }
 
 #[derive(Serialize)]
@@ -194,13 +225,19 @@ fn parse(text: &str) -> Settings {
         .filter(|text| !text.is_empty())
         .map(str::to_string);
     Settings {
-        tone: text_of("tone").and_then(parse_tone).unwrap_or(defaults.tone),
-        dialect: text_of("dialect").and_then(parse_saved_dialect).unwrap_or(defaults.dialect),
+        tone: text_of("tone")
+            .and_then(parse_tone)
+            .unwrap_or(defaults.tone),
+        dialect: text_of("dialect")
+            .and_then(parse_saved_dialect)
+            .unwrap_or(defaults.dialect),
         brazilian_rules: table
             .get("brazilian_rules")
             .and_then(toml::Value::as_bool)
             .unwrap_or(defaults.brazilian_rules),
-        model: text_of("model").and_then(ModelId::parse).unwrap_or(defaults.model),
+        model: text_of("model")
+            .and_then(ModelId::parse)
+            .unwrap_or(defaults.model),
         shortcut,
     }
 }
@@ -214,7 +251,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
-        let dir = std::env::temp_dir().join(format!("mend-settings-{name}-{}-{unique}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "mend-settings-{name}-{}-{unique}",
+            std::process::id()
+        ));
         fs::create_dir_all(&dir).expect("creates the temp directory");
         dir
     }
@@ -238,8 +278,15 @@ mod tests {
             "tone = \"formal\"\ndialect = \"uk\"\nbrazilian_rules = false\nmodel = \"rules-only\"\nshortcut = \"CTRL+ALT+M\"\n"
         );
         save(&path, &Settings::default()).expect("saves the defaults");
-        assert_eq!(load(&path).expect("loads the settings"), Settings::default());
-        assert!(!fs::read_to_string(&path).expect("reads the settings file").contains("shortcut"));
+        assert_eq!(
+            load(&path).expect("loads the settings"),
+            Settings::default()
+        );
+        assert!(
+            !fs::read_to_string(&path)
+                .expect("reads the settings file")
+                .contains("shortcut")
+        );
         fs::remove_dir_all(&dir).expect("cleans up the temp directory");
     }
 
@@ -247,7 +294,10 @@ mod tests {
     fn a_missing_file_loads_the_defaults() {
         let dir = temp_dir("missing");
         let path = dir.join("settings.toml");
-        assert_eq!(load(&path).expect("a missing file is the defaults"), Settings::default());
+        assert_eq!(
+            load(&path).expect("a missing file is the defaults"),
+            Settings::default()
+        );
         assert!(!path.exists(), "loading never creates the file");
         assert!(!dir.join(".settings.toml").exists());
         fs::remove_dir_all(&dir).expect("cleans up the temp directory");
@@ -263,7 +313,8 @@ mod tests {
         assert_eq!(settings.tone, Tone::Casual);
         assert!(settings.brazilian_rules);
         assert_eq!(settings.shortcut, None);
-        fs::write(&path, "tone = \"formal\"\nbrazilian_rules = false\n").expect("writes a partial file");
+        fs::write(&path, "tone = \"formal\"\nbrazilian_rules = false\n")
+            .expect("writes a partial file");
         let settings = load(&path).expect("loads the partial file");
         assert_eq!(settings.tone, Tone::Formal);
         assert!(!settings.brazilian_rules);
@@ -277,7 +328,10 @@ mod tests {
         let path = dir.join("settings.toml");
         for name in ["ca", "AU", "in"] {
             fs::write(&path, format!("dialect = \"{name}\"\n")).expect("writes an old variant");
-            assert_eq!(load(&path).expect("loads the old variant").dialect, Dialect::British);
+            assert_eq!(
+                load(&path).expect("loads the old variant").dialect,
+                Dialect::British
+            );
         }
         fs::remove_dir_all(&dir).expect("cleans up the temp directory");
     }
@@ -286,17 +340,34 @@ mod tests {
     fn invalid_values_fall_back_one_key_at_a_time() {
         let dir = temp_dir("invalid");
         let path = dir.join("settings.toml");
-        fs::write(&path, "tone = \"shouty\"\ndialect = \"xx\"\nbrazilian_rules = \"maybe\"\nshortcut = 4\n").expect("writes an invalid file");
-        assert_eq!(load(&path).expect("invalid values do not fail the load"), Settings::default());
-        fs::write(&path, "tone = \"formal\"\ndialect = \"nope\"\nbrazilian_rules = false\n").expect("writes a partly invalid file");
+        fs::write(
+            &path,
+            "tone = \"shouty\"\ndialect = \"xx\"\nbrazilian_rules = \"maybe\"\nshortcut = 4\n",
+        )
+        .expect("writes an invalid file");
+        assert_eq!(
+            load(&path).expect("invalid values do not fail the load"),
+            Settings::default()
+        );
+        fs::write(
+            &path,
+            "tone = \"formal\"\ndialect = \"nope\"\nbrazilian_rules = false\n",
+        )
+        .expect("writes a partly invalid file");
         let settings = load(&path).expect("invalid values do not fail the load");
         assert_eq!(settings.tone, Tone::Formal);
         assert_eq!(settings.dialect, Dialect::American);
         assert!(!settings.brazilian_rules);
         fs::write(&path, "tone = [\n").expect("writes a broken file");
-        assert_eq!(load(&path).expect("a broken file does not fail the load"), Settings::default());
+        assert_eq!(
+            load(&path).expect("a broken file does not fail the load"),
+            Settings::default()
+        );
         fs::write(&path, "tone = \"formal\"\nunknown = 1\n").expect("writes an unknown key");
-        assert_eq!(load(&path).expect("unknown keys do not fail the load").tone, Tone::Formal);
+        assert_eq!(
+            load(&path).expect("unknown keys do not fail the load").tone,
+            Tone::Formal
+        );
         fs::remove_dir_all(&dir).expect("cleans up the temp directory");
     }
 
@@ -304,16 +375,28 @@ mod tests {
     fn save_is_atomic_and_leaves_no_staging_file() {
         let dir = temp_dir("atomic");
         let path = dir.join("nested").join("settings.toml");
-        let first = Settings { tone: Tone::Formal, ..Settings::default() };
+        let first = Settings {
+            tone: Tone::Formal,
+            ..Settings::default()
+        };
         save(&path, &first).expect("saves into a directory it creates");
         assert!(dir.join("nested").is_dir());
         let mut listing: Vec<String> = fs::read_dir(dir.join("nested"))
             .expect("reads the staged directory")
-            .map(|entry| entry.expect("reads an entry").file_name().to_string_lossy().into_owned())
+            .map(|entry| {
+                entry
+                    .expect("reads an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .collect();
         listing.sort();
         assert_eq!(listing, vec!["settings.toml".to_string()]);
-        let second = Settings { dialect: Dialect::British, ..Settings::default() };
+        let second = Settings {
+            dialect: Dialect::British,
+            ..Settings::default()
+        };
         save(&path, &second).expect("replaces the existing file");
         assert_eq!(load(&path).expect("loads the replaced file"), second);
         fs::remove_dir_all(&dir).expect("cleans up the temp directory");
@@ -342,7 +425,9 @@ mod tests {
         let mut settings = Settings::default();
         settings.set("tone", "formal").expect("sets the tone");
         settings.set("dialect", "uk").expect("sets the dialect");
-        settings.set("brazilian_rules", "off").expect("sets the rules");
+        settings
+            .set("brazilian_rules", "off")
+            .expect("sets the rules");
         settings.set("model", "NONE").expect("sets the model");
         assert_eq!(
             settings,
@@ -365,18 +450,30 @@ mod tests {
 
     #[test]
     fn options_carry_the_settings() {
-        let settings = Settings { dialect: Dialect::British, brazilian_rules: false, ..Settings::default() };
+        let settings = Settings {
+            dialect: Dialect::British,
+            brazilian_rules: false,
+            ..Settings::default()
+        };
         let options = settings.options(vec!["Pedrinho".into()]);
         assert_eq!(options.tone, Tone::Casual);
         assert_eq!(options.dialect, Dialect::British);
         assert!(!options.brazilian_rules);
         assert_eq!(options.words, vec!["Pedrinho".to_string()]);
-        assert_eq!(options.model, ModelId::GecT5Small.spec().filter(|_| ModelId::GecT5Small.is_installed()));
+        assert_eq!(
+            options.model,
+            ModelId::GecT5Small
+                .spec()
+                .filter(|_| ModelId::GecT5Small.is_installed())
+        );
     }
 
     #[test]
     fn the_rules_only_model_never_loads_files() {
-        let settings = Settings { model: ModelId::RulesOnly, ..Settings::default() };
+        let settings = Settings {
+            model: ModelId::RulesOnly,
+            ..Settings::default()
+        };
         assert_eq!(settings.model_spec(), None);
         assert_eq!(settings.options(Vec::new()).model, None);
     }
@@ -386,13 +483,25 @@ mod tests {
         let dir = temp_dir("model");
         let path = dir.join("settings.toml");
         fs::write(&path, "model = \"gec-t5-small-fp32\"\n").expect("writes a model");
-        assert_eq!(load(&path).expect("loads the model").model, ModelId::GecT5SmallFull);
+        assert_eq!(
+            load(&path).expect("loads the model").model,
+            ModelId::GecT5SmallFull
+        );
         fs::write(&path, "model = \"off\"\n").expect("writes an alias");
-        assert_eq!(load(&path).expect("loads the alias").model, ModelId::RulesOnly);
+        assert_eq!(
+            load(&path).expect("loads the alias").model,
+            ModelId::RulesOnly
+        );
         fs::write(&path, "model = \"gpt\"\n").expect("writes a bad model");
-        assert_eq!(load(&path).expect("falls back on a bad model").model, Settings::default().model);
+        assert_eq!(
+            load(&path).expect("falls back on a bad model").model,
+            Settings::default().model
+        );
         fs::write(&path, "model = 3\n").expect("writes a bad type");
-        assert_eq!(load(&path).expect("falls back on a bad type").model, Settings::default().model);
+        assert_eq!(
+            load(&path).expect("falls back on a bad type").model,
+            Settings::default().model
+        );
         fs::remove_dir_all(&dir).expect("cleans up the temp directory");
     }
 }

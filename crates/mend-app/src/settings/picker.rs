@@ -65,7 +65,12 @@ enum Measure {
 }
 
 impl Measure {
-    const ALL: [Measure; 4] = [Measure::Speed, Measure::Coverage, Measure::Size, Measure::License];
+    const ALL: [Measure; 4] = [
+        Measure::Speed,
+        Measure::Coverage,
+        Measure::Size,
+        Measure::License,
+    ];
 
     fn key(self) -> &'static str {
         match self {
@@ -100,24 +105,31 @@ impl Measure {
     fn best(self, id: ModelId) -> bool {
         let info = id.info();
         match self {
-            Measure::Speed => ModelId::ALL.iter().all(|other| info.wait_ms <= other.info().wait_ms),
-            Measure::Coverage => {
-                ModelId::ALL.iter().all(|other| info.coverage_rank >= other.info().coverage_rank)
-            }
-            Measure::Size => ModelId::ALL.iter().all(|other| info.size_mb <= other.info().size_mb),
+            Measure::Speed => ModelId::ALL
+                .iter()
+                .all(|other| info.wait_ms <= other.info().wait_ms),
+            Measure::Coverage => ModelId::ALL
+                .iter()
+                .all(|other| info.coverage_rank >= other.info().coverage_rank),
+            Measure::Size => ModelId::ALL
+                .iter()
+                .all(|other| info.size_mb <= other.info().size_mb),
             Measure::License => false,
         }
     }
 }
 
 pub fn overlays(ui: &Ui, p: Paint) -> Vec<El> {
-    if ui.picker.open { vec![backdrop(p), modal(ui, p)] } else { Vec::new() }
+    if ui.picker.open {
+        vec![backdrop(p), modal(ui, p)]
+    } else {
+        Vec::new()
+    }
 }
 
 fn backdrop(p: Paint) -> El {
     let dim = if p.k.dark { DIM_DARK } else { DIM_LIGHT };
-    el()
-        .key("picker-backdrop")
+    el().key("picker-backdrop")
         .role("none")
         .absolute(0.0, 0.0)
         .w_full()
@@ -177,7 +189,12 @@ fn header(p: Paint) -> El {
                 .shrink()
                 .min_w(0.0)
                 .gap(3.0)
-                .child(text("Grammar model").key("title").font(p.title()).color(p.text()))
+                .child(
+                    text("Grammar model")
+                        .key("title")
+                        .font(p.title())
+                        .color(p.text()),
+                )
                 .child(layout::description(
                     p,
                     "Model fixes appear as options in the popup and are never auto-applied.",
@@ -221,17 +238,12 @@ fn labels(p: Paint) -> El {
                 .h(MEASURE_H)
                 .child(rule(p, "label-rule"))
                 .child(
-                    row()
-                        .key("cell")
-                        .w_full()
-                        .grow(1.0)
-                        .center_y()
-                        .child(
-                            text(measure.label())
-                                .key("text")
-                                .font(layout::DESCRIPTION)
-                                .color(p.muted()),
-                        ),
+                    row().key("cell").w_full().grow(1.0).center_y().child(
+                        text(measure.label())
+                            .key("text")
+                            .font(layout::DESCRIPTION)
+                            .color(p.muted()),
+                    ),
                 ),
         );
     }
@@ -263,16 +275,13 @@ fn model_column(ui: &Ui, p: Paint, id: ModelId) -> El {
 
 fn head(p: Paint, id: ModelId) -> El {
     let info = id.info();
-    let mut copy = col()
-        .key("copy")
-        .gap(4.0)
-        .child(
-            text(info.name)
-                .key("name")
-                .font(p.k.ty.ui_medium)
-                .color(p.text())
-                .truncate(),
-        );
+    let mut copy = col().key("copy").gap(4.0).child(
+        text(info.name)
+            .key("name")
+            .font(p.k.ty.ui_medium)
+            .color(p.text())
+            .truncate(),
+    );
     if info.recommended {
         copy = copy.child(
             row()
@@ -328,8 +337,11 @@ fn action(ui: &Ui, p: Paint, id: ModelId, is_installed: bool, active: bool) -> E
     let info = id.info();
     let body = if active {
         in_use(p)
-    } else if let Some(download) =
-        ui.picker.download.as_ref().filter(|download| download.model == id)
+    } else if let Some(download) = ui
+        .picker
+        .download
+        .as_ref()
+        .filter(|download| download.model == id)
     {
         downloading(p, download)
     } else if is_installed {
@@ -359,19 +371,25 @@ fn in_use(p: Paint) -> El {
         .gap(6.0)
         .center_y()
         .child(
-            el()
-                .key("dot")
+            el().key("dot")
                 .w(DOT)
                 .h(DOT)
                 .radius(DOT / 2.0)
                 .fill(p.success())
                 .a11y_hidden(),
         )
-        .child(text("In use").key("label").font(p.k.ty.ui_medium).color(p.success()))
+        .child(
+            text("In use")
+                .key("label")
+                .font(p.k.ty.ui_medium)
+                .color(p.success()),
+        )
 }
 
 fn downloading(p: Paint, download: &DownloadState) -> El {
-    let percent = (download.fraction.unwrap_or(0.0) * PERCENT).round().clamp(0.0, PERCENT);
+    let percent = (download.fraction.unwrap_or(0.0) * PERCENT)
+        .round()
+        .clamp(0.0, PERCENT);
     col()
         .key("downloading")
         .w_full()
@@ -483,5 +501,9 @@ fn error(p: Paint, message: &str) -> El {
 }
 
 fn rule(p: Paint, key: &str) -> El {
-    el().key(key).w_full().h(p.hair).fill(p.k.c.border_muted).a11y_hidden()
+    el().key(key)
+        .w_full()
+        .h(p.hair)
+        .fill(p.k.c.border_muted)
+        .a11y_hidden()
 }

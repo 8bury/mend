@@ -10,8 +10,8 @@ mod br_in_at_place;
 mod br_in_my_laptop;
 mod br_plural_seems;
 mod br_so_much_people;
-mod br_third_person_s;
 mod br_thinking_in;
+mod br_third_person_s;
 mod br_waiting_you;
 mod br_was_since;
 mod go_to_home;
@@ -20,12 +20,21 @@ mod phrase;
 mod yesterday_i_go;
 
 const WEIR_RULES: &[(&str, &str)] = &[
-    ("BrAtTheFirstMonths", include_str!("../rules/BrAtTheFirstMonths.weir")),
-    ("BrDiscussAbout", include_str!("../rules/BrDiscussAbout.weir")),
+    (
+        "BrAtTheFirstMonths",
+        include_str!("../rules/BrAtTheFirstMonths.weir"),
+    ),
+    (
+        "BrDiscussAbout",
+        include_str!("../rules/BrDiscussAbout.weir"),
+    ),
     ("BrExplainMe", include_str!("../rules/BrExplainMe.weir")),
     ("BrGoInEvent", include_str!("../rules/BrGoInEvent.weir")),
     ("BrHaveADoubt", include_str!("../rules/BrHaveADoubt.weir")),
-    ("BrInTheWeekend", include_str!("../rules/BrInTheWeekend.weir")),
+    (
+        "BrInTheWeekend",
+        include_str!("../rules/BrInTheWeekend.weir"),
+    ),
     ("BrMarriedWith", include_str!("../rules/BrMarriedWith.weir")),
     ("BrSearchAJob", include_str!("../rules/BrSearchAJob.weir")),
     ("BrUtil", include_str!("../rules/BrUtil.weir")),
@@ -54,11 +63,23 @@ pub fn pack() -> LintGroup {
     enable(&mut group, "BrHaveYears", have_years::HaveYears);
     enable(&mut group, "BrYesterdayIGo", yesterday_i_go::YesterdayIGo);
     enable(&mut group, "BrGoToHome", go_to_home::GoToHome);
-    enable(&mut group, "BrThirdPersonS", br_third_person_s::ThirdPersonS);
+    enable(
+        &mut group,
+        "BrThirdPersonS",
+        br_third_person_s::ThirdPersonS,
+    );
     enable(&mut group, "BrDoesntVerbs", br_doesnt_verbs::DoesntVerbs);
     enable(&mut group, "BrPluralSeems", br_plural_seems::PluralSeems);
-    enable(&mut group, "BrDroppedSubject", br_dropped_subject::DroppedSubject);
-    enable(&mut group, "BrSoMuchPeople", br_so_much_people::SoMuchPeople);
+    enable(
+        &mut group,
+        "BrDroppedSubject",
+        br_dropped_subject::DroppedSubject,
+    );
+    enable(
+        &mut group,
+        "BrSoMuchPeople",
+        br_so_much_people::SoMuchPeople,
+    );
     enable(&mut group, "BrFocusIn", br_focus_in::FocusIn);
     enable(&mut group, "BrInMyLaptop", br_in_my_laptop::InMyLaptop);
     enable(&mut group, "BrWasSince", br_was_since::WasSince);
@@ -120,7 +141,10 @@ mod tests {
         let mut names: Vec<&str> = group.iter_keys().collect();
         names.sort();
         assert_eq!(names.len(), 33, "{names:#?}");
-        assert!(names.iter().all(|name| name.starts_with("Br")), "{names:#?}");
+        assert!(
+            names.iter().all(|name| name.starts_with("Br")),
+            "{names:#?}"
+        );
     }
 
     fn first_fix(text: &str) -> (String, Vec<String>) {
@@ -193,7 +217,10 @@ mod tests {
     fn fixes_a_third_person_verb_in_a_whole_sentence() {
         let text = "which is kinda sad bc this show how unequal it is";
         let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
-        assert_eq!(fixed.text, "which is kinda sad bc this shows how unequal it is");
+        assert_eq!(
+            fixed.text,
+            "which is kinda sad bc this shows how unequal it is"
+        );
         assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 
@@ -215,7 +242,10 @@ mod tests {
     fn fixes_a_clause_that_dropped_its_subject() {
         let text = "or just finish the passes in 1 month lol is not that hard tbh";
         let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
-        assert_eq!(fixed.text, "or just finish the passes in 1 month lol it's not that hard tbh");
+        assert_eq!(
+            fixed.text,
+            "or just finish the passes in 1 month lol it's not that hard tbh"
+        );
         assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 
@@ -223,7 +253,10 @@ mod tests {
     fn fixes_much_before_a_plural_noun() {
         let text = "there's so much people that could help build it";
         let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
-        assert_eq!(fixed.text, "there's so many people that could help build it");
+        assert_eq!(
+            fixed.text,
+            "there's so many people that could help build it"
+        );
         assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 
@@ -239,7 +272,10 @@ mod tests {
     fn fixes_going_in_an_event() {
         let text = "i go in an event, collect some and then choose the best ones";
         let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
-        assert_eq!(fixed.text, "i go to an event, collect some and then choose the best ones");
+        assert_eq!(
+            fixed.text,
+            "i go to an event, collect some and then choose the best ones"
+        );
         assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 
@@ -266,7 +302,10 @@ mod tests {
     fn fixes_was_with_since() {
         let text = "I was a claude code user since the end of 2025.";
         let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
-        assert_eq!(fixed.text, "I've been a claude code user since the end of 2025.");
+        assert_eq!(
+            fixed.text,
+            "I've been a claude code user since the end of 2025."
+        );
         assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 

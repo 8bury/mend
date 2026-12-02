@@ -157,14 +157,21 @@ impl Issue {
         if edit_distance(&self.original, first) > 1 {
             return None;
         }
-        if letters(&self.original) >= MIN_SPELLING_LETTERS || is_adjacent_swap(&self.original, first) {
+        if letters(&self.original) >= MIN_SPELLING_LETTERS
+            || is_adjacent_swap(&self.original, first)
+        {
             return Some(first);
         }
         None
     }
 
     fn acronym(&self) -> bool {
-        let word: Vec<char> = self.original.trim().chars().filter(|c| c.is_alphabetic()).collect();
+        let word: Vec<char> = self
+            .original
+            .trim()
+            .chars()
+            .filter(|c| c.is_alphabetic())
+            .collect();
         (2..=SHORT_ACRONYM_LETTERS).contains(&word.len()) && word.iter().all(|c| c.is_uppercase())
     }
 
@@ -174,7 +181,10 @@ impl Issue {
             if !original.eq_ignore_ascii_case(flagged) {
                 return None;
             }
-            self.replacements.iter().find(|r| r.eq_ignore_ascii_case(contraction)).map(String::as_str)
+            self.replacements
+                .iter()
+                .find(|r| r.eq_ignore_ascii_case(contraction))
+                .map(String::as_str)
         })
     }
 }
@@ -230,7 +240,13 @@ impl Checker {
             linter.config.set_rule_enabled("AvoidCurses", false);
             linter.config.set_rule_enabled("DiscourseMarkers", false);
         }
-        Checker { linter, dictionary, tone: options.tone, accepted, model: options.model }
+        Checker {
+            linter,
+            dictionary,
+            tone: options.tone,
+            accepted,
+            model: options.model,
+        }
     }
 
     pub fn check(&mut self, text: &str, format: Format) -> Vec<Issue> {
@@ -242,11 +258,16 @@ impl Checker {
         let mut found = self.linter.lint(&document);
         found.retain(|lint| self.keeps(lint, source));
         prefer_near_spelling(&mut found, source);
-        let (mut lints, mut style): (Vec<Lint>, Vec<Lint>) =
-            found.into_iter().partition(|l| !Kind(l.lint_kind).is_style());
+        let (mut lints, mut style): (Vec<Lint>, Vec<Lint>) = found
+            .into_iter()
+            .partition(|l| !Kind(l.lint_kind).is_style());
         remove_overlaps(&mut lints);
         remove_overlaps(&mut style);
-        style.retain(|s| lints.iter().all(|l| s.span.end <= l.span.start || l.span.end <= s.span.start));
+        style.retain(|s| {
+            lints
+                .iter()
+                .all(|l| s.span.end <= l.span.start || l.span.end <= s.span.start)
+        });
         lints.extend(style);
         let bytes = ByteOffsets::new(text);
         let mut issues: Vec<Issue> = lints
@@ -278,7 +299,9 @@ impl Checker {
         for issue in self.check(text, format) {
             let with = match mode {
                 FixMode::Safe => issue.preselected().map(str::to_string),
-                FixMode::FirstSuggestion if !issue.kind.is_style() => issue.replacements.first().cloned(),
+                FixMode::FirstSuggestion if !issue.kind.is_style() => {
+                    issue.replacements.first().cloned()
+                }
                 FixMode::FirstSuggestion => None,
             };
             match with {
@@ -289,15 +312,27 @@ impl Checker {
                 None => remaining.push(issue),
             }
         }
-        let text = apply(text, edits.iter().map(|(range, with)| (range.clone(), with.as_str())));
-        Fixed { text, applied, remaining }
+        let text = apply(
+            text,
+            edits
+                .iter()
+                .map(|(range, with)| (range.clone(), with.as_str())),
+        );
+        Fixed {
+            text,
+            applied,
+            remaining,
+        }
     }
 
     fn proper_replacement(&self, lint: &Lint) -> bool {
         let Some(Suggestion::ReplaceWith(chars)) = lint.suggestions.first() else {
             return false;
         };
-        let word: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+        let word: Vec<char> = chars
+            .iter()
+            .map(|c| c.to_lowercase().next().unwrap_or(*c))
+            .collect();
         self.dictionary
             .get_word_metadata(&word)
             .and_then(|meta| meta.noun.as_ref().and_then(|noun| noun.is_proper))
@@ -462,7 +497,10 @@ fn is_probably_not_english(text: &str, issues: &[Issue]) -> bool {
     if words == 0 {
         return false;
     }
-    let flagged = issues.iter().filter(|issue| issue.kind.is_spelling()).count();
+    let flagged = issues
+        .iter()
+        .filter(|issue| issue.kind.is_spelling())
+        .count();
     flagged * 100 >= words * FOREIGN_SPELLING_SHARE
 }
 
@@ -489,7 +527,9 @@ fn prefer_near_spelling(lints: &mut Vec<Lint>, source: &[char]) {
         }
         let original = lint.get_str(source);
         let near_spelling = near.iter().any(|(start, end, with)| {
-            *start == lint.span.start && *end == lint.span.end && edit_distance(&original, with) <= 1
+            *start == lint.span.start
+                && *end == lint.span.end
+                && edit_distance(&original, with) <= 1
         });
         if !near_spelling {
             return true;
@@ -503,7 +543,9 @@ fn prefer_near_spelling(lints: &mut Vec<Lint>, source: &[char]) {
             })
             .collect();
         match guesses {
-            Some(guesses) => guesses.iter().any(|guess| edit_distance(&original, guess) <= 1),
+            Some(guesses) => guesses
+                .iter()
+                .any(|guess| edit_distance(&original, guess) <= 1),
             None => true,
         }
     });
@@ -535,7 +577,11 @@ fn has_letter_run(word: &str, run: usize) -> bool {
     let mut last = chars.next();
     let mut count = last.map(|_| 1).unwrap_or(0);
     for c in chars {
-        count = if last.is_some_and(|last| last.eq_ignore_ascii_case(&c)) { count + 1 } else { 1 };
+        count = if last.is_some_and(|last| last.eq_ignore_ascii_case(&c)) {
+            count + 1
+        } else {
+            1
+        };
         last = Some(c);
         if count >= run {
             return true;
@@ -545,14 +591,17 @@ fn has_letter_run(word: &str, run: usize) -> bool {
 }
 
 const STRETCHABLE: &[&str] = &[
-    "ah", "aw", "bro", "cute", "damn", "god", "hey", "hi", "love", "nice", "no", "oh", "ok", "okay",
-    "omg", "please", "so", "sorry", "wow", "yay", "yeah", "yes", "yo",
+    "ah", "aw", "bro", "cute", "damn", "god", "hey", "hi", "love", "nice", "no", "oh", "ok",
+    "okay", "omg", "please", "so", "sorry", "wow", "yay", "yeah", "yes", "yo",
 ];
 
 fn collapse_repeats(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
     for c in word.chars() {
-        let repeated = out.chars().next_back().is_some_and(|last| last.eq_ignore_ascii_case(&c));
+        let repeated = out
+            .chars()
+            .next_back()
+            .is_some_and(|last| last.eq_ignore_ascii_case(&c));
         if !repeated {
             out.push(c);
         }
@@ -584,7 +633,9 @@ fn issue(lint: &Lint, source: &[char], bytes: &ByteOffsets, proper: bool) -> Iss
         .iter()
         .map(|s| match s {
             Suggestion::ReplaceWith(chars) => chars.iter().collect(),
-            Suggestion::InsertAfter(chars) => original.chars().chain(chars.iter().copied()).collect(),
+            Suggestion::InsertAfter(chars) => {
+                original.chars().chain(chars.iter().copied()).collect()
+            }
             Suggestion::Remove => String::new(),
         })
         .collect::<Vec<String>>();
@@ -621,7 +672,10 @@ impl ByteOffsets {
     }
 
     fn of(&self, char_index: usize) -> usize {
-        self.0.get(char_index).copied().unwrap_or(*self.0.last().unwrap_or(&0))
+        self.0
+            .get(char_index)
+            .copied()
+            .unwrap_or(*self.0.last().unwrap_or(&0))
     }
 }
 
@@ -637,7 +691,10 @@ mod tests {
     ];
 
     fn formal() -> Checker {
-        Checker::with_options(Options { tone: Tone::Formal, ..Options::default() })
+        Checker::with_options(Options {
+            tone: Tone::Formal,
+            ..Options::default()
+        })
     }
 
     fn casual_and_formal(text: &str) -> (Vec<Issue>, Vec<Issue>) {
@@ -653,8 +710,10 @@ mod tests {
         let (casual, strict) = casual_and_formal(text);
         for issues in [casual, strict] {
             assert!(
-                issues.iter().all(|i| !i.message.contains("should probably be written as")
-                    && !i.message.contains("has a missing space")),
+                issues
+                    .iter()
+                    .all(|i| !i.message.contains("should probably be written as")
+                        && !i.message.contains("has a missing space")),
                 "{issues:#?}"
             );
         }
@@ -664,10 +723,22 @@ mod tests {
     fn a_misspelling_keeps_the_spell_checker_suggestion() {
         let mut checker = Checker::new();
         let issues = checker.check("colateral inequal", Format::Plain);
-        let colateral = issues.iter().find(|i| i.original == "colateral").expect("flags colateral");
-        assert!(colateral.replacements.iter().any(|r| r == "collateral"), "{colateral:#?}");
-        let inequal = issues.iter().find(|i| i.original == "inequal").expect("flags inequal");
-        assert!(inequal.replacements.iter().any(|r| r == "unequal"), "{inequal:#?}");
+        let colateral = issues
+            .iter()
+            .find(|i| i.original == "colateral")
+            .expect("flags colateral");
+        assert!(
+            colateral.replacements.iter().any(|r| r == "collateral"),
+            "{colateral:#?}"
+        );
+        let inequal = issues
+            .iter()
+            .find(|i| i.original == "inequal")
+            .expect("flags inequal");
+        assert!(
+            inequal.replacements.iter().any(|r| r == "unequal"),
+            "{inequal:#?}"
+        );
     }
 
     #[test]
@@ -675,7 +746,12 @@ mod tests {
         let (casual, strict) = casual_and_formal("fuck this shit");
         assert!(casual.is_empty(), "{casual:#?}");
         assert_eq!(strict.len(), 2, "{strict:#?}");
-        assert!(strict.iter().all(|i| i.message.contains("offensive language")), "{strict:#?}");
+        assert!(
+            strict
+                .iter()
+                .all(|i| i.message.contains("offensive language")),
+            "{strict:#?}"
+        );
     }
 
     #[test]
@@ -684,7 +760,12 @@ mod tests {
             wouldnt couldnt thats whats im ive youre theyre theres";
         let (casual, strict) = casual_and_formal(text);
         assert!(casual.is_empty(), "{casual:#?}");
-        assert!(strict.iter().any(|i| i.original.eq_ignore_ascii_case("dont")), "{strict:#?}");
+        assert!(
+            strict
+                .iter()
+                .any(|i| i.original.eq_ignore_ascii_case("dont")),
+            "{strict:#?}"
+        );
     }
 
     #[test]
@@ -698,14 +779,22 @@ mod tests {
         let text = "yeahhh YEAHH noo stickyyyyyyyyyyyyyyyyyyyyy OHHHH dramaaaaa sooo pleaseee";
         let (casual, strict) = casual_and_formal(text);
         assert!(casual.is_empty(), "{casual:#?}");
-        assert!(strict.iter().any(|i| i.original.eq_ignore_ascii_case("yeahhh")), "{strict:#?}");
+        assert!(
+            strict
+                .iter()
+                .any(|i| i.original.eq_ignore_ascii_case("yeahhh")),
+            "{strict:#?}"
+        );
     }
 
     #[test]
     fn doubled_letter_misspellings_still_flag_in_casual() {
         for word in ["untill", "allready", "acess", "tommorrow"] {
             let (casual, _) = casual_and_formal(&format!("see you {word} then"));
-            assert!(casual.iter().any(|i| i.original == word), "{word}: {casual:#?}");
+            assert!(
+                casual.iter().any(|i| i.original == word),
+                "{word}: {casual:#?}"
+            );
         }
     }
 
@@ -735,16 +824,26 @@ mod tests {
 
     #[test]
     fn try_is_never_given_a_missing_to() {
-        let (casual, strict) = casual_and_formal("everyone should try hex, she tries more, we tried it");
+        let (casual, strict) =
+            casual_and_formal("everyone should try hex, she tries more, we tried it");
         for issues in [casual, strict] {
             assert!(
-                issues.iter().all(|i| !matches!(i.original.to_lowercase().as_str(), "try" | "tries" | "tried")),
+                issues.iter().all(|i| !matches!(
+                    i.original.to_lowercase().as_str(),
+                    "try" | "tries" | "tried"
+                )),
                 "{issues:#?}"
             );
         }
         let issues = Checker::new().check("i need talk to him", Format::Plain);
-        let need = issues.iter().find(|i| i.original == "need").expect("still flags need");
-        assert!(need.replacements.iter().any(|r| r == "need to"), "{need:#?}");
+        let need = issues
+            .iter()
+            .find(|i| i.original == "need")
+            .expect("still flags need");
+        assert!(
+            need.replacements.iter().any(|r| r == "need to"),
+            "{need:#?}"
+        );
     }
 
     #[test]
@@ -753,7 +852,10 @@ mod tests {
         let (casual, strict) = casual_and_formal(text);
         assert!(casual.is_empty(), "{casual:#?}");
         assert!(strict.iter().any(|i| i.original == "april"), "{strict:#?}");
-        assert!(strict.iter().any(|i| i.original == "pokemon"), "{strict:#?}");
+        assert!(
+            strict.iter().any(|i| i.original == "pokemon"),
+            "{strict:#?}"
+        );
     }
 
     #[test]
@@ -796,7 +898,10 @@ mod tests {
         let mut checker = Checker::new();
         let text = "Olá! This sentense has a typo.";
         let issues = checker.check(text, Format::Plain);
-        let typo = issues.iter().find(|i| i.original == "sentense").expect("flags sentense");
+        let typo = issues
+            .iter()
+            .find(|i| i.original == "sentense")
+            .expect("flags sentense");
         assert_eq!(&text[typo.range.clone()], "sentense");
         assert!(typo.kind.is_spelling());
         assert!(typo.replacements.iter().any(|r| r == "sentence"));
@@ -846,7 +951,9 @@ mod tests {
     #[test]
     fn short_words_wait_for_the_user() {
         let mut checker = Checker::new();
-        for word in ["larp", "slk", "smb", "krl", "tem", "eu", "se", "nem", "ver", "o", "wich"] {
+        for word in [
+            "larp", "slk", "smb", "krl", "tem", "eu", "se", "nem", "ver", "o", "wich",
+        ] {
             let text = format!("i wrote {word} in my notes");
             let issues = checker.check(&text, Format::Plain);
             let issue = issues
@@ -871,8 +978,14 @@ mod tests {
             assert_eq!(issue.preselected(), None, "{word}: {issue:#?}");
         }
         let issues = checker.check("i wrote ROBUX in my notes", Format::Plain);
-        let robux = issues.iter().find(|i| i.original == "ROBUX").expect("ROBUX is flagged");
-        assert!(edit_distance("ROBUX", &robux.replacements[0]) <= 1, "{robux:#?}");
+        let robux = issues
+            .iter()
+            .find(|i| i.original == "ROBUX")
+            .expect("ROBUX is flagged");
+        assert!(
+            edit_distance("ROBUX", &robux.replacements[0]) <= 1,
+            "{robux:#?}"
+        );
     }
 
     #[test]
@@ -880,12 +993,19 @@ mod tests {
         let mut checker = Checker::new();
         let text = "vai se fuder elon musk morre praga";
         let fixed = checker.fix(text, Format::Plain, FixMode::Safe);
-        assert!(fixed.applied.iter().all(|i| !i.kind.is_spelling()), "{:#?}", fixed.applied);
+        assert!(
+            fixed.applied.iter().all(|i| !i.kind.is_spelling()),
+            "{:#?}",
+            fixed.applied
+        );
         let issues = checker.check(text, Format::Plain);
         let spelling: Vec<&Issue> = issues.iter().filter(|i| i.kind.is_spelling()).collect();
         assert!(!spelling.is_empty(), "{issues:#?}");
         assert!(spelling.iter().all(|i| i.not_english), "{spelling:#?}");
-        assert!(spelling.iter().all(|i| i.preselected().is_none()), "{spelling:#?}");
+        assert!(
+            spelling.iter().all(|i| i.preselected().is_none()),
+            "{spelling:#?}"
+        );
     }
 
     #[test]
@@ -905,7 +1025,11 @@ mod tests {
     #[test]
     fn an_english_sentence_with_one_typo_is_still_fixed() {
         let mut checker = Checker::new();
-        let fixed = checker.fix("i dropped the colateral damage report", Format::Plain, FixMode::Safe);
+        let fixed = checker.fix(
+            "i dropped the colateral damage report",
+            Format::Plain,
+            FixMode::Safe,
+        );
         assert_eq!(fixed.text, "i dropped the collateral damage report");
     }
 
@@ -915,7 +1039,11 @@ mod tests {
         let text = "i love radiohead and blackpink, hypeboy is my favorite";
         let issues = checker.check(text, Format::Plain);
         assert!(issues.iter().all(|i| !i.not_english), "{issues:#?}");
-        let fixed = checker.fix("i love blackpink and the colateral funk", Format::Plain, FixMode::Safe);
+        let fixed = checker.fix(
+            "i love blackpink and the colateral funk",
+            Format::Plain,
+            FixMode::Safe,
+        );
         assert!(fixed.text.contains("collateral"), "{fixed:#?}");
     }
 
@@ -950,7 +1078,10 @@ mod tests {
     fn its_takes_the_contraction_even_with_two_suggestions() {
         let mut checker = Checker::new();
         let issues = checker.check("its working very well here", Format::Plain);
-        let its = issues.iter().find(|i| i.original == "its").expect("its is flagged");
+        let its = issues
+            .iter()
+            .find(|i| i.original == "its")
+            .expect("its is flagged");
         assert!(its.replacements.iter().any(|r| r == "it has"), "{its:#?}");
         assert_eq!(its.preselected(), Some("it's"));
     }
@@ -959,11 +1090,20 @@ mod tests {
     fn its_the_offers_the_contraction_first() {
         let mut checker = Checker::new();
         let issues = checker.check("wake up its the 1st of the month", Format::Plain);
-        let phrase = issues.iter().find(|i| i.original == "its the").expect("its the is flagged");
+        let phrase = issues
+            .iter()
+            .find(|i| i.original == "its the")
+            .expect("its the is flagged");
         assert_eq!(phrase.kind.name(), "Repetition");
         assert_eq!(phrase.replacements[0], "it's the", "{phrase:#?}");
-        assert!(phrase.replacements.iter().any(|r| r == "its"), "{phrase:#?}");
-        assert!(phrase.replacements.iter().any(|r| r == "the"), "{phrase:#?}");
+        assert!(
+            phrase.replacements.iter().any(|r| r == "its"),
+            "{phrase:#?}"
+        );
+        assert!(
+            phrase.replacements.iter().any(|r| r == "the"),
+            "{phrase:#?}"
+        );
         assert_eq!(phrase.preselected(), Some("it's the"));
     }
 
@@ -971,12 +1111,22 @@ mod tests {
     fn safe_fix_applies_only_the_preselected_replacement() {
         let mut checker = Checker::new();
         for (text, fixed) in [
-            ("HAPPENED THE EXATCLY SAME THING", "HAPPENED THE Exactly SAME THING"),
+            (
+                "HAPPENED THE EXATCLY SAME THING",
+                "HAPPENED THE Exactly SAME THING",
+            ),
             ("i love radiohead", "i love radiohead"),
             ("its working very well here", "it's working very well here"),
-            ("wake up its the 1st of the month", "wake up it's the 1st of the month"),
+            (
+                "wake up its the 1st of the month",
+                "wake up it's the 1st of the month",
+            ),
         ] {
-            assert_eq!(checker.fix(text, Format::Plain, FixMode::Safe).text, fixed, "{text}");
+            assert_eq!(
+                checker.fix(text, Format::Plain, FixMode::Safe).text,
+                fixed,
+                "{text}"
+            );
         }
     }
 
@@ -986,7 +1136,10 @@ mod tests {
             without ever stopping for a breath and it goes on for so long that the checker should call it \
             far too long to read comfortably in one go.";
         let issues = Checker::new().check(text, Format::Plain);
-        assert!(issues.iter().any(|i| i.original == "sentense"), "{issues:#?}");
+        assert!(
+            issues.iter().any(|i| i.original == "sentense"),
+            "{issues:#?}"
+        );
     }
 
     #[test]
@@ -1017,7 +1170,12 @@ mod tests {
         let mut checker = formal();
         let issues = checker.check("i think btw it works", Format::Plain);
         assert!(issues.iter().any(|i| i.original == "i"), "{issues:#?}");
-        assert!(issues.iter().any(|i| i.original.eq_ignore_ascii_case("btw")), "{issues:#?}");
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.original.eq_ignore_ascii_case("btw")),
+            "{issues:#?}"
+        );
     }
 
     #[test]
@@ -1034,19 +1192,42 @@ mod tests {
         let text = "Kubectl, KUBECTL and Neovim.";
         let mut casual = Checker::new();
         let issues = casual.check(text, Format::Plain);
-        assert!(issues.iter().all(|i| !i.original.eq_ignore_ascii_case("kubectl")), "{issues:#?}");
-        assert!(issues.iter().all(|i| !i.original.eq_ignore_ascii_case("neovim")), "{issues:#?}");
+        assert!(
+            issues
+                .iter()
+                .all(|i| !i.original.eq_ignore_ascii_case("kubectl")),
+            "{issues:#?}"
+        );
+        assert!(
+            issues
+                .iter()
+                .all(|i| !i.original.eq_ignore_ascii_case("neovim")),
+            "{issues:#?}"
+        );
         let mut strict = formal();
         let issues = strict.check(text, Format::Plain);
-        assert!(issues.iter().all(|i| !i.original.eq_ignore_ascii_case("kubectl")), "{issues:#?}");
-        assert!(issues.iter().all(|i| !i.original.eq_ignore_ascii_case("neovim")), "{issues:#?}");
+        assert!(
+            issues
+                .iter()
+                .all(|i| !i.original.eq_ignore_ascii_case("kubectl")),
+            "{issues:#?}"
+        );
+        assert!(
+            issues
+                .iter()
+                .all(|i| !i.original.eq_ignore_ascii_case("neovim")),
+            "{issues:#?}"
+        );
     }
 
     #[test]
     fn user_words_are_accepted_in_both_tones() {
         let text = "Ask Pedrinho about it.";
         let flagged = |checker: &mut Checker| {
-            checker.check(text, Format::Plain).iter().any(|i| i.original == "Pedrinho")
+            checker
+                .check(text, Format::Plain)
+                .iter()
+                .any(|i| i.original == "Pedrinho")
         };
         assert!(flagged(&mut Checker::new()));
         assert!(flagged(&mut formal()));
@@ -1077,7 +1258,10 @@ mod tests {
         assert!(user_words::add(&path, "Pedrinho").unwrap());
         assert!(!user_words::add(&path, "pedrinho").unwrap());
         assert!(user_words::add(&path, "Ana").unwrap());
-        assert_eq!(user_words::load(&path).unwrap(), vec!["Ana".to_string(), "Pedrinho".to_string()]);
+        assert_eq!(
+            user_words::load(&path).unwrap(),
+            vec!["Ana".to_string(), "Pedrinho".to_string()]
+        );
         assert!(user_words::remove(&path, "PEDRINHO").unwrap());
         assert!(!user_words::remove(&path, "Pedrinho").unwrap());
         assert_eq!(user_words::load(&path).unwrap(), vec!["Ana".to_string()]);
@@ -1086,7 +1270,10 @@ mod tests {
 
     #[test]
     fn apply_splices_in_order_and_skips_overlaps() {
-        assert_eq!(apply("abcdef", [(4..5, "E"), (0..1, "A"), (0..2, "x")]), "AbcdEf");
+        assert_eq!(
+            apply("abcdef", [(4..5, "E"), (0..1, "A"), (0..2, "x")]),
+            "AbcdEf"
+        );
     }
 
     fn with_model() -> Option<Checker> {
@@ -1094,7 +1281,11 @@ mod tests {
         if !id.is_installed() {
             return None;
         }
-        let options = Options { model: id.spec(), brazilian_rules: false, ..Options::default() };
+        let options = Options {
+            model: id.spec(),
+            brazilian_rules: false,
+            ..Options::default()
+        };
         Some(Checker::with_options(options))
     }
 
@@ -1133,7 +1324,10 @@ mod tests {
         let issues = checker.check(text, Format::Plain);
         let suggested: Vec<&Issue> = issues.iter().filter(|issue| issue.suggested_only).collect();
         assert!(!suggested.is_empty(), "{issues:#?}");
-        assert!(suggested.iter().all(|issue| issue.preselected().is_none()), "{issues:#?}");
+        assert!(
+            suggested.iter().all(|issue| issue.preselected().is_none()),
+            "{issues:#?}"
+        );
     }
 
     #[test]
@@ -1142,8 +1336,16 @@ mod tests {
             return;
         };
         let fixed = checker.fix("he dont like it", Format::Plain, FixMode::Safe);
-        assert!(fixed.applied.iter().all(|issue| !issue.suggested_only), "{:#?}", fixed.applied);
-        assert!(fixed.remaining.iter().any(|issue| issue.suggested_only), "{:#?}", fixed.remaining);
+        assert!(
+            fixed.applied.iter().all(|issue| !issue.suggested_only),
+            "{:#?}",
+            fixed.applied
+        );
+        assert!(
+            fixed.remaining.iter().any(|issue| issue.suggested_only),
+            "{:#?}",
+            fixed.remaining
+        );
     }
 
     #[test]
@@ -1154,8 +1356,10 @@ mod tests {
         for text in ["this is an test", "he dont like it", "i was waiting you"] {
             let issues = checker.check(text, Format::Plain);
             for suggested in issues.iter().filter(|issue| issue.suggested_only) {
-                let touches_rule =
-                    issues.iter().filter(|issue| !issue.suggested_only).any(|rule| touches(rule, suggested));
+                let touches_rule = issues
+                    .iter()
+                    .filter(|issue| !issue.suggested_only)
+                    .any(|rule| touches(rule, suggested));
                 assert!(!touches_rule, "{text}: {issues:#?}");
             }
         }
@@ -1165,6 +1369,9 @@ mod tests {
     fn the_model_stays_off_without_a_directory() {
         let mut checker = Checker::new();
         let issues = checker.check("he dont like it", Format::Plain);
-        assert!(issues.iter().all(|issue| !issue.suggested_only), "{issues:#?}");
+        assert!(
+            issues.iter().all(|issue| !issue.suggested_only),
+            "{issues:#?}"
+        );
     }
 }

@@ -12,7 +12,9 @@ pub const GRAMMAR: &str = "Can I make a question about the API?";
 pub fn issues(text: &str) -> Vec<Issue> {
     static CHECKER: OnceLock<Mutex<Checker>> = OnceLock::new();
     let checker = CHECKER.get_or_init(|| Mutex::new(Checker::new()));
-    let mut checker = checker.lock().expect("the shared checker is never poisoned");
+    let mut checker = checker
+        .lock()
+        .expect("the shared checker is never poisoned");
     checker.check(text, Format::Plain)
 }
 
@@ -137,7 +139,11 @@ impl Wire {
     }
 
     pub fn press(&mut self, key: Key) {
-        let outcome = self.overlay.as_mut().and_then(State::review_mut).map(|review| review.key(key));
+        let outcome = self
+            .overlay
+            .as_mut()
+            .and_then(State::review_mut)
+            .map(|review| review.key(key));
         if let Some(outcome) = outcome {
             self.send(Event::Outcome(outcome));
         }

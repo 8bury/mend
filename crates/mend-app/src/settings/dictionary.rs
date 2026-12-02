@@ -45,7 +45,10 @@ fn words_section(ui: &Ui, p: Paint) -> El {
             p,
             "words-empty",
             "No words yet",
-            vec![layout::description(p, "Words you add from the popup with A show up here.")],
+            vec![layout::description(
+                p,
+                "Words you add from the popup with A show up here.",
+            )],
             el().key("words-empty-none"),
         ));
     } else {

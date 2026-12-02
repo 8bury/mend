@@ -2,8 +2,8 @@ use std::ptr;
 
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW,
-    RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
+    RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -43,7 +43,9 @@ fn open(subkey: &str, access: u32) -> Result<Option<HKEY>, String> {
     match status {
         ERROR_SUCCESS => Ok(Some(key)),
         ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(None),
-        other => Err(format!("could not open the Windows startup applications: error {other}")),
+        other => Err(format!(
+            "could not open the Windows startup applications: error {other}"
+        )),
     }
 }
 
@@ -52,27 +54,55 @@ fn command(key: HKEY) -> Result<Option<String>, String> {
     let mut kind: REG_VALUE_TYPE = 0;
     let mut size = 0u32;
     let status = unsafe {
-        RegQueryValueExW(key, name.as_ptr(), ptr::null(), &mut kind, ptr::null_mut(), &mut size)
+        RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            ptr::null(),
+            &mut kind,
+            ptr::null_mut(),
+            &mut size,
+        )
     };
     match status {
         ERROR_SUCCESS => {}
         ERROR_FILE_NOT_FOUND => return Ok(None),
-        other => return Err(format!("could not read the Mend startup registration: error {other}")),
+        other => {
+            return Err(format!(
+                "could not read the Mend startup registration: error {other}"
+            ));
+        }
     }
     let mut buffer = vec![0u8; size as usize];
     let status = unsafe {
-        RegQueryValueExW(key, name.as_ptr(), ptr::null(), &mut kind, buffer.as_mut_ptr(), &mut size)
+        RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            ptr::null(),
+            &mut kind,
+            buffer.as_mut_ptr(),
+            &mut size,
+        )
     };
     if status != ERROR_SUCCESS {
-        return Err(format!("could not read the Mend startup registration: error {status}"));
+        return Err(format!(
+            "could not read the Mend startup registration: error {status}"
+        ));
     }
     buffer.truncate(size as usize);
     Ok(Some(decode(&buffer)))
 }
 
 fn decode(bytes: &[u8]) -> String {
-    let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
-    let end = units.iter().position(|unit| *unit == 0).unwrap_or(units.len());
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    let end = units
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(units.len());
     String::from_utf16_lossy(&units[..end])
 }
 
@@ -94,7 +124,9 @@ fn write_startup_command(value: &str) -> Result<(), String> {
         )
     };
     if status != ERROR_SUCCESS {
-        return Err(format!("could not open the Windows startup applications: error {status}"));
+        return Err(format!(
+            "could not open the Windows startup applications: error {status}"
+        ));
     }
     let name = wide(VALUE_NAME);
     let value = wide(value);
@@ -111,7 +143,9 @@ fn write_startup_command(value: &str) -> Result<(), String> {
     };
     unsafe { RegCloseKey(key) };
     if status != ERROR_SUCCESS {
-        return Err(format!("could not register Mend to launch at login: error {status}"));
+        return Err(format!(
+            "could not register Mend to launch at login: error {status}"
+        ));
     }
     Ok(())
 }
@@ -125,7 +159,9 @@ fn remove_startup_command() -> Result<(), String> {
     unsafe { RegCloseKey(key) };
     match status {
         ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
-        other => Err(format!("could not unregister Mend from Windows startup: error {other}")),
+        other => Err(format!(
+            "could not unregister Mend from Windows startup: error {other}"
+        )),
     }
 }
 
@@ -148,7 +184,15 @@ mod tests {
     #[test]
     fn the_registered_command_reads_back() {
         let value = startup_command(std::path::Path::new(r"C:\Mend\mend-app.exe"));
-        assert_eq!(decode(&wide(&value).iter().flat_map(|unit| unit.to_le_bytes()).collect::<Vec<u8>>()), value);
+        assert_eq!(
+            decode(
+                &wide(&value)
+                    .iter()
+                    .flat_map(|unit| unit.to_le_bytes())
+                    .collect::<Vec<u8>>()
+            ),
+            value
+        );
         assert_eq!(decode(&[]), "");
     }
 

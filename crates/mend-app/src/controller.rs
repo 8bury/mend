@@ -49,8 +49,14 @@ enum Step {
 enum Phase {
     #[default]
     Idle,
-    Reading { since: u64, card: bool },
-    Card { until: u64, step: Step },
+    Reading {
+        since: u64,
+        card: bool,
+    },
+    Card {
+        until: u64,
+        step: Step,
+    },
     Reviewing,
     Refreshing,
     Hiding(Step),
@@ -99,7 +105,10 @@ impl Controller {
             Phase::Reviewing => self.cancel(),
             Phase::Idle => {
                 self.text.clear();
-                self.phase = Phase::Reading { since: self.clock, card: false };
+                self.phase = Phase::Reading {
+                    since: self.clock,
+                    card: false,
+                };
                 vec![Effect::Capture]
             }
             _ => Vec::new(),
@@ -133,7 +142,13 @@ impl Controller {
 
     fn add_word(&mut self, word: String) -> Vec<Effect> {
         self.phase = Phase::Refreshing;
-        vec![Effect::Show { state: State::Checking, keys: false }, Effect::AddWord(word)]
+        vec![
+            Effect::Show {
+                state: State::Checking,
+                keys: false,
+            },
+            Effect::AddWord(word),
+        ]
     }
 
     fn captured(&mut self, result: Result<String, String>) -> Vec<Effect> {
@@ -148,8 +163,14 @@ impl Controller {
 
     fn checked(&mut self, issues: Vec<Issue>, keys: bool) -> Vec<Effect> {
         if issues.is_empty() {
-            self.phase = Phase::Card { until: self.clock + CLEAN_CARD_MS, step: Step::Restore };
-            vec![Effect::Show { state: State::NoIssues, keys: false }]
+            self.phase = Phase::Card {
+                until: self.clock + CLEAN_CARD_MS,
+                step: Step::Restore,
+            };
+            vec![Effect::Show {
+                state: State::NoIssues,
+                keys: false,
+            }]
         } else {
             let state = State::Review(Review::new(self.text.clone(), issues));
             self.phase = Phase::Reviewing;
@@ -158,8 +179,14 @@ impl Controller {
     }
 
     fn error(&mut self, message: String) -> Vec<Effect> {
-        self.phase = Phase::Card { until: self.clock + ERROR_CARD_MS, step: Step::Restore };
-        vec![Effect::Show { state: State::Error(message), keys: false }]
+        self.phase = Phase::Card {
+            until: self.clock + ERROR_CARD_MS,
+            step: Step::Restore,
+        };
+        vec![Effect::Show {
+            state: State::Error(message),
+            keys: false,
+        }]
     }
 
     fn applied(&mut self, result: Result<(), String>) -> Vec<Effect> {
@@ -195,8 +222,14 @@ impl Controller {
             && !*card
             && self.clock.saturating_sub(*since) >= SLOW_CHECK_MS
         {
-            self.phase = Phase::Reading { since: *since, card: true };
-            return vec![Effect::Show { state: State::Checking, keys: false }];
+            self.phase = Phase::Reading {
+                since: *since,
+                card: true,
+            };
+            return vec![Effect::Show {
+                state: State::Checking,
+                keys: false,
+            }];
         }
         if let Phase::Card { until, step } = &self.phase
             && self.clock >= *until
@@ -216,11 +249,17 @@ mod tests {
     use crate::popup::Key;
 
     fn reading() -> Wire {
-        Wire::new().capturing(vec![Ok(SPELLING.to_string())]).checking(SPELLING)
+        Wire::new()
+            .capturing(vec![Ok(SPELLING.to_string())])
+            .checking(SPELLING)
     }
 
     fn result_text(wire: &Wire) -> String {
-        let review = wire.overlay.as_ref().and_then(State::review).expect("a review is open");
+        let review = wire
+            .overlay
+            .as_ref()
+            .and_then(State::review)
+            .expect("a review is open");
         review.result_text()
     }
 
@@ -229,11 +268,20 @@ mod tests {
         let mut wire = reading();
         wire.send(Event::Trigger);
         assert_eq!(wire.work(), [Effect::Capture]);
-        assert!(wire.ui().is_empty(), "nothing shows while the capture is fast");
+        assert!(
+            wire.ui().is_empty(),
+            "nothing shows while the capture is fast"
+        );
         wire.tick(SLOW_CHECK_MS - 1);
         assert!(wire.ui().is_empty());
         wire.tick(SLOW_CHECK_MS);
-        assert_eq!(wire.ui(), [Effect::Show { state: State::Checking, keys: false }]);
+        assert_eq!(
+            wire.ui(),
+            [Effect::Show {
+                state: State::Checking,
+                keys: false
+            }]
+        );
         wire.tick(SLOW_CHECK_MS * 4);
         assert!(wire.ui().is_empty(), "the card shows once");
     }
@@ -244,10 +292,19 @@ mod tests {
         wire.send(Event::Trigger);
         wire.run();
         let shown = wire.ui();
-        assert!(matches!(shown.as_slice(), [Effect::Show { state: State::Review(_), keys: true }]));
+        assert!(matches!(
+            shown.as_slice(),
+            [Effect::Show {
+                state: State::Review(_),
+                keys: true
+            }]
+        ));
         assert!(wire.keys, "the review takes the keys");
         wire.tick(SLOW_CHECK_MS * 2);
-        assert!(wire.ui().is_empty(), "the checking card never appears once the review is up");
+        assert!(
+            wire.ui().is_empty(),
+            "the checking card never appears once the review is up"
+        );
     }
 
     #[test]
@@ -257,7 +314,10 @@ mod tests {
         wire.run();
         assert_eq!(
             wire.ui(),
-            [Effect::Show { state: State::Error("Select some text first".to_string()), keys: false }]
+            [Effect::Show {
+                state: State::Error("Select some text first".to_string()),
+                keys: false
+            }]
         );
         wire.tick(ERROR_CARD_MS - 1);
         assert!(wire.ui().is_empty());
@@ -266,7 +326,10 @@ mod tests {
         assert!(!wire.keys);
         wire.send(Event::Hidden);
         wire.run();
-        assert!(wire.work().is_empty(), "a failed capture holds nothing to restore");
+        assert!(
+            wire.work().is_empty(),
+            "a failed capture holds nothing to restore"
+        );
         assert!(!wire.controller.busy());
     }
 
@@ -275,7 +338,13 @@ mod tests {
         let mut wire = Wire::new().capturing(vec![Ok("A short note.".to_string())]);
         wire.send(Event::Trigger);
         wire.run();
-        assert_eq!(wire.ui(), [Effect::Show { state: State::NoIssues, keys: false }]);
+        assert_eq!(
+            wire.ui(),
+            [Effect::Show {
+                state: State::NoIssues,
+                keys: false
+            }]
+        );
         wire.tick(CLEAN_CARD_MS);
         assert_eq!(wire.ui(), [Effect::Hide]);
         wire.send(Event::Hidden);
@@ -291,11 +360,17 @@ mod tests {
         let wanted = result_text(&wire);
         wire.press(Key::Enter);
         assert_eq!(wire.ui(), [Effect::Hide]);
-        assert!(wire.work().is_empty(), "nothing is written before the hide took effect");
+        assert!(
+            wire.work().is_empty(),
+            "nothing is written before the hide took effect"
+        );
         wire.send(Event::Hidden);
         assert_eq!(wire.work(), [Effect::Replace(wanted.clone())]);
         wire.run();
-        assert_eq!(wire.worker.input().replaced, [(SPELLING.to_string(), wanted)]);
+        assert_eq!(
+            wire.worker.input().replaced,
+            [(SPELLING.to_string(), wanted)]
+        );
         assert!(wire.worker.input().cancelled.is_empty());
         assert!(!wire.controller.busy());
     }
@@ -305,7 +380,11 @@ mod tests {
         let mut wire = reading();
         wire.send(Event::Trigger);
         wire.settle();
-        let count = wire.overlay.as_ref().and_then(State::review).map_or(0, |review| review.changes().len());
+        let count = wire
+            .overlay
+            .as_ref()
+            .and_then(State::review)
+            .map_or(0, |review| review.changes().len());
         assert!(count > 0, "the sample has something to fix");
         for _ in 0..count {
             wire.press(Key::Backspace);
@@ -315,7 +394,10 @@ mod tests {
         assert_eq!(wire.ui(), [Effect::Hide]);
         wire.send(Event::Hidden);
         wire.run();
-        assert!(wire.worker.input().replaced.is_empty(), "an unchanged text is not pasted");
+        assert!(
+            wire.worker.input().replaced.is_empty(),
+            "an unchanged text is not pasted"
+        );
         assert_eq!(wire.worker.input().cancelled, [SPELLING.to_string()]);
     }
 
@@ -335,16 +417,30 @@ mod tests {
     #[test]
     fn adding_a_word_rechecks_the_same_text_and_comes_back_to_a_review() {
         let text = "apreciate";
-        let mut wire = Wire::new().capturing(vec![Ok(text.to_string())]).checking(text);
+        let mut wire = Wire::new()
+            .capturing(vec![Ok(text.to_string())])
+            .checking(text);
         wire.send(Event::Trigger);
         wire.settle();
         assert!(wire.keys);
         wire.press(Key::AddWord);
-        assert_eq!(wire.ui(), [Effect::Show { state: State::Checking, keys: false }]);
+        assert_eq!(
+            wire.ui(),
+            [Effect::Show {
+                state: State::Checking,
+                keys: false
+            }]
+        );
         assert_eq!(wire.work(), [Effect::AddWord("apreciate".to_string())]);
         wire.run();
         assert_eq!(wire.worker.rules().added, ["apreciate".to_string()]);
-        assert_eq!(wire.ui(), [Effect::Show { state: State::NoIssues, keys: false }]);
+        assert_eq!(
+            wire.ui(),
+            [Effect::Show {
+                state: State::NoIssues,
+                keys: false
+            }]
+        );
         wire.tick(CLEAN_CARD_MS);
         wire.send(Event::Hidden);
         wire.run();
@@ -363,7 +459,10 @@ mod tests {
             wire.ui(),
             [
                 Effect::Hide,
-                Effect::Show { state: State::Error("the clipboard is busy".to_string()), keys: false },
+                Effect::Show {
+                    state: State::Error("the clipboard is busy".to_string()),
+                    keys: false
+                },
             ]
         );
         wire.tick(ERROR_CARD_MS);
@@ -387,9 +486,19 @@ mod tests {
         let mut wire = reading();
         wire.send(Event::Trigger);
         wire.send(Event::Trigger);
-        assert_eq!(wire.work(), [Effect::Capture], "the second press changes nothing");
+        assert_eq!(
+            wire.work(),
+            [Effect::Capture],
+            "the second press changes nothing"
+        );
         wire.run();
-        assert!(matches!(wire.ui().as_slice(), [Effect::Show { state: State::Review(_), keys: true }]));
+        assert!(matches!(
+            wire.ui().as_slice(),
+            [Effect::Show {
+                state: State::Review(_),
+                keys: true
+            }]
+        ));
     }
 
     #[test]

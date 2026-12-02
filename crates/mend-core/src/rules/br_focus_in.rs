@@ -3,7 +3,14 @@ use harper_core::{Document, Token, TokenStringExt};
 
 pub struct FocusIn;
 
-const FOCUS_FORMS: &[&str] = &["focus", "focuses", "focused", "focusing", "focussed", "focussing"];
+const FOCUS_FORMS: &[&str] = &[
+    "focus",
+    "focuses",
+    "focused",
+    "focusing",
+    "focussed",
+    "focussing",
+];
 const HEADS: &[&str] = &[
     "a", "an", "the", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these",
     "those", "some",
@@ -131,7 +138,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut FocusIn, text), 0, "FocusIn fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut FocusIn, text),
+            0,
+            "FocusIn fired on {text:?}"
+        );
     }
 
     #[test]
@@ -144,7 +155,10 @@ mod tests {
             fixes("I want to focus in the product roadmap."),
             ["I want to focus on the product roadmap."]
         );
-        assert_eq!(fixes("She focuses in her thesis."), ["She focuses on her thesis."]);
+        assert_eq!(
+            fixes("She focuses in her thesis."),
+            ["She focuses on her thesis."]
+        );
         assert_eq!(
             fixes("We are focusing in this bug today."),
             ["We are focusing on this bug today."]

@@ -7,11 +7,26 @@ const DETERMINERS: &[&str] = &[
     "the", "a", "an", "this", "that", "my", "our", "your", "his", "her", "their",
 ];
 const EVENT_NOUNS: &[&str] = &[
-    "party", "concert", "meetup", "conference", "festival", "wedding", "funeral",
+    "party",
+    "concert",
+    "meetup",
+    "conference",
+    "festival",
+    "wedding",
+    "funeral",
 ];
 const POINT_NOUNS: &[&str] = &[
-    "airport", "station", "hotel", "restaurant", "office", "party", "concert", "venue", "gate",
-    "entrance", "door",
+    "airport",
+    "station",
+    "hotel",
+    "restaurant",
+    "office",
+    "party",
+    "concert",
+    "venue",
+    "gate",
+    "entrance",
+    "door",
 ];
 const ARRIVING: &[&str] = &["arrive", "arrives", "arrived", "arriving"];
 
@@ -110,7 +125,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut InAtPlace, text), 0, "InAtPlace fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut InAtPlace, text),
+            0,
+            "InAtPlace fired on {text:?}"
+        );
     }
 
     #[test]
@@ -123,13 +142,22 @@ mod tests {
             fixes("it was my first time in a concert"),
             ["it was my first time at a concert"]
         );
-        assert_eq!(fixes("i saw her in the conference"), ["i saw her at the conference"]);
-        assert_eq!(fixes("we talked in the meetup"), ["we talked at the meetup"]);
+        assert_eq!(
+            fixes("i saw her in the conference"),
+            ["i saw her at the conference"]
+        );
+        assert_eq!(
+            fixes("we talked in the meetup"),
+            ["we talked at the meetup"]
+        );
     }
 
     #[test]
     fn arriving_somewhere_takes_at() {
-        assert_eq!(fixes("i arrived in the airport late"), ["i arrived at the airport late"]);
+        assert_eq!(
+            fixes("i arrived in the airport late"),
+            ["i arrived at the airport late"]
+        );
         assert_eq!(
             fixes("she arrives in the office early"),
             ["she arrives at the office early"]

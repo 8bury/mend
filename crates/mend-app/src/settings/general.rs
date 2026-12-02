@@ -17,11 +17,17 @@ fn shortcut_section(ui: &Ui, p: Paint) -> El {
     let mut lines = Vec::new();
     match ui.owner {
         Owner::App => {
-            lines.push(layout::description(p, "Press it in any app to check the selected text."));
+            lines.push(layout::description(
+                p,
+                "Press it in any app to check the selected text.",
+            ));
         }
         Owner::Hyprland => lines.push(layout::description(p, "Set in your Hyprland config")),
         Owner::Desktop => {
-            lines.push(layout::description(p, "Change it in your desktop's keyboard shortcut settings"));
+            lines.push(layout::description(
+                p,
+                "Change it in your desktop's keyboard shortcut settings",
+            ));
         }
     }
     if let Some(message) = &ui.shortcut_error {
@@ -31,7 +37,13 @@ fn shortcut_section(ui: &Ui, p: Paint) -> El {
         Owner::App => shortcut_control(ui, p),
         Owner::Hyprland | Owner::Desktop => keycaps(ui, p),
     };
-    rows.push(layout::plain_row(p, "check-selection", "Check selection", lines, control));
+    rows.push(layout::plain_row(
+        p,
+        "check-selection",
+        "Check selection",
+        lines,
+        control,
+    ));
     if ui.owner == Owner::Hyprland {
         rows.push(layout::setting_row(
             p,
@@ -85,8 +97,16 @@ fn setup_section(ui: &Ui, p: Paint) -> El {
             p,
             "all-set",
             "All set",
-            layout::icon_title(p, &rune_theme_opencode::icons::CIRCLE_CHECK, p.success(), "All set"),
-            vec![layout::description(p, "Mend has everything it needs on this computer.")],
+            layout::icon_title(
+                p,
+                &rune_theme_opencode::icons::CIRCLE_CHECK,
+                p.success(),
+                "All set",
+            ),
+            vec![layout::description(
+                p,
+                "Mend has everything it needs on this computer.",
+            )],
             rune::el().key("all-set-none"),
         )]
     } else {
@@ -98,7 +118,12 @@ fn setup_section(ui: &Ui, p: Paint) -> El {
                     p,
                     &format!("problem-{index}"),
                     problem,
-                    layout::icon_title(p, &rune_theme_opencode::icons::WARNING, p.warning(), problem),
+                    layout::icon_title(
+                        p,
+                        &rune_theme_opencode::icons::WARNING,
+                        p.warning(),
+                        problem,
+                    ),
                     Vec::new(),
                     rune::el().key(format!("problem-none-{index}")),
                 )

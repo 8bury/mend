@@ -3,25 +3,83 @@ use harper_core::{Document, Punctuation, Token, TokenKind, TokenStringExt};
 
 pub struct DroppedSubject;
 
-const FOLLOWERS: &[&str] = &["not", "so", "too", "very", "really", "kinda", "pretty", "that"];
+const FOLLOWERS: &[&str] = &[
+    "not", "so", "too", "very", "really", "kinda", "pretty", "that",
+];
 const NEGATIONS: &[&str] = &["don't", "dont", "doesn't", "doesnt", "didn't", "didnt"];
 const PRONOUNS: &[&str] = &["i", "you", "he", "she", "it", "we", "they"];
 const REPORTING: &[&str] = &[
     "think", "believe", "guess", "suppose", "bet", "feel", "know", "hope", "heard", "said",
 ];
 const DESCRIPTORS: &[&str] = &[
-    "a", "an", "the", "not", "so", "too", "very", "really", "kinda", "pretty", "that", "good",
-    "great", "bad", "fine", "better", "worse", "hard", "easy", "true", "false", "worth", "possible",
-    "impossible", "funny", "crazy", "weird", "nice", "cool", "fair", "clear", "obvious", "safe",
-    "late", "early",
+    "a",
+    "an",
+    "the",
+    "not",
+    "so",
+    "too",
+    "very",
+    "really",
+    "kinda",
+    "pretty",
+    "that",
+    "good",
+    "great",
+    "bad",
+    "fine",
+    "better",
+    "worse",
+    "hard",
+    "easy",
+    "true",
+    "false",
+    "worth",
+    "possible",
+    "impossible",
+    "funny",
+    "crazy",
+    "weird",
+    "nice",
+    "cool",
+    "fair",
+    "clear",
+    "obvious",
+    "safe",
+    "late",
+    "early",
 ];
 const NOUN_CLAUSES: &[&str] = &[
-    "what", "all", "everything", "anything", "something", "thing", "things", "one", "part",
+    "what",
+    "all",
+    "everything",
+    "anything",
+    "something",
+    "thing",
+    "things",
+    "one",
+    "part",
     "reason",
 ];
 const TRAILERS: &[&str] = &[
-    "lol", "tbh", "ngl", "imo", "imho", "idk", "fr", "bro", "bruh", "pls", "plz", "tho", "though",
-    "anyway", "anyways", "seriously", "honestly", "ok", "okay",
+    "lol",
+    "tbh",
+    "ngl",
+    "imo",
+    "imho",
+    "idk",
+    "fr",
+    "bro",
+    "bruh",
+    "pls",
+    "plz",
+    "tho",
+    "though",
+    "anyway",
+    "anyways",
+    "seriously",
+    "honestly",
+    "ok",
+    "okay",
 ];
 
 fn text(token: &Token, source: &[char]) -> String {
@@ -52,7 +110,10 @@ fn laughter(word: &str) -> bool {
     ["ha", "he", "hi", "rs"].iter().any(|unit| {
         word.len() >= unit.len() * 2
             && word.len().is_multiple_of(unit.len())
-            && word.as_bytes().chunks(unit.len()).all(|chunk| chunk == unit.as_bytes())
+            && word
+                .as_bytes()
+                .chunks(unit.len())
+                .all(|chunk| chunk == unit.as_bytes())
     })
 }
 
@@ -196,7 +257,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut DroppedSubject, text), 0, "DroppedSubject fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut DroppedSubject, text),
+            0,
+            "DroppedSubject fired on {text:?}"
+        );
     }
 
     #[test]
@@ -217,10 +282,13 @@ mod tests {
         assert_eq!(fixes("is too much"), ["it's too much"]);
         assert_eq!(fixes("is pretty good"), ["it's pretty good"]);
         assert_eq!(fixes("tbh is not worth it"), ["tbh it's not worth it"]);
-        assert_eq!(fixes("is not that hard, is so simple"), [
-            "it's not that hard, is so simple",
-            "is not that hard, it's so simple",
-        ]);
+        assert_eq!(
+            fixes("is not that hard, is so simple"),
+            [
+                "it's not that hard, is so simple",
+                "is not that hard, it's so simple",
+            ]
+        );
     }
 
     #[test]
@@ -253,12 +321,21 @@ mod tests {
 
     #[test]
     fn an_opinion_keeps_its_subject() {
-        assert_eq!(fixes("i think is a good idea"), ["i think it's a good idea"]);
+        assert_eq!(
+            fixes("i think is a good idea"),
+            ["i think it's a good idea"]
+        );
         assert_eq!(fixes("i guess is fine"), ["i guess it's fine"]);
         assert_eq!(fixes("i believe is not true"), ["i believe it's not true"]);
-        assert_eq!(fixes("i think is really hard"), ["i think it's really hard"]);
+        assert_eq!(
+            fixes("i think is really hard"),
+            ["i think it's really hard"]
+        );
         assert_eq!(fixes("i know is possible"), ["i know it's possible"]);
-        assert_eq!(fixes("tbh i think is a good idea"), ["tbh i think it's a good idea"]);
+        assert_eq!(
+            fixes("tbh i think is a good idea"),
+            ["tbh i think it's a good idea"]
+        );
     }
 
     #[test]

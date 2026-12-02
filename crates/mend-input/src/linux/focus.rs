@@ -59,14 +59,7 @@ fn x11_app() -> Option<String> {
         return None;
     }
     let raw = connection
-        .get_property(
-            false,
-            window,
-            AtomEnum::WM_CLASS,
-            AtomEnum::STRING,
-            0,
-            1024,
-        )
+        .get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 1024)
         .ok()?
         .reply()
         .ok()?
@@ -205,10 +198,7 @@ mod tests {
 
     #[test]
     fn an_x11_window_class_prefers_the_class_over_the_instance() {
-        assert_eq!(
-            wm_class(b"kitty\0kitty\0").as_deref(),
-            Some("kitty")
-        );
+        assert_eq!(wm_class(b"kitty\0kitty\0").as_deref(), Some("kitty"));
         assert_eq!(
             wm_class(b"gnome-terminal-server\0Gnome-terminal\0").as_deref(),
             Some("Gnome-terminal")

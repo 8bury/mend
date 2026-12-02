@@ -8,7 +8,9 @@ fn main() -> ExitCode {
         match arg.as_str() {
             "--fix" => fix = true,
             "-h" | "--help" => {
-                println!("usage: no-comments [--fix] [DIR]\nLists comments in .rs, .toml and .yml files under DIR (default: .); --fix removes them.");
+                println!(
+                    "usage: no-comments [--fix] [DIR]\nLists comments in .rs, .toml and .yml files under DIR (default: .); --fix removes them."
+                );
                 return ExitCode::SUCCESS;
             }
             _ => root = Some(PathBuf::from(arg)),

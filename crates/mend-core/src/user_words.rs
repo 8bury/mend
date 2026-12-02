@@ -40,7 +40,10 @@ pub fn remove(path: &Path, word: &str) -> io::Result<bool> {
 fn clean(word: &str) -> io::Result<String> {
     let word = word.trim();
     if word.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a word cannot be empty"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a word cannot be empty",
+        ));
     }
     Ok(word.to_string())
 }
@@ -61,7 +64,10 @@ fn parse(text: &str) -> Vec<String> {
 }
 
 fn write(path: &Path, words: &[String]) -> io::Result<()> {
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         fs::create_dir_all(parent)?;
     }
     let mut sorted: Vec<&String> = words.iter().collect();

@@ -659,7 +659,17 @@ mod tests {
             assert_eq!(
                 args[(evdev - 1) * 2..],
                 [
-                    "-M", "ctrl", "-M", "shift", "-k", key, "-m", "shift", "-m", "ctrl", "-p",
+                    "-M",
+                    "ctrl",
+                    "-M",
+                    "shift",
+                    "-k",
+                    key,
+                    "-m",
+                    "shift",
+                    "-m",
+                    "ctrl",
+                    "-p",
                     "VoidSymbol"
                 ]
             );
@@ -728,5 +738,4 @@ mod tests {
         assert!(!missing_wtype(Some(directory.as_os_str())));
         let _ = std::fs::remove_dir_all(directory);
     }
-
 }

@@ -1,8 +1,8 @@
 use rune::{El, col, el, icon, row, text};
 use rune_kit::{Button, SegmentedControl, Switch, TextArea};
 
-use super::layout::{self, Paint};
 use super::Ui;
+use super::layout::{self, Paint};
 use crate::popup::view::diff_el;
 use crate::popup::word_diff;
 use mend_core::model::ModelId;
@@ -12,11 +12,22 @@ use mend_core::{Dialect, Tone};
 const DOT: f32 = 8.0;
 
 const TONES: [(Tone, &str, &str); 2] = [
-    (Tone::Casual, "Casual", "Leaves lowercase, slang like btw and style suggestions alone."),
-    (Tone::Formal, "Formal", "Also checks capitalization, slang and style."),
+    (
+        Tone::Casual,
+        "Casual",
+        "Leaves lowercase, slang like btw and style suggestions alone.",
+    ),
+    (
+        Tone::Formal,
+        "Formal",
+        "Also checks capitalization, slang and style.",
+    ),
 ];
 
-const VARIANTS: [(Dialect, &str); 2] = [(Dialect::American, "American"), (Dialect::British, "British")];
+const VARIANTS: [(Dialect, &str); 2] = [
+    (Dialect::American, "American"),
+    (Dialect::British, "British"),
+];
 
 pub fn pane(ui: &Ui, p: Paint) -> El {
     layout::page("writing-pane")
@@ -29,21 +40,29 @@ fn checking_section(ui: &Ui, p: Paint) -> El {
         p,
         "checking",
         "Checking",
-        vec![tone_row(ui, p), english_row(ui, p), brazilian_row(ui, p), model_row(ui, p)],
+        vec![
+            tone_row(ui, p),
+            english_row(ui, p),
+            brazilian_row(ui, p),
+            model_row(ui, p),
+        ],
     )
 }
 
 fn tone_row(ui: &Ui, p: Paint) -> El {
-    let selected = TONES.iter().position(|(tone, ..)| *tone == ui.tone()).unwrap_or(0);
+    let selected = TONES
+        .iter()
+        .position(|(tone, ..)| *tone == ui.tone())
+        .unwrap_or(0);
     let labels: Vec<&str> = TONES.iter().map(|(_, label, _)| *label).collect();
     let description = TONES[selected].2;
-    let mut segments = SegmentedControl::new(&labels, Some(selected)).fit().on_pick(
-        |ui: &mut Ui, index: usize, _| {
+    let mut segments = SegmentedControl::new(&labels, Some(selected))
+        .fit()
+        .on_pick(|ui: &mut Ui, index: usize, _| {
             if let Some((tone, ..)) = TONES.get(index) {
                 ui.set_tone(*tone);
             }
-        },
-    );
+        });
     for (index, (_, label, _)) in TONES.iter().enumerate() {
         segments = segments.controls(index, format!("tone-{}", label.to_lowercase()));
     }
@@ -57,7 +76,10 @@ fn tone_row(ui: &Ui, p: Paint) -> El {
 }
 
 fn english_row(ui: &Ui, p: Paint) -> El {
-    let selected = DIALECTS.iter().position(|dialect| *dialect == ui.dialect()).unwrap_or(0);
+    let selected = DIALECTS
+        .iter()
+        .position(|dialect| *dialect == ui.dialect())
+        .unwrap_or(0);
     let labels: Vec<&str> = DIALECTS
         .iter()
         .map(|dialect| {
@@ -68,8 +90,9 @@ fn english_row(ui: &Ui, p: Paint) -> El {
                 .unwrap_or("American")
         })
         .collect();
-    let mut segments =
-        SegmentedControl::new(&labels, Some(selected)).fit().on_pick(|ui: &mut Ui, index: usize, _| {
+    let mut segments = SegmentedControl::new(&labels, Some(selected))
+        .fit()
+        .on_pick(|ui: &mut Ui, index: usize, _| {
             if let Some(dialect) = DIALECTS.get(index) {
                 ui.set_dialect(*dialect);
             }
@@ -81,7 +104,10 @@ fn english_row(ui: &Ui, p: Paint) -> El {
         p,
         "english-row",
         "English",
-        vec![layout::description(p, "Color or colour, favorite or favourite.")],
+        vec![layout::description(
+            p,
+            "Color or colour, favorite or favourite.",
+        )],
         segments.build(p.k).key("variant"),
     )
 }
@@ -117,8 +143,7 @@ fn model_row(ui: &Ui, p: Paint) -> El {
         .gap(8.0)
         .center_y()
         .child(
-            el()
-                .key("model-dot")
+            el().key("model-dot")
                 .w(DOT)
                 .h(DOT)
                 .radius(DOT / 2.0)
@@ -168,7 +193,12 @@ fn try_section(ui: &Ui, p: Paint) -> El {
         .on_edit(|ui: &mut Ui| &mut ui.try_edit)
         .build(p.k)
         .key("try-input");
-    layout::section(p, "try", "Try", vec![layout::stack("try-block", vec![input, result(ui, p)])])
+    layout::section(
+        p,
+        "try",
+        "Try",
+        vec![layout::stack("try-block", vec![input, result(ui, p)])],
+    )
 }
 
 fn result(ui: &Ui, p: Paint) -> El {
@@ -204,20 +234,19 @@ fn result(ui: &Ui, p: Paint) -> El {
                         ),
                 );
             }
-            box_
-                .child(diff_el(
-                    "fixed",
-                    &word_diff(&attempt.input, &attempt.fixed),
-                    p.k.ty.ui.lh(18.0),
-                    p.text(),
-                    p.k,
-                ))
-                .child(
-                    text(changes(attempt.changes))
-                        .key("changes")
-                        .font(layout::DESCRIPTION)
-                        .color(p.faint()),
-                )
+            box_.child(diff_el(
+                "fixed",
+                &word_diff(&attempt.input, &attempt.fixed),
+                p.k.ty.ui.lh(18.0),
+                p.text(),
+                p.k,
+            ))
+            .child(
+                text(changes(attempt.changes))
+                    .key("changes")
+                    .font(layout::DESCRIPTION)
+                    .color(p.faint()),
+            )
         }
         _ if typed.is_empty() => box_.child(
             text("Type a sentence to see what Mend would send back.")

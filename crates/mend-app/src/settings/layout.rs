@@ -22,7 +22,10 @@ pub struct Paint {
 
 impl Paint {
     pub fn new(dark: bool, scale: f32) -> Self {
-        Paint { k: rune_theme_opencode::kit(dark), hair: 1.0 / scale.max(1.0) }
+        Paint {
+            k: rune_theme_opencode::kit(dark),
+            hair: 1.0 / scale.max(1.0),
+        }
     }
 
     pub fn text(self) -> Color {
@@ -81,7 +84,11 @@ pub fn section(p: Paint, key: &str, title: &str, rows: Vec<El>) -> El {
 }
 
 pub fn card(p: Paint, key: &str, rows: Vec<El>) -> El {
-    let mut surface = col().key(key).w_full().fill(p.k.c.bg_base).radius(p.k.radius.lg);
+    let mut surface = col()
+        .key(key)
+        .w_full()
+        .fill(p.k.c.bg_base)
+        .radius(p.k.radius.lg);
     for shadow in &p.k.elevation.raised {
         surface = surface.box_shadow(*shadow);
     }
@@ -99,12 +106,22 @@ fn separator(p: Paint, index: usize) -> El {
     el().key(format!("separator-{index}"))
         .w_full()
         .px(ROW_PX)
-        .child(el().key("rule").w_full().h(p.hair).fill(p.k.c.border_muted).a11y_hidden())
+        .child(
+            el().key("rule")
+                .w_full()
+                .h(p.hair)
+                .fill(p.k.c.border_muted)
+                .a11y_hidden(),
+        )
         .a11y_hidden()
 }
 
 pub fn setting_row(p: Paint, key: &str, name: &str, lead: El, lines: Vec<El>, control: El) -> El {
-    let height = if lines.is_empty() { ROW_H } else { ROW_H_DESCRIBED };
+    let height = if lines.is_empty() {
+        ROW_H
+    } else {
+        ROW_H_DESCRIBED
+    };
     let copy = col()
         .key("copy")
         .min_w(100.0)
@@ -134,7 +151,11 @@ pub fn plain_row(p: Paint, key: &str, title: &str, lines: Vec<El>, control: El) 
 }
 
 pub fn title_text(p: Paint, words: &str) -> El {
-    text(words).key("label").font(p.k.ty.ui).color(p.text()).a11y_hidden()
+    text(words)
+        .key("label")
+        .font(p.k.ty.ui)
+        .color(p.text())
+        .a11y_hidden()
 }
 
 pub fn icon_title(p: Paint, glyph: &'static Icon, color: Color, words: &str) -> El {
@@ -143,21 +164,47 @@ pub fn icon_title(p: Paint, glyph: &'static Icon, color: Color, words: &str) -> 
         .gap(6.0)
         .center_y()
         .child(icon(glyph, 13.0).key("icon").color(color).a11y_hidden())
-        .child(text(words).key("label").font(p.k.ty.ui).color(p.text()).a11y_hidden())
+        .child(
+            text(words)
+                .key("label")
+                .font(p.k.ty.ui)
+                .color(p.text())
+                .a11y_hidden(),
+        )
 }
 
 pub fn description(p: Paint, words: impl Into<String>) -> El {
-    text(words.into()).key("description").font(DESCRIPTION).color(p.muted()).wrap().a11y_hidden()
+    text(words.into())
+        .key("description")
+        .font(DESCRIPTION)
+        .color(p.muted())
+        .wrap()
+        .a11y_hidden()
 }
 
 pub fn tinted(paint: Color, words: impl Into<String>) -> El {
-    text(words.into()).key("description").font(DESCRIPTION).color(paint).wrap().a11y_hidden()
+    text(words.into())
+        .key("description")
+        .font(DESCRIPTION)
+        .color(paint)
+        .wrap()
+        .a11y_hidden()
 }
 
 pub fn mono(p: Paint, words: impl Into<String>) -> El {
-    text(words.into()).key("code").font(p.k.ty.mono).color(p.text()).wrap()
+    text(words.into())
+        .key("code")
+        .font(p.k.ty.mono)
+        .color(p.text())
+        .wrap()
 }
 
 pub fn stack(key: &str, children: Vec<El>) -> El {
-    col().key(key).w_full().px(ROW_PX).py(12.0).gap(8.0).children(children)
+    col()
+        .key(key)
+        .w_full()
+        .px(ROW_PX)
+        .py(12.0)
+        .gap(8.0)
+        .children(children)
 }

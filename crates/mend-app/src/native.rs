@@ -42,7 +42,10 @@ impl HarperRules {
     }
 
     fn with(options: Options) -> Self {
-        HarperRules { checker: Checker::with_options(options.clone()), options }
+        HarperRules {
+            checker: Checker::with_options(options.clone()),
+            options,
+        }
     }
 
     fn rebuild(&mut self, options: Options) {
@@ -87,8 +90,14 @@ impl Rules for HarperRules {
     }
 
     fn attempt(&mut self, text: &str) -> Attempt {
-        let fixed = self.checker.fix(text, Format::Plain, FixMode::FirstSuggestion);
-        Attempt { input: text.to_string(), fixed: fixed.text, changes: fixed.applied.len() }
+        let fixed = self
+            .checker
+            .fix(text, Format::Plain, FixMode::FirstSuggestion);
+        Attempt {
+            input: text.to_string(),
+            fixed: fixed.text,
+            changes: fixed.applied.len(),
+        }
     }
 
     fn reconfigure(&mut self, options: Options) {
@@ -104,9 +113,15 @@ mod tests {
 
     #[test]
     fn the_checker_flags_a_misspelled_word() {
-        let mut rules = HarperRules { checker: Checker::new(), options: Options::default() };
+        let mut rules = HarperRules {
+            checker: Checker::new(),
+            options: Options::default(),
+        };
         let issues = rules.check("I apreciate your patience.");
-        assert!(issues.iter().any(|issue| issue.kind.is_spelling()), "{issues:?}");
+        assert!(
+            issues.iter().any(|issue| issue.kind.is_spelling()),
+            "{issues:?}"
+        );
     }
 
     #[test]
@@ -132,8 +147,16 @@ mod tests {
     #[test]
     fn a_reconfigure_keeps_the_words_it_is_given() {
         let mut rules = HarperRules::with(Options::default());
-        assert!(rules.check("Pedrinho arrived.").iter().any(|issue| issue.kind.is_spelling()));
-        rules.reconfigure(Options { words: vec!["Pedrinho".to_string()], ..Options::default() });
+        assert!(
+            rules
+                .check("Pedrinho arrived.")
+                .iter()
+                .any(|issue| issue.kind.is_spelling())
+        );
+        rules.reconfigure(Options {
+            words: vec!["Pedrinho".to_string()],
+            ..Options::default()
+        });
         assert!(rules.check("Pedrinho arrived.").is_empty());
     }
 }

@@ -37,10 +37,41 @@ fn token_after(tokens: &[Token], index: usize) -> Option<usize> {
 }
 
 const DURATION_WORDS: &[&str] = &[
-    "of", "to", "in", "at", "on", "with", "for", "as", "until", "till", "since", "before", "after",
-    "under", "over", "behind", "ahead", "left", "remaining", "more", "experience", "ago", "together",
-    "worth", "total", "straight", "running", "runway", "history", "tenure", "service", "warranty",
-    "support", "coverage", "data",
+    "of",
+    "to",
+    "in",
+    "at",
+    "on",
+    "with",
+    "for",
+    "as",
+    "until",
+    "till",
+    "since",
+    "before",
+    "after",
+    "under",
+    "over",
+    "behind",
+    "ahead",
+    "left",
+    "remaining",
+    "more",
+    "experience",
+    "ago",
+    "together",
+    "worth",
+    "total",
+    "straight",
+    "running",
+    "runway",
+    "history",
+    "tenure",
+    "service",
+    "warranty",
+    "support",
+    "coverage",
+    "data",
 ];
 
 fn clause_end(tokens: &[Token], source: &[char], index: usize) -> Option<usize> {
@@ -59,7 +90,8 @@ fn clause_end(tokens: &[Token], source: &[char], index: usize) -> Option<usize> 
         return Some(index);
     }
     if BOUNDARIES.contains(&word.as_str()) {
-        let number_follows = token_after(tokens, next).is_some_and(|after| tokens[after].kind.is_number());
+        let number_follows =
+            token_after(tokens, next).is_some_and(|after| tokens[after].kind.is_number());
         return if number_follows { None } else { Some(index) };
     }
     let duration = DURATION_WORDS.contains(&word.as_str())
@@ -73,7 +105,12 @@ fn casual_trailer(word: &str) -> bool {
         return true;
     }
     let laughter = |unit: &str| {
-        word.len() >= unit.len() * 2 && word.len().is_multiple_of(unit.len()) && word.as_bytes().chunks(unit.len()).all(|c| c == unit.as_bytes())
+        word.len() >= unit.len() * 2
+            && word.len().is_multiple_of(unit.len())
+            && word
+                .as_bytes()
+                .chunks(unit.len())
+                .all(|c| c == unit.as_bytes())
     };
     (word.len() >= 3 && word.chars().all(|c| c == 'k'))
         || laughter("ha")
@@ -165,7 +202,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut HaveYears, text), 0, "HaveYears fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut HaveYears, text),
+            0,
+            "HaveYears fired on {text:?}"
+        );
     }
 
     #[test]
@@ -190,7 +231,10 @@ mod tests {
         assert_eq!(fixes("I have 25 years LOL"), ["I am 25 years old LOL"]);
         assert_eq!(fixes("I have 25 years old LOL"), ["I am 25 years old LOL"]);
         assert_eq!(fixes("i have 25 years kkkk"), ["i am 25 years old kkkk"]);
-        assert_eq!(fixes("I have 25 years hahaha"), ["I am 25 years old hahaha"]);
+        assert_eq!(
+            fixes("I have 25 years hahaha"),
+            ["I am 25 years old hahaha"]
+        );
         assert_eq!(fixes("I have 25 years rsrs"), ["I am 25 years old rsrs"]);
         assert_eq!(fixes("I have 25 years tbh"), ["I am 25 years old tbh"]);
     }
@@ -200,7 +244,10 @@ mod tests {
         assert_eq!(fixes("I have 25 years bro"), ["I am 25 years old bro"]);
         assert_eq!(fixes("I have 25 years!"), ["I am 25 years old!"]);
         assert_eq!(fixes("I have 25 years 🎉"), ["I am 25 years old 🎉"]);
-        assert_eq!(fixes("I have 25 years and I love Rust."), ["I am 25 years old and I love Rust."]);
+        assert_eq!(
+            fixes("I have 25 years and I love Rust."),
+            ["I am 25 years old and I love Rust."]
+        );
         assert_eq!(fixes("She has 30 years now."), ["She is 30 years old now."]);
     }
 

@@ -6,9 +6,10 @@ pub struct HeDont;
 const SUBJECTS: &[&str] = &["he", "she", "it"];
 const NEGATIONS: &[&str] = &["dont", "don't"];
 const BLOCKERS: &[&str] = &[
-    "do", "does", "did", "can", "could", "will", "would", "should", "shall", "may", "might", "must",
-    "to", "let", "lets", "letting", "make", "makes", "made", "making", "help", "helps", "helped",
-    "helping", "see", "sees", "saw", "watch", "watches", "watched", "hear", "hears", "heard",
+    "do", "does", "did", "can", "could", "will", "would", "should", "shall", "may", "might",
+    "must", "to", "let", "lets", "letting", "make", "makes", "made", "making", "help", "helps",
+    "helped", "helping", "see", "sees", "saw", "watch", "watches", "watched", "hear", "hears",
+    "heard",
 ];
 
 fn text(token: &Token, source: &[char]) -> String {
@@ -90,7 +91,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut HeDont, text), 0, "HeDont fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut HeDont, text),
+            0,
+            "HeDont fired on {text:?}"
+        );
     }
 
     #[test]

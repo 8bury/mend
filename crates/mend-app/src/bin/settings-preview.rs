@@ -35,12 +35,18 @@ fn general_light(ui: &mut Ui) {
 
 fn general_problems(ui: &mut Ui) {
     fixture(ui, true, Pane::General, Owner::Hyprland);
-    ui.problems = PROBLEMS.iter().map(|problem| (*problem).to_string()).collect();
+    ui.problems = PROBLEMS
+        .iter()
+        .map(|problem| (*problem).to_string())
+        .collect();
 }
 
 fn general_problems_light(ui: &mut Ui) {
     fixture(ui, false, Pane::General, Owner::Hyprland);
-    ui.problems = PROBLEMS.iter().map(|problem| (*problem).to_string()).collect();
+    ui.problems = PROBLEMS
+        .iter()
+        .map(|problem| (*problem).to_string())
+        .collect();
 }
 
 fn writing(ui: &mut Ui) {

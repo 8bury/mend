@@ -51,7 +51,9 @@ fn base_form(word: &str) -> Option<String> {
     if let Some(stem) = lower.strip_suffix('s') {
         candidates.push(stem.to_owned());
     }
-    candidates.into_iter().find(|candidate| is_verb_lemma(candidate))
+    candidates
+        .into_iter()
+        .find(|candidate| is_verb_lemma(candidate))
 }
 
 fn keeps_case(original: &str, replacement: &str) -> String {
@@ -97,7 +99,10 @@ impl Linter for DoesntVerbs {
                 let Some(verb) = next_word(sentence, negation) else {
                     continue;
                 };
-                if !sentence[verb].kind.is_verb_third_person_singular_present_form() {
+                if !sentence[verb]
+                    .kind
+                    .is_verb_third_person_singular_present_form()
+                {
                     continue;
                 }
                 let word = sentence[verb].get_str(source);
@@ -113,7 +118,11 @@ impl Linter for DoesntVerbs {
                     suggestions: vec![Suggestion::ReplaceWith(
                         keeps_case(&word, &base).chars().collect(),
                     )],
-                    message: format!("`{}` already carries the `-s`; use the base verb `{}`.", text(&sentence[negation], source), base),
+                    message: format!(
+                        "`{}` already carries the `-s`; use the base verb `{}`.",
+                        text(&sentence[negation], source),
+                        base
+                    ),
                     ..Default::default()
                 });
             }
@@ -136,7 +145,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut DoesntVerbs, text), 0, "DoesntVerbs fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut DoesntVerbs, text),
+            0,
+            "DoesntVerbs fired on {text:?}"
+        );
     }
 
     #[test]

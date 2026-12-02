@@ -12,14 +12,45 @@ const VERBS: &[(&str, &str)] = &[
     ("was", "were"),
 ];
 const SINGULAR_IN_S: &[&str] = &[
-    "analysis", "apparatus", "atlas", "basis", "bonus", "bus", "campus", "canvas", "chaos", "crisis",
-    "diabetes", "economics", "ethics", "gas", "hypothesis", "lens", "maths", "mathematics", "means",
-    "measles", "news", "parenthesis", "physics", "politics", "series", "species", "statistics", "status",
-    "thesis", "thus", "virus", "yes", "always", "sometimes", "whereas", "plus",
+    "analysis",
+    "apparatus",
+    "atlas",
+    "basis",
+    "bonus",
+    "bus",
+    "campus",
+    "canvas",
+    "chaos",
+    "crisis",
+    "diabetes",
+    "economics",
+    "ethics",
+    "gas",
+    "hypothesis",
+    "lens",
+    "maths",
+    "mathematics",
+    "means",
+    "measles",
+    "news",
+    "parenthesis",
+    "physics",
+    "politics",
+    "series",
+    "species",
+    "statistics",
+    "status",
+    "thesis",
+    "thus",
+    "virus",
+    "yes",
+    "always",
+    "sometimes",
+    "whereas",
+    "plus",
 ];
 const PREPOSITIONS: &[&str] = &["in", "on", "at", "for", "with", "from", "of"];
-const HEAD_PREPOSITIONS: &[&str] =
-    &["of", "with", "for", "in", "on", "to", "from", "about", "by"];
+const HEAD_PREPOSITIONS: &[&str] = &["of", "with", "for", "in", "on", "to", "from", "about", "by"];
 const POSSESSIVES: &[&str] = &["my", "our", "your", "his", "her", "their", "its", "one's"];
 const MAX_GAP: usize = 3;
 const MAX_HEAD_GAP: usize = 2;
@@ -155,7 +186,8 @@ impl Linter for PluralSeems {
         let mut lints = Vec::new();
         for sentence in document.get_tokens().iter_sentences() {
             for index in 0..sentence.len() {
-                if !sentence[index].kind.is_word() || !is_plural_candidate(&sentence[index], source) {
+                if !sentence[index].kind.is_word() || !is_plural_candidate(&sentence[index], source)
+                {
                     continue;
                 }
                 if inside_a_prepositional_phrase(sentence, source, index) {
@@ -179,7 +211,11 @@ impl Linter for PluralSeems {
                     suggestions: vec![Suggestion::ReplaceWith(
                         keeps_case(&word, base).chars().collect(),
                     )],
-                    message: format!("`{}` is plural, so the verb is `{}`.", text(&sentence[index], source), base),
+                    message: format!(
+                        "`{}` is plural, so the verb is `{}`.",
+                        text(&sentence[index], source),
+                        base
+                    ),
                     ..Default::default()
                 });
             }
@@ -202,16 +238,26 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut PluralSeems, text), 0, "PluralSeems fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut PluralSeems, text),
+            0,
+            "PluralSeems fired on {text:?}"
+        );
     }
 
     #[test]
     fn a_plural_subject_takes_the_plural_verb() {
         assert_eq!(fixes("the limits seems low"), ["the limits seem low"]);
         assert_eq!(fixes("the tests looks fine"), ["the tests look fine"]);
-        assert_eq!(fixes("the numbers sounds wrong"), ["the numbers sound wrong"]);
+        assert_eq!(
+            fixes("the numbers sounds wrong"),
+            ["the numbers sound wrong"]
+        );
         assert_eq!(fixes("my legs feels tired"), ["my legs feel tired"]);
-        assert_eq!(fixes("my friends was at the party"), ["my friends were at the party"]);
+        assert_eq!(
+            fixes("my friends was at the party"),
+            ["my friends were at the party"]
+        );
     }
 
     #[test]
@@ -227,7 +273,10 @@ mod tests {
             fixes("usage limits in cc today seems to be lower"),
             ["usage limits in cc today seem to be lower"]
         );
-        assert_eq!(fixes("the tests on main looks broken"), ["the tests on main look broken"]);
+        assert_eq!(
+            fixes("the tests on main looks broken"),
+            ["the tests on main look broken"]
+        );
     }
 
     #[test]

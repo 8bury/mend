@@ -143,7 +143,10 @@ impl Store for Memory {
             return Ok(false);
         }
         let mut words = self.words.borrow_mut();
-        if words.iter().any(|kept| kept.to_lowercase() == word.to_lowercase()) {
+        if words
+            .iter()
+            .any(|kept| kept.to_lowercase() == word.to_lowercase())
+        {
             return Ok(false);
         }
         words.push(word.to_string());
@@ -163,7 +166,9 @@ impl Store for Memory {
     }
 
     fn login_enabled(&self) -> Result<bool, String> {
-        self.login.borrow().ok_or_else(|| "launch at login is unavailable".to_string())
+        self.login
+            .borrow()
+            .ok_or_else(|| "launch at login is unavailable".to_string())
     }
 
     fn set_login(&self, on: bool) -> Result<(), String> {

@@ -37,8 +37,7 @@ const REPORTING: &[&str] = &[
 const DETERMINERS: &[&str] = &[
     "our", "the", "my", "your", "this", "his", "her", "their", "its", "these", "those",
 ];
-const SUBJECT_PRONOUNS: &[&str] =
-    &["i", "you", "he", "she", "it", "we", "they", "this", "that"];
+const SUBJECT_PRONOUNS: &[&str] = &["i", "you", "he", "she", "it", "we", "they", "this", "that"];
 const VERSIONS: &[&str] = &["am", "is", "are", "was", "were"];
 const OBJECT_PRONOUNS: &[&str] = &["me", "us", "him", "her", "them"];
 
@@ -161,7 +160,8 @@ impl Linter for HowAdjIs {
                 if !sentence[noun].kind.is_noun() || !ends_the_clause(sentence, noun) {
                     continue;
                 }
-                let noun_phrase: String = source[sentence[determiner].span.start..sentence[noun].span.end]
+                let noun_phrase: String = source
+                    [sentence[determiner].span.start..sentence[noun].span.end]
                     .iter()
                     .collect();
                 let replacement = format!("{noun_phrase} {}", sentence[verb].get_str(source));
@@ -193,7 +193,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut HowAdjIs, text), 0, "HowAdjIs fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut HowAdjIs, text),
+            0,
+            "HowAdjIs fired on {text:?}"
+        );
     }
 
     #[test]
@@ -231,7 +235,10 @@ mod tests {
             ["do you know how old she is"]
         );
         assert_eq!(fixes("tell me how tall is he"), ["tell me how tall he is"]);
-        assert_eq!(fixes("i wonder how good is it"), ["i wonder how good it is"]);
+        assert_eq!(
+            fixes("i wonder how good is it"),
+            ["i wonder how good it is"]
+        );
         assert_eq!(
             fixes("she explained how cold were they"),
             ["she explained how cold they were"]

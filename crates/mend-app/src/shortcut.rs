@@ -35,7 +35,11 @@ pub fn owner() -> Owner {
 }
 
 fn wayland() -> bool {
-    match std::env::var("XDG_SESSION_TYPE").ok().as_deref().map(str::trim) {
+    match std::env::var("XDG_SESSION_TYPE")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
         Some(kind) if kind.eq_ignore_ascii_case("wayland") => true,
         Some(kind) if kind.eq_ignore_ascii_case("x11") => false,
         _ => set("WAYLAND_DISPLAY"),
@@ -47,7 +51,9 @@ fn set(name: &str) -> bool {
 }
 
 pub fn parse(accelerator: &str) -> Shortcut {
-    accelerator.parse().unwrap_or_else(|_| DEFAULT.parse().expect("the default chord parses"))
+    accelerator
+        .parse()
+        .unwrap_or_else(|_| DEFAULT.parse().expect("the default chord parses"))
 }
 
 pub trait Keys: Send + Sync {
@@ -65,28 +71,44 @@ pub struct Live {
 
 impl Live {
     pub fn new(handle: AppHandle<Shell>, press: Sender<Event>, shortcut: Shortcut) -> Self {
-        Live { handle, press, current: Mutex::new(shortcut), registered: Mutex::new(None) }
+        Live {
+            handle,
+            press,
+            current: Mutex::new(shortcut),
+            registered: Mutex::new(None),
+        }
     }
 
     fn register(&self, shortcut: &Shortcut) -> Result<ShortcutId, String> {
         let press = self.press.clone();
         let handle = self.handle.clone();
         self.handle
-            .register_shortcut_named(shortcut.clone(), NAME, DESCRIPTION, move |_: &mut Shell, _: &mut Tx| {
-                let _ = press.send(Event::Trigger);
-                handle.wake();
-            })
+            .register_shortcut_named(
+                shortcut.clone(),
+                NAME,
+                DESCRIPTION,
+                move |_: &mut Shell, _: &mut Tx| {
+                    let _ = press.send(Event::Trigger);
+                    handle.wake();
+                },
+            )
             .map_err(|error| error.to_string())
     }
 }
 
 impl Keys for Live {
     fn shortcut(&self) -> Shortcut {
-        self.current.lock().map(|current| current.clone()).unwrap_or_else(|_| parse(DEFAULT))
+        self.current
+            .lock()
+            .map(|current| current.clone())
+            .unwrap_or_else(|_| parse(DEFAULT))
     }
 
     fn install(&self) -> Result<(), String> {
-        let mut registered = self.registered.lock().map_err(|_| "the shortcut state is poisoned".to_string())?;
+        let mut registered = self
+            .registered
+            .lock()
+            .map_err(|_| "the shortcut state is poisoned".to_string())?;
         if registered.is_some() {
             return Ok(());
         }
@@ -98,8 +120,10 @@ impl Keys for Live {
     fn change(&self, next: &Shortcut) -> Result<(), String> {
         let id = self.register(next)?;
         let previous = {
-            let mut registered =
-                self.registered.lock().map_err(|_| "the shortcut state is poisoned".to_string())?;
+            let mut registered = self
+                .registered
+                .lock()
+                .map_err(|_| "the shortcut state is poisoned".to_string())?;
             registered.replace(id)
         };
         if let Some(previous) = previous {
@@ -118,7 +142,9 @@ pub struct Fixed {
 
 impl Fixed {
     pub fn new(accelerator: &str) -> Self {
-        Fixed { current: Mutex::new(parse(accelerator)) }
+        Fixed {
+            current: Mutex::new(parse(accelerator)),
+        }
     }
 }
 
@@ -130,7 +156,10 @@ impl Default for Fixed {
 
 impl Keys for Fixed {
     fn shortcut(&self) -> Shortcut {
-        self.current.lock().map(|current| current.clone()).unwrap_or_else(|_| parse(DEFAULT))
+        self.current
+            .lock()
+            .map(|current| current.clone())
+            .unwrap_or_else(|_| parse(DEFAULT))
     }
 
     fn install(&self) -> Result<(), String> {
@@ -160,7 +189,8 @@ mod tests {
     fn a_fixed_registry_remembers_its_chord() {
         let keys = Fixed::new("ctrl+shift+k");
         assert_eq!(keys.shortcut(), parse("ctrl+shift+k"));
-        keys.change(&parse("ctrl+alt+j")).expect("a fixed registry accepts a change");
+        keys.change(&parse("ctrl+alt+j"))
+            .expect("a fixed registry accepts a change");
         assert_eq!(keys.shortcut(), parse("ctrl+alt+j"));
     }
 }

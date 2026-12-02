@@ -135,8 +135,9 @@ impl Linter for YesterdayIGo {
                         past,
                         sentence[verb].get_ch(source),
                     )],
-                    message: "A finished time like `yesterday` takes the past tense: `yesterday I went`."
-                        .to_owned(),
+                    message:
+                        "A finished time like `yesterday` takes the past tense: `yesterday I went`."
+                            .to_owned(),
                     ..Default::default()
                 });
             }
@@ -172,10 +173,22 @@ mod tests {
             fixes("Yesterday I go to the conference."),
             ["Yesterday I went to the conference."]
         );
-        assert_eq!(fixes("Last week I see the bug."), ["Last week I saw the bug."]);
-        assert_eq!(fixes("Last night I eat pizza."), ["Last night I ate pizza."]);
-        assert_eq!(fixes("Yesterday, we take the train."), ["Yesterday, we took the train."]);
-        assert_eq!(fixes("Last month she make a cake."), ["Last month she made a cake."]);
+        assert_eq!(
+            fixes("Last week I see the bug."),
+            ["Last week I saw the bug."]
+        );
+        assert_eq!(
+            fixes("Last night I eat pizza."),
+            ["Last night I ate pizza."]
+        );
+        assert_eq!(
+            fixes("Yesterday, we take the train."),
+            ["Yesterday, we took the train."]
+        );
+        assert_eq!(
+            fixes("Last month she make a cake."),
+            ["Last month she made a cake."]
+        );
     }
 
     #[test]

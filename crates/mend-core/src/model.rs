@@ -145,7 +145,11 @@ const GEC_T5_SMALL_FULL: ModelInfo = ModelInfo {
 };
 
 impl ModelId {
-    pub const ALL: [ModelId; 3] = [ModelId::RulesOnly, ModelId::GecT5Small, ModelId::GecT5SmallFull];
+    pub const ALL: [ModelId; 3] = [
+        ModelId::RulesOnly,
+        ModelId::GecT5Small,
+        ModelId::GecT5SmallFull,
+    ];
 
     pub fn info(self) -> &'static ModelInfo {
         match self {
@@ -157,10 +161,15 @@ impl ModelId {
 
     pub fn parse(value: &str) -> Option<ModelId> {
         let value = value.trim();
-        if ["none", "off"].iter().any(|alias| value.eq_ignore_ascii_case(alias)) {
+        if ["none", "off"]
+            .iter()
+            .any(|alias| value.eq_ignore_ascii_case(alias))
+        {
             return Some(ModelId::RulesOnly);
         }
-        ModelId::ALL.into_iter().find(|id| id.info().key.eq_ignore_ascii_case(value))
+        ModelId::ALL
+            .into_iter()
+            .find(|id| id.info().key.eq_ignore_ascii_case(value))
     }
 
     pub fn models_root() -> Option<PathBuf> {
@@ -188,7 +197,10 @@ impl ModelId {
     }
 
     pub fn spec(self) -> Option<ModelSpec> {
-        Some(ModelSpec { dir: self.dir()?, prefix: self.info().prefix.to_string() })
+        Some(ModelSpec {
+            dir: self.dir()?,
+            prefix: self.info().prefix.to_string(),
+        })
     }
 
     pub fn delete(self) -> Result<(), String> {
@@ -323,7 +335,10 @@ fn cached(dir: &Path) -> Option<Arc<Mutex<GecModel>>> {
         return Some(loaded.model.clone());
     }
     let model = Arc::new(Mutex::new(GecModel::load(dir)?));
-    *cache = Some(Cached { dir: dir.to_path_buf(), model: model.clone() });
+    *cache = Some(Cached {
+        dir: dir.to_path_buf(),
+        model: model.clone(),
+    });
     Some(model)
 }
 
@@ -341,7 +356,11 @@ impl GecModel {
         let mut tokenizer = Tokenizer::from_file(dir.join(TOKENIZER)).ok()?;
         tokenizer.with_padding(None);
         tokenizer.with_truncation(None).ok()?;
-        Some(GecModel { encoder, decoder, tokenizer })
+        Some(GecModel {
+            encoder,
+            decoder,
+            tokenizer,
+        })
     }
 
     pub fn rewrite(&mut self, text: &str, prefix: &str) -> Option<String> {
@@ -365,9 +384,16 @@ impl GecModel {
     fn rewrite_line(&mut self, line: &str, prefix: &str) -> String {
         let lead = line.len() - line.trim_start().len();
         let trail = line.len() - line.trim_end().len();
-        let body: Vec<String> =
-            chunks(line.trim()).iter().map(|chunk| self.rewrite_chunk(chunk, prefix)).collect();
-        format!("{}{}{}", &line[..lead], body.join(" "), &line[line.len() - trail..])
+        let body: Vec<String> = chunks(line.trim())
+            .iter()
+            .map(|chunk| self.rewrite_chunk(chunk, prefix))
+            .collect();
+        format!(
+            "{}{}{}",
+            &line[..lead],
+            body.join(" "),
+            &line[line.len() - trail..]
+        )
     }
 
     fn rewrite_chunk(&mut self, chunk: &str, prefix: &str) -> String {
@@ -403,10 +429,12 @@ impl GecModel {
         let max_new = ((seq as f32 * 1.6) as usize + 8).clamp(MIN_NEW_TOKENS, MAX_NEW_TOKENS);
         for _ in 0..max_new {
             let length = decoded.len() as i64;
-            let Ok(mask_tensor) = Tensor::from_array((vec![1i64, seq as i64], vec![1i64; seq])) else {
+            let Ok(mask_tensor) = Tensor::from_array((vec![1i64, seq as i64], vec![1i64; seq]))
+            else {
                 break;
             };
-            let Ok(decoded_tensor) = Tensor::from_array((vec![1i64, length], decoded.clone())) else {
+            let Ok(decoded_tensor) = Tensor::from_array((vec![1i64, length], decoded.clone()))
+            else {
                 break;
             };
             let Ok(hidden_tensor) =
@@ -443,7 +471,11 @@ impl GecModel {
             return chunk.to_string();
         };
         let text = text.trim();
-        if text.is_empty() { chunk.to_string() } else { text.to_string() }
+        if text.is_empty() {
+            chunk.to_string()
+        } else {
+            text.to_string()
+        }
     }
 }
 
@@ -525,7 +557,10 @@ pub fn suggest(text: &str, rewritten: &str, tone: Tone) -> Vec<Issue> {
         return Vec::new();
     }
     let old: Vec<String> = source.iter().map(|token| token.word.clone()).collect();
-    let new: Vec<String> = tokens(rewritten).into_iter().map(|token| token.word).collect();
+    let new: Vec<String> = tokens(rewritten)
+        .into_iter()
+        .map(|token| token.word)
+        .collect();
     let mut issues = Vec::new();
     for hunk in hunks(&old, &new) {
         let before = &old[hunk.i1..hunk.i2];
@@ -612,7 +647,11 @@ fn tokens(text: &str) -> Vec<Token> {
                 at = letters;
             }
         }
-        out.push(Token { start, end: at, word: normalize(&text[start..at]) });
+        out.push(Token {
+            start,
+            end: at,
+            word: normalize(&text[start..at]),
+        });
     }
     out
 }
@@ -628,7 +667,10 @@ fn bare(word: &str) -> String {
 fn apostrophes_only(before: &[String], after: &[String]) -> bool {
     before.len() == after.len()
         && !before.is_empty()
-        && before.iter().zip(after).all(|(old, new)| bare(old) == bare(new))
+        && before
+            .iter()
+            .zip(after)
+            .all(|(old, new)| bare(old) == bare(new))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -644,13 +686,23 @@ fn hunks(old: &[String], new: &[String]) -> Vec<Hunk> {
     let (mut i, mut j) = (0usize, 0usize);
     for (at_old, at_new, size) in matching_blocks(old, new) {
         if i < at_old || j < at_new {
-            out.push(Hunk { i1: i, i2: at_old, j1: j, j2: at_new });
+            out.push(Hunk {
+                i1: i,
+                i2: at_old,
+                j1: j,
+                j2: at_new,
+            });
         }
         i = at_old + size;
         j = at_new + size;
     }
     if i < old.len() || j < new.len() {
-        out.push(Hunk { i1: i, i2: old.len(), j1: j, j2: new.len() });
+        out.push(Hunk {
+            i1: i,
+            i2: old.len(),
+            j1: j,
+            j2: new.len(),
+        });
     }
     out
 }
@@ -763,10 +815,10 @@ const IRREGULAR: [(&str, &str); 11] = [
 ];
 
 const FUNCTION_WORDS: [&str; 50] = [
-    "in", "on", "at", "to", "for", "of", "about", "with", "into", "from", "by", "is", "are", "was", "were", "am",
-    "be", "been", "being", "have", "has", "had", "do", "does", "did", "don't", "doesn't", "didn't", "dont", "doesnt",
-    "didnt", "it", "it's", "he", "she", "they", "we", "i", "you", "this", "that", "there", "much", "many", "a", "lot",
-    "i've", "i'm", "'ve", "'s",
+    "in", "on", "at", "to", "for", "of", "about", "with", "into", "from", "by", "is", "are", "was",
+    "were", "am", "be", "been", "being", "have", "has", "had", "do", "does", "did", "don't",
+    "doesn't", "didn't", "dont", "doesnt", "didnt", "it", "it's", "he", "she", "they", "we", "i",
+    "you", "this", "that", "there", "much", "many", "a", "lot", "i've", "i'm", "'ve", "'s",
 ];
 
 #[cfg(test)]
@@ -783,11 +835,19 @@ mod tests {
     }
 
     fn spliced(text: &str, issues: &[Issue]) -> String {
-        apply(text, issues.iter().map(|issue| (issue.range.clone(), issue.replacements[0].as_str())))
+        apply(
+            text,
+            issues
+                .iter()
+                .map(|issue| (issue.range.clone(), issue.replacements[0].as_str())),
+        )
     }
 
     fn installed_gec() -> Option<ModelSpec> {
-        ModelId::GecT5Small.is_installed().then(|| ModelId::GecT5Small.spec()).flatten()
+        ModelId::GecT5Small
+            .is_installed()
+            .then(|| ModelId::GecT5Small.spec())
+            .flatten()
     }
 
     #[test]
@@ -795,17 +855,29 @@ mod tests {
         assert_eq!(ModelId::ALL.len(), 3);
         for id in ModelId::ALL {
             assert_eq!(id.info().id, id);
-            assert_eq!(id, ModelId::parse(id.info().key).expect("every key parses back"));
+            assert_eq!(
+                id,
+                ModelId::parse(id.info().key).expect("every key parses back")
+            );
             assert_eq!(ModelId::parse(&id.info().key.to_uppercase()), Some(id));
             assert_eq!(id.info().files.is_empty(), id == ModelId::RulesOnly);
             assert_eq!(id.info().dir_name.is_none(), id == ModelId::RulesOnly);
         }
         assert_eq!(ModelId::default(), ModelId::GecT5Small);
-        assert!(ModelId::ALL.iter().filter(|id| id.info().recommended).count() == 1);
+        assert!(
+            ModelId::ALL
+                .iter()
+                .filter(|id| id.info().recommended)
+                .count()
+                == 1
+        );
         assert!(ModelId::GecT5Small.info().recommended);
         assert_eq!(ModelId::parse("off"), Some(ModelId::RulesOnly));
         assert_eq!(ModelId::parse(" none "), Some(ModelId::RulesOnly));
-        assert_eq!(ModelId::parse("gec-t5-small-fp32"), Some(ModelId::GecT5SmallFull));
+        assert_eq!(
+            ModelId::parse("gec-t5-small-fp32"),
+            Some(ModelId::GecT5SmallFull)
+        );
         assert_eq!(ModelId::parse("gpt"), None);
     }
 
@@ -821,7 +893,10 @@ mod tests {
 
     #[test]
     fn a_missing_contraction_is_suggested_in_both_tones() {
-        for issues in [casual("he dont like it.", "he doesn't like it."), formal("he dont like it.", "he doesn't like it.")] {
+        for issues in [
+            casual("he dont like it.", "he doesn't like it."),
+            formal("he dont like it.", "he doesn't like it."),
+        ] {
             assert_eq!(issues.len(), 1, "{issues:#?}");
             assert_eq!(issues[0].range, 3..7);
             assert_eq!(issues[0].original, "dont");
@@ -850,7 +925,10 @@ mod tests {
     fn an_irregular_verb_is_suggested() {
         let text = "i have went there";
         let rewritten = "i have gone there";
-        assert!(casual(text, rewritten).is_empty(), "gone is not an inflection of went");
+        assert!(
+            casual(text, rewritten).is_empty(),
+            "gone is not an inflection of went"
+        );
         let text = "they was late";
         let rewritten = "they were late";
         let issues = casual(text, rewritten);
@@ -926,7 +1004,10 @@ mod tests {
 
     #[test]
     fn casual_tone_ignores_apostrophes_on_the_same_words() {
-        for (text, rewritten) in [("dont worry", "don't worry"), ("he doesnt care", "he doesn't care")] {
+        for (text, rewritten) in [
+            ("dont worry", "don't worry"),
+            ("he doesnt care", "he doesn't care"),
+        ] {
             assert!(casual(text, rewritten).is_empty(), "{text} -> {rewritten}");
             assert!(!formal(text, rewritten).is_empty(), "{text} -> {rewritten}");
         }
@@ -950,9 +1031,19 @@ mod tests {
 
     #[test]
     fn its_is_never_rewritten() {
-        for rewritten in ["it is the best one", "it's the best one", "Its the best one"] {
-            assert!(casual("its the best one", rewritten).is_empty(), "{rewritten}");
-            assert!(formal("its the best one", rewritten).is_empty(), "{rewritten}");
+        for rewritten in [
+            "it is the best one",
+            "it's the best one",
+            "Its the best one",
+        ] {
+            assert!(
+                casual("its the best one", rewritten).is_empty(),
+                "{rewritten}"
+            );
+            assert!(
+                formal("its the best one", rewritten).is_empty(),
+                "{rewritten}"
+            );
         }
     }
 
@@ -967,7 +1058,13 @@ mod tests {
     #[test]
     fn long_hunks_are_rejected() {
         assert!(casual("one two three four", "four three two one").is_empty());
-        assert!(casual("i bought a red car yesterday", "i purchased a crimson vehicle today").is_empty());
+        assert!(
+            casual(
+                "i bought a red car yesterday",
+                "i purchased a crimson vehicle today"
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -986,11 +1083,44 @@ mod tests {
 
     #[test]
     fn hunks_split_at_the_changed_words() {
-        let old: Vec<String> = ["he", "dont", "like", "it"].iter().map(|w| w.to_string()).collect();
-        let new: Vec<String> = ["he", "doesn't", "like", "it"].iter().map(|w| w.to_string()).collect();
-        assert_eq!(hunks(&old, &new), vec![Hunk { i1: 1, i2: 2, j1: 1, j2: 2 }]);
-        let new: Vec<String> = ["he", "doesn't", "like", "it", "much"].iter().map(|w| w.to_string()).collect();
-        assert_eq!(hunks(&old, &new), vec![Hunk { i1: 1, i2: 2, j1: 1, j2: 2 }, Hunk { i1: 4, i2: 4, j1: 4, j2: 5 }]);
+        let old: Vec<String> = ["he", "dont", "like", "it"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+        let new: Vec<String> = ["he", "doesn't", "like", "it"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+        assert_eq!(
+            hunks(&old, &new),
+            vec![Hunk {
+                i1: 1,
+                i2: 2,
+                j1: 1,
+                j2: 2
+            }]
+        );
+        let new: Vec<String> = ["he", "doesn't", "like", "it", "much"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+        assert_eq!(
+            hunks(&old, &new),
+            vec![
+                Hunk {
+                    i1: 1,
+                    i2: 2,
+                    j1: 1,
+                    j2: 2
+                },
+                Hunk {
+                    i1: 4,
+                    i2: 4,
+                    j1: 4,
+                    j2: 5
+                }
+            ]
+        );
     }
 
     #[test]
@@ -1017,7 +1147,10 @@ mod tests {
         let Some(second) = cached(&spec.dir) else {
             return;
         };
-        assert!(Arc::ptr_eq(&first, &second), "a second lookup reuses the loaded sessions");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "a second lookup reuses the loaded sessions"
+        );
     }
 
     #[test]
@@ -1031,8 +1164,14 @@ mod tests {
             };
             let mut model = model.lock().unwrap_or_else(|poison| poison.into_inner());
             let prefix = spec.prefix.as_str();
-            assert_eq!(model.rewrite("he dont like it", prefix), Some("He doesn't like it.".to_string()));
-            assert_eq!(model.rewrite("i was waiting you", prefix), Some("I was waiting for you".to_string()));
+            assert_eq!(
+                model.rewrite("he dont like it", prefix),
+                Some("He doesn't like it.".to_string())
+            );
+            assert_eq!(
+                model.rewrite("i was waiting you", prefix),
+                Some("I was waiting for you".to_string())
+            );
             assert_eq!(
                 model.rewrite("he dont like it\n\n  i was waiting you  ", prefix),
                 Some("He doesn't like it.\n\n  I was waiting for you  ".to_string())
@@ -1045,13 +1184,17 @@ mod tests {
         assert_eq!(issues[0].range, 3..7);
         assert_eq!(issues[0].original, "dont");
         assert_eq!(issues[0].replacements, vec!["doesn't".to_string()]);
-        assert!(issues.iter().all(|issue| issue.suggested_only), "{issues:#?}");
-        assert!(issues.iter().all(|issue| issue.preselected().is_none()), "{issues:#?}");
+        assert!(
+            issues.iter().all(|issue| issue.suggested_only),
+            "{issues:#?}"
+        );
+        assert!(
+            issues.iter().all(|issue| issue.preselected().is_none()),
+            "{issues:#?}"
+        );
         let waiting = check(&spec, "i was waiting you", Tone::Casual);
         assert_eq!(waiting.len(), 1, "{waiting:#?}");
         assert_eq!(waiting[0].replacements, vec!["for ".to_string()]);
         assert!(check(&spec, "", Tone::Casual).is_empty());
     }
-
 }
-

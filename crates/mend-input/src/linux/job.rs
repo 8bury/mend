@@ -1,5 +1,5 @@
 use crate::Error;
-use crate::job::{ClipboardJob, capture_job, cancel_job, replace_job};
+use crate::job::{ClipboardJob, cancel_job, capture_job, replace_job};
 use crate::linux::clipboard::Snapshot;
 use crate::linux::paste::Job;
 

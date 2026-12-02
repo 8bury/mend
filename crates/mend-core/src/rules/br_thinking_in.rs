@@ -105,7 +105,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut ThinkingIn, text), 0, "ThinkingIn fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut ThinkingIn, text),
+            0,
+            "ThinkingIn fired on {text:?}"
+        );
     }
 
     #[test]
@@ -114,7 +118,10 @@ mod tests {
             fixes("i'm thinking in switching careers"),
             ["i'm thinking about switching careers"]
         );
-        assert_eq!(fixes("thinking in moving abroad"), ["thinking about moving abroad"]);
+        assert_eq!(
+            fixes("thinking in moving abroad"),
+            ["thinking about moving abroad"]
+        );
         assert_eq!(
             fixes("she thinks in buying a house"),
             ["she thinks about buying a house"]
@@ -123,7 +130,10 @@ mod tests {
             fixes("he thought in going there yesterday"),
             ["he thought about going there yesterday"]
         );
-        assert_eq!(fixes("Thinking in learning rust"), ["Thinking about learning rust"]);
+        assert_eq!(
+            fixes("Thinking in learning rust"),
+            ["Thinking about learning rust"]
+        );
     }
 
     #[test]

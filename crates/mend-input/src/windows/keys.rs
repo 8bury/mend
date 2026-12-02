@@ -2,8 +2,9 @@ use std::mem::size_of;
 use std::ptr;
 
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    MAPVK_VK_TO_VSC, MapVirtualKeyExW, SendInput, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyExW, SendInput, VK_CONTROL, VK_LWIN, VK_MENU,
+    VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -85,7 +86,13 @@ fn keyboard_input(key: u16, scan: u16, flags: u32) -> INPUT {
 }
 
 fn send(inputs: &[INPUT]) -> u32 {
-    unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32) }
+    unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            size_of::<INPUT>() as i32,
+        )
+    }
 }
 
 fn foreground_scan_code(key: u16) -> u16 {
@@ -129,7 +136,12 @@ mod tests {
 
     #[test]
     fn every_key_pressed_by_a_chord_is_released_afterwards() {
-        for (key, shift) in [(PASTE, false), (PASTE, true), (COPY, true), (SELECT_ALL, false)] {
+        for (key, shift) in [
+            (PASTE, false),
+            (PASTE, true),
+            (COPY, true),
+            (SELECT_ALL, false),
+        ] {
             let mut pressed: Vec<u16> = Vec::new();
             for (key, flags) in chord_specs(key, shift) {
                 if flags == 0 {

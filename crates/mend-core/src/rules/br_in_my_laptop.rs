@@ -242,7 +242,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut InMyLaptop, text), 0, "InMyLaptop fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut InMyLaptop, text),
+            0,
+            "InMyLaptop fired on {text:?}"
+        );
     }
 
     #[test]
@@ -251,12 +255,27 @@ mod tests {
             fixes("choose the best ones to display in my laptop"),
             ["choose the best ones to display on my laptop"]
         );
-        assert_eq!(fixes("i installed it in my pc"), ["i installed it on my pc"]);
+        assert_eq!(
+            fixes("i installed it in my pc"),
+            ["i installed it on my pc"]
+        );
         assert_eq!(fixes("Play it in your phone."), ["Play it on your phone."]);
-        assert_eq!(fixes("I saw it in the screen."), ["I saw it on the screen."]);
-        assert_eq!(fixes("She runs it in her desktop."), ["She runs it on her desktop."]);
-        assert_eq!(fixes("Save it in the computer."), ["Save it on the computer."]);
-        assert_eq!(fixes("Open it in the monitor."), ["Open it on the monitor."]);
+        assert_eq!(
+            fixes("I saw it in the screen."),
+            ["I saw it on the screen."]
+        );
+        assert_eq!(
+            fixes("She runs it in her desktop."),
+            ["She runs it on her desktop."]
+        );
+        assert_eq!(
+            fixes("Save it in the computer."),
+            ["Save it on the computer."]
+        );
+        assert_eq!(
+            fixes("Open it in the monitor."),
+            ["Open it on the monitor."]
+        );
     }
 
     #[test]

@@ -29,7 +29,10 @@ pub fn word_diff(original: &str, replacement: &str) -> Vec<Fragment> {
     let before: Vec<&str> = original.split_whitespace().collect();
     let after: Vec<&str> = replacement.split_whitespace().collect();
     if before.len() > DIFF_WORDS || after.len() > DIFF_WORDS {
-        return merged(vec![(Piece::Removed, original), (Piece::Inserted, replacement)]);
+        return merged(vec![
+            (Piece::Removed, original),
+            (Piece::Inserted, replacement),
+        ]);
     }
     let mut common = vec![vec![0u16; after.len() + 1]; before.len() + 1];
     for row in (0..before.len()).rev() {
@@ -74,7 +77,10 @@ fn merged(pieces: Vec<(Piece, &str)>) -> Vec<Fragment> {
                 }
                 last.text.push_str(text);
             }
-            _ => out.push(Fragment { piece, text: text.to_string() }),
+            _ => out.push(Fragment {
+                piece,
+                text: text.to_string(),
+            }),
         }
     }
     out
@@ -126,7 +132,9 @@ impl Change {
     }
 
     pub fn replacement(&self) -> Option<&str> {
-        self.chosen().and_then(|index| self.options.get(index)).map(String::as_str)
+        self.chosen()
+            .and_then(|index| self.options.get(index))
+            .map(String::as_str)
     }
 
     pub fn diff(&self) -> Vec<Fragment> {
@@ -178,7 +186,11 @@ impl Review {
         let original = original.into();
         let changes: Vec<Change> = issues.iter().map(Change::new).collect();
         let focus = changes.iter().position(Change::pending).unwrap_or(0);
-        Review { original, changes, focus }
+        Review {
+            original,
+            changes,
+            focus,
+        }
     }
 
     pub fn original(&self) -> &str {
@@ -198,7 +210,10 @@ impl Review {
     }
 
     pub fn pending(&self) -> usize {
-        self.changes.iter().filter(|change| change.pending()).count()
+        self.changes
+            .iter()
+            .filter(|change| change.pending())
+            .count()
     }
 
     pub fn notes(&self) -> usize {
@@ -206,7 +221,11 @@ impl Review {
     }
 
     pub fn summary(&self) -> String {
-        let applied = self.changes.iter().filter(|change| change.replacement().is_some()).count();
+        let applied = self
+            .changes
+            .iter()
+            .filter(|change| change.replacement().is_some())
+            .count();
         let pending = self.pending();
         if applied == 0 && pending == 0 {
             return "Nothing to change".to_string();
@@ -231,7 +250,11 @@ impl Review {
         let edits: Vec<(Range<usize>, &str)> = self
             .changes
             .iter()
-            .filter_map(|change| change.replacement().map(|with| (change.range.clone(), with)))
+            .filter_map(|change| {
+                change
+                    .replacement()
+                    .map(|with| (change.range.clone(), with))
+            })
             .collect();
         apply(&self.original, edits)
     }
@@ -255,7 +278,9 @@ impl Review {
     }
 
     pub fn choose(&mut self, option: usize) -> bool {
-        let Some(change) = self.changes.get_mut(self.focus) else { return false };
+        let Some(change) = self.changes.get_mut(self.focus) else {
+            return false;
+        };
         if option >= change.options.len() {
             return false;
         }
@@ -264,7 +289,9 @@ impl Review {
     }
 
     pub fn keep(&mut self) -> bool {
-        let Some(change) = self.changes.get_mut(self.focus) else { return false };
+        let Some(change) = self.changes.get_mut(self.focus) else {
+            return false;
+        };
         change.choice = Choice::Keep;
         true
     }
@@ -295,7 +322,9 @@ impl Review {
     }
 
     fn add_word(&mut self) -> Outcome {
-        let Some(change) = self.focused() else { return Outcome::Continue };
+        let Some(change) = self.focused() else {
+            return Outcome::Continue;
+        };
         if !change.spelling {
             return Outcome::Continue;
         }
@@ -368,7 +397,11 @@ mod tests {
     }
 
     fn change_named<'a>(review: &'a Review, original: &str) -> &'a Change {
-        review.changes().iter().find(|change| change.original == original).expect("the word is flagged")
+        review
+            .changes()
+            .iter()
+            .find(|change| change.original == original)
+            .expect("the word is flagged")
     }
 
     #[test]
@@ -388,7 +421,10 @@ mod tests {
         let change = &review.changes()[index];
         assert_eq!(change.choice, Choice::Keep);
         assert!(change.pending());
-        assert!(review.changes()[review.focus()].pending(), "focus starts on a change to choose");
+        assert!(
+            review.changes()[review.focus()].pending(),
+            "focus starts on a change to choose"
+        );
     }
 
     #[test]
@@ -418,7 +454,10 @@ mod tests {
         }
         assert_eq!(review.pending(), 0);
         assert_eq!(review.summary(), "2 changes, all set");
-        assert_eq!(review.result_text(), "I appreciate your patience with me. The sentence is not correct but I try to improve every week.");
+        assert_eq!(
+            review.result_text(),
+            "I appreciate your patience with me. The sentence is not correct but I try to improve every week."
+        );
     }
 
     #[test]
@@ -427,7 +466,10 @@ mod tests {
         let name = change_named(&review, "radiohead");
         assert_eq!(name.choice, Choice::Keep, "{name:#?}");
         assert!(name.pending());
-        assert!(name.options.iter().any(|option| option == "radioed"), "{name:#?}");
+        assert!(
+            name.options.iter().any(|option| option == "radioed"),
+            "{name:#?}"
+        );
         let typo = change_named(&review, "brazillian");
         assert_eq!(typo.choice, Choice::Option(0), "{typo:#?}");
         assert_eq!(typo.replacement(), Some("Brazilian"));
@@ -506,7 +548,9 @@ mod tests {
         let index = a_choice(&review).expect("the sample offers a choice");
         review.focus_change(index);
         review.key(Key::Digit(1));
-        let Outcome::Apply(text) = review.key(Key::Enter) else { panic!("enter applies") };
+        let Outcome::Apply(text) = review.key(Key::Enter) else {
+            panic!("enter applies")
+        };
         assert_eq!(text, review.result_text());
         assert!(text.contains(&review.changes()[index].options[0]));
     }
@@ -543,8 +587,14 @@ mod tests {
         assert_eq!(review.focused(), None);
         assert_eq!(review.result_text(), "All good here.");
         assert_eq!(review.summary(), "Nothing to change");
-        assert_eq!(review.key(Key::Enter), Outcome::Apply("All good here.".to_string()));
-        assert_eq!(State::checked("All good here.", Vec::new()), State::NoIssues);
+        assert_eq!(
+            review.key(Key::Enter),
+            Outcome::Apply("All good here.".to_string())
+        );
+        assert_eq!(
+            State::checked("All good here.", Vec::new()),
+            State::NoIssues
+        );
     }
 
     fn change_with(original: &str, choice: Choice, options: usize) -> Change {
@@ -564,9 +614,19 @@ mod tests {
     fn the_summary_only_counts_the_changes_that_apply_a_replacement() {
         let keep = |original: &str| change_with(original, Choice::Keep, 2);
         let take = |original: &str| change_with(original, Choice::Option(0), 2);
-        let summary = |changes: Vec<Change>| Review { original: String::new(), changes, focus: 0 }.summary();
+        let summary = |changes: Vec<Change>| {
+            Review {
+                original: String::new(),
+                changes,
+                focus: 0,
+            }
+            .summary()
+        };
         assert_eq!(summary(Vec::new()), "Nothing to change");
-        assert_eq!(summary(vec![keep("a"), keep("b"), keep("c"), keep("d"), keep("e")]), "5 to choose");
+        assert_eq!(
+            summary(vec![keep("a"), keep("b"), keep("c"), keep("d"), keep("e")]),
+            "5 to choose"
+        );
         assert_eq!(
             summary(vec![take("a"), take("b"), keep("c"), keep("d"), keep("e")]),
             "2 changes, 3 to choose"
@@ -579,13 +639,22 @@ mod tests {
     #[test]
     fn a_review_of_open_choices_says_how_many_are_to_choose() {
         let open = review("i love radiohead and blackpink, hypeboy is my favorite");
-        assert!(open.changes().iter().all(|change| change.pending()), "{:#?}", open.changes());
+        assert!(
+            open.changes().iter().all(|change| change.pending()),
+            "{:#?}",
+            open.changes()
+        );
         assert_eq!(open.summary(), "3 to choose");
-        assert_eq!(review("The sentense is wrong.").summary(), "1 change, all set");
+        assert_eq!(
+            review("The sentense is wrong.").summary(),
+            "1 change, all set"
+        );
     }
 
     fn pieces(diff: Vec<Fragment>) -> Vec<(Piece, String)> {
-        diff.into_iter().map(|fragment| (fragment.piece, fragment.text)).collect()
+        diff.into_iter()
+            .map(|fragment| (fragment.piece, fragment.text))
+            .collect()
     }
 
     fn at(piece: Piece, text: &str) -> (Piece, String) {
@@ -610,13 +679,19 @@ mod tests {
     #[test]
     fn a_removal_after_a_kept_word_only_strikes_the_tail() {
         let diff = word_diff("discuss about", "discuss");
-        assert_eq!(pieces(diff), vec![at(Piece::Kept, "discuss"), at(Piece::Removed, "about")]);
+        assert_eq!(
+            pieces(diff),
+            vec![at(Piece::Kept, "discuss"), at(Piece::Removed, "about")]
+        );
     }
 
     #[test]
     fn one_word_swapped_for_another_reads_removed_then_inserted() {
         let diff = word_diff("make", "ask");
-        assert_eq!(pieces(diff), vec![at(Piece::Removed, "make"), at(Piece::Inserted, "ask")]);
+        assert_eq!(
+            pieces(diff),
+            vec![at(Piece::Removed, "make"), at(Piece::Inserted, "ask")]
+        );
     }
 
     #[test]
@@ -624,7 +699,10 @@ mod tests {
         let diff = word_diff(" ", " for ");
         assert_eq!(pieces(diff), vec![at(Piece::Inserted, "for")]);
         let diff = word_diff("alot", "a lot");
-        assert_eq!(pieces(diff), vec![at(Piece::Removed, "alot"), at(Piece::Inserted, "a lot")]);
+        assert_eq!(
+            pieces(diff),
+            vec![at(Piece::Removed, "alot"), at(Piece::Inserted, "a lot")]
+        );
     }
 
     #[test]
@@ -632,16 +710,27 @@ mod tests {
         let mut review = review(SAMPLE);
         let index = a_choice(&review).expect("the sample offers a choice");
         review.focus_change(index);
-        assert_eq!(pieces(review.changes()[index].diff()), vec![at(Piece::Removed, "a doubt")]);
+        assert_eq!(
+            pieces(review.changes()[index].diff()),
+            vec![at(Piece::Removed, "a doubt")]
+        );
         review.key(Key::Digit(1));
         assert_eq!(
             pieces(review.changes()[index].diff()),
-            vec![at(Piece::Kept, "a"), at(Piece::Removed, "doubt"), at(Piece::Inserted, "question")]
+            vec![
+                at(Piece::Kept, "a"),
+                at(Piece::Removed, "doubt"),
+                at(Piece::Inserted, "question")
+            ]
         );
         review.key(Key::Digit(2));
         assert_eq!(
             pieces(review.changes()[index].diff()),
-            vec![at(Piece::Kept, "a"), at(Piece::Removed, "doubt"), at(Piece::Inserted, "quick question")]
+            vec![
+                at(Piece::Kept, "a"),
+                at(Piece::Removed, "doubt"),
+                at(Piece::Inserted, "quick question")
+            ]
         );
     }
 
@@ -682,8 +771,16 @@ mod tests {
         }
         for change in review(SAMPLE).changes() {
             assert!(
-                ["Spelling", "Grammar", "Word choice", "Punctuation", "Spacing", "Capitalization", "Suggestion"]
-                    .contains(&change.label()),
+                [
+                    "Spelling",
+                    "Grammar",
+                    "Word choice",
+                    "Punctuation",
+                    "Spacing",
+                    "Capitalization",
+                    "Suggestion"
+                ]
+                .contains(&change.label()),
                 "{} is not a friendly label",
                 change.label()
             );

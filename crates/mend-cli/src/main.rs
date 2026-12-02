@@ -10,7 +10,11 @@ use mend_core::user_words;
 use mend_core::{Checker, Dialect, FixMode, Format, Issue, Options, Tone};
 
 #[derive(Parser)]
-#[command(name = "mend", version, about = "Local English spelling and grammar checking")]
+#[command(
+    name = "mend",
+    version,
+    about = "Local English spelling and grammar checking"
+)]
 struct Cli {
     #[arg(
         long,
@@ -43,7 +47,10 @@ enum Command {
     Fix {
         #[command(flatten)]
         common: Common,
-        #[arg(long, help = "Also take the first suggestion where there are several (never style issues)")]
+        #[arg(
+            long,
+            help = "Also take the first suggestion where there are several (never style issues)"
+        )]
         all: bool,
     },
     #[command(about = "Manage the words Mend accepts without question")]
@@ -64,21 +71,51 @@ struct Common {
     file: Option<PathBuf>,
     #[arg(long, value_enum, default_value_t = FormatArg::Plain)]
     format: FormatArg,
-    #[arg(long, value_delimiter = ',', help = "Words to accept, comma-separated (names, jargon)")]
+    #[arg(
+        long,
+        value_delimiter = ',',
+        help = "Words to accept, comma-separated (names, jargon)"
+    )]
     accept: Vec<String>,
-    #[arg(long, help = "Keep capitalization and style warnings, whatever the settings say")]
+    #[arg(
+        long,
+        help = "Keep capitalization and style warnings, whatever the settings say"
+    )]
     formal: bool,
-    #[arg(long, conflicts_with = "formal", help = "Drop capitalization and style warnings, whatever the settings say")]
+    #[arg(
+        long,
+        conflicts_with = "formal",
+        help = "Drop capitalization and style warnings, whatever the settings say"
+    )]
     casual: bool,
-    #[arg(long, help = "Keep the Brazilian English rule pack, whatever the settings say")]
+    #[arg(
+        long,
+        help = "Keep the Brazilian English rule pack, whatever the settings say"
+    )]
     brazilian: bool,
-    #[arg(long, conflicts_with = "brazilian", help = "Skip the Brazilian English rule pack, whatever the settings say")]
+    #[arg(
+        long,
+        conflicts_with = "brazilian",
+        help = "Skip the Brazilian English rule pack, whatever the settings say"
+    )]
     no_brazilian: bool,
-    #[arg(long, value_enum, help = "English variant to follow, whatever the settings say")]
+    #[arg(
+        long,
+        value_enum,
+        help = "English variant to follow, whatever the settings say"
+    )]
     dialect: Option<DialectArg>,
-    #[arg(long, help = "Skip the local ONNX grammar model, even when it is installed")]
+    #[arg(
+        long,
+        help = "Skip the local ONNX grammar model, even when it is installed"
+    )]
     no_model: bool,
-    #[arg(long, value_name = "PATH", conflicts_with = "no_model", help = "Directory holding the local ONNX grammar model")]
+    #[arg(
+        long,
+        value_name = "PATH",
+        conflicts_with = "no_model",
+        help = "Directory holding the local ONNX grammar model"
+    )]
     model_dir: Option<PathBuf>,
 }
 
@@ -104,7 +141,9 @@ enum WordsCommand {
 enum SettingsCommand {
     #[command(about = "Print the settings in effect and the file they come from")]
     Show,
-    #[command(about = "Set tone (casual or formal), dialect (us, uk, ca, au, in) or brazilian_rules (true or false)")]
+    #[command(
+        about = "Set tone (casual or formal), dialect (us, uk, ca, au, in) or brazilian_rules (true or false)"
+    )]
     Set {
         #[arg(help = "Setting to change: tone, dialect or brazilian_rules")]
         key: String,
@@ -180,7 +219,10 @@ impl Common {
             return None;
         }
         if let Some(dir) = &self.model_dir {
-            return Some(ModelSpec { dir: dir.clone(), prefix: ModelId::GecT5Small.info().prefix.into() });
+            return Some(ModelSpec {
+                dir: dir.clone(),
+                prefix: ModelId::GecT5Small.info().prefix.into(),
+            });
         }
         saved.model_spec()
     }
@@ -209,22 +251,36 @@ fn run(cli: Cli) -> io::Result<ExitCode> {
             let loaded = started.elapsed();
             let issues = checker.check(&text, common.format.into());
             if timings {
-                eprintln!("loaded in {loaded:?}, checked in {:?}", started.elapsed() - loaded);
+                eprintln!(
+                    "loaded in {loaded:?}, checked in {:?}",
+                    started.elapsed() - loaded
+                );
             }
             let color = io::stdout().is_terminal();
             let mut out = io::stdout().lock();
             for issue in &issues {
                 writeln!(out, "{}", describe(&text, issue, color))?;
             }
-            Ok(if issues.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+            Ok(if issues.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
         }
         Command::Fix { common, all } => {
             let text = read(common.file.clone())?;
-            let mode = if all { FixMode::FirstSuggestion } else { FixMode::Safe };
+            let mode = if all {
+                FixMode::FirstSuggestion
+            } else {
+                FixMode::Safe
+            };
             let words = load_words(path.as_deref())?;
             let saved = settings::load(&settings_path(&settings_file)?)?;
-            let fixed =
-                Checker::with_options(common.options(&saved, words)).fix(&text, common.format.into(), mode);
+            let fixed = Checker::with_options(common.options(&saved, words)).fix(
+                &text,
+                common.format.into(),
+                mode,
+            );
             io::stdout().lock().write_all(fixed.text.as_bytes())?;
             let color = io::stderr().is_terminal();
             for issue in &fixed.remaining {
@@ -242,9 +298,15 @@ fn words_path(cli: &Cli) -> Option<PathBuf> {
 }
 
 fn settings_path(explicit: &Option<PathBuf>) -> io::Result<PathBuf> {
-    explicit.clone().or_else(settings::default_path).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::NotFound, "no settings location; pass --settings-file <PATH>")
-    })
+    explicit
+        .clone()
+        .or_else(settings::default_path)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "no settings location; pass --settings-file <PATH>",
+            )
+        })
 }
 
 fn load_words(path: Option<&Path>) -> io::Result<Vec<String>> {
@@ -304,7 +366,9 @@ fn settings(command: SettingsCommand, path: &Path) -> io::Result<ExitCode> {
         }
         SettingsCommand::Set { key, value } => {
             let mut saved = settings::load(path)?;
-            saved.set(&key, &value).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+            saved
+                .set(&key, &value)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
             settings::save(path, &saved)?;
             for line in describe_settings(&saved) {
                 writeln!(out, "{line}")?;
@@ -348,7 +412,11 @@ fn describe(text: &str, issue: &Issue, color: bool) -> String {
     let before = &text[..issue.range.start];
     let line = before.matches('\n').count() + 1;
     let col = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
-    let (bold, dim, reset) = if color { ("\x1b[1m", "\x1b[2m", "\x1b[0m") } else { ("", "", "") };
+    let (bold, dim, reset) = if color {
+        ("\x1b[1m", "\x1b[2m", "\x1b[0m")
+    } else {
+        ("", "", "")
+    };
     let fixes = if issue.replacements.is_empty() {
         String::new()
     } else {
@@ -356,7 +424,13 @@ fn describe(text: &str, issue: &Issue, color: bool) -> String {
             .replacements
             .iter()
             .take(3)
-            .map(|r| if r.is_empty() { "(remove)".into() } else { r.clone() })
+            .map(|r| {
+                if r.is_empty() {
+                    "(remove)".into()
+                } else {
+                    r.clone()
+                }
+            })
             .collect();
         format!(" -> {}", shown.join(", "))
     };
@@ -395,8 +469,12 @@ mod tests {
 
     #[test]
     fn the_saved_settings_are_the_defaults_for_check_and_fix() {
-        let saved =
-            Settings { tone: Tone::Formal, dialect: Dialect::British, brazilian_rules: false, ..Settings::default() };
+        let saved = Settings {
+            tone: Tone::Formal,
+            dialect: Dialect::British,
+            brazilian_rules: false,
+            ..Settings::default()
+        };
         for args in [vec!["check"], vec!["fix"]] {
             let options = common(&args).options(&saved, Vec::new());
             assert_eq!(options.tone, Tone::Formal);
@@ -417,36 +495,64 @@ mod tests {
             brazilian_rules: true,
             ..Settings::default()
         };
-        let options = common(&["check", "--formal", "--dialect", "uk", "--no-brazilian"]).options(&saved, Vec::new());
+        let options = common(&["check", "--formal", "--dialect", "uk", "--no-brazilian"])
+            .options(&saved, Vec::new());
         assert_eq!(options.tone, Tone::Formal);
         assert_eq!(options.dialect, Dialect::British);
         assert!(!options.brazilian_rules);
-        let saved =
-            Settings { tone: Tone::Formal, dialect: Dialect::British, brazilian_rules: false, ..Settings::default() };
+        let saved = Settings {
+            tone: Tone::Formal,
+            dialect: Dialect::British,
+            brazilian_rules: false,
+            ..Settings::default()
+        };
         let options = common(&["fix", "--casual", "--brazilian"]).options(&saved, Vec::new());
         assert_eq!(options.tone, Tone::Casual);
         assert_eq!(options.dialect, Dialect::British);
         assert!(options.brazilian_rules);
-        let options = common(&["check", "--accept", "Pedrinho,,Ana"]).options(&Settings::default(), vec!["Zé".into()]);
-        assert_eq!(options.words, vec!["Pedrinho".to_string(), "Ana".to_string(), "Zé".to_string()]);
+        let options = common(&["check", "--accept", "Pedrinho,,Ana"])
+            .options(&Settings::default(), vec!["Zé".into()]);
+        assert_eq!(
+            options.words,
+            vec!["Pedrinho".to_string(), "Ana".to_string(), "Zé".to_string()]
+        );
     }
 
     #[test]
     fn the_model_is_used_unless_it_is_turned_off() {
         let options = common(&["check", "--no-model"]).options(&Settings::default(), Vec::new());
         assert_eq!(options.model, None);
-        let rules = Settings { model: ModelId::RulesOnly, ..Settings::default() };
+        let rules = Settings {
+            model: ModelId::RulesOnly,
+            ..Settings::default()
+        };
         assert_eq!(common(&["fix"]).options(&rules, Vec::new()).model, None);
-        let gec = Settings { model: ModelId::GecT5Small, ..Settings::default() };
-        let expected = ModelId::GecT5Small.is_installed().then(|| ModelId::GecT5Small.spec()).flatten();
+        let gec = Settings {
+            model: ModelId::GecT5Small,
+            ..Settings::default()
+        };
+        let expected = ModelId::GecT5Small
+            .is_installed()
+            .then(|| ModelId::GecT5Small.spec())
+            .flatten();
         assert_eq!(common(&["fix"]).options(&gec, Vec::new()).model, expected);
-        let options = common(&["check", "--model-dir", "/nowhere/here"]).options(&rules, Vec::new());
-        assert_eq!(options.model, Some(ModelSpec { dir: PathBuf::from("/nowhere/here"), prefix: "gec: ".into() }));
+        let options =
+            common(&["check", "--model-dir", "/nowhere/here"]).options(&rules, Vec::new());
+        assert_eq!(
+            options.model,
+            Some(ModelSpec {
+                dir: PathBuf::from("/nowhere/here"),
+                prefix: "gec: ".into()
+            })
+        );
     }
 
     #[test]
     fn the_model_flags_conflict() {
-        assert!(Cli::try_parse_from(["mend", "check", "--no-model", "--model-dir", "/nowhere"]).is_err());
+        assert!(
+            Cli::try_parse_from(["mend", "check", "--no-model", "--model-dir", "/nowhere"])
+                .is_err()
+        );
     }
 
     #[test]
@@ -458,11 +564,17 @@ mod tests {
     #[test]
     fn settings_set_writes_what_show_and_check_read() {
         let file = temp_path("set");
-        let dir = file.parent().expect("the temp settings path has a directory").to_path_buf();
+        let dir = file
+            .parent()
+            .expect("the temp settings path has a directory")
+            .to_path_buf();
         let name = file.to_str().expect("the temp settings path is text");
         let show = parsed(&["--settings-file", name, "settings", "show"]);
         let shown = settings_path(&show.settings_file).expect("the settings path");
-        assert_eq!(settings::load(&shown).expect("a missing file is the defaults"), Settings::default());
+        assert_eq!(
+            settings::load(&shown).expect("a missing file is the defaults"),
+            Settings::default()
+        );
         assert_eq!(
             describe_settings(&Settings::default()),
             vec![
@@ -473,9 +585,12 @@ mod tests {
                 "shortcut = (none)",
             ]
         );
-        for (key, value) in
-            [("tone", "formal"), ("dialect", "uk"), ("brazilian_rules", "false"), ("model", "rules-only")]
-        {
+        for (key, value) in [
+            ("tone", "formal"),
+            ("dialect", "uk"),
+            ("brazilian_rules", "false"),
+            ("model", "rules-only"),
+        ] {
             let cli = parsed(&["--settings-file", name, "settings", "set", key, value]);
             run(cli).expect("sets the setting");
         }
@@ -498,8 +613,13 @@ mod tests {
     #[test]
     fn an_unknown_setting_names_the_ones_there_are() {
         let mut saved = Settings::default();
-        let error = saved.set("shortcut", "ctrl+m").expect_err("shortcut is not settable here");
-        assert!(error.contains("tone, dialect, brazilian_rules, model"), "{error}");
+        let error = saved
+            .set("shortcut", "ctrl+m")
+            .expect_err("shortcut is not settable here");
+        assert!(
+            error.contains("tone, dialect, brazilian_rules, model"),
+            "{error}"
+        );
         let error = saved.set("dialect", "br").expect_err("br is not a dialect");
         assert!(error.contains("us, uk"), "{error}");
     }

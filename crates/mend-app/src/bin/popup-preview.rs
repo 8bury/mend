@@ -7,7 +7,8 @@ const SAMPLE: &str = "I have 25 years and I work with software since 2019. The p
 
 const SPELLING: &str = "I apreciate your patience with me. The sentense is not correct but I try to improve every week.";
 
-const NAMES: &str = "i love radiohead and blackpink, hypeboy is my favorite. michelly sends me ragebait every day.";
+const NAMES: &str =
+    "i love radiohead and blackpink, hypeboy is my favorite. michelly sends me ragebait every day.";
 
 const LONG: &str = "I start to work with software in 2016 and I learn alot since then.
 The people from my team is very kind with me every day.
@@ -54,7 +55,11 @@ fn check(input: &str) -> State {
 
 impl Preview {
     fn new() -> Self {
-        Preview { state: check(SAMPLE), dark: true, outcome: None }
+        Preview {
+            state: check(SAMPLE),
+            dark: true,
+            outcome: None,
+        }
     }
 
     fn scene(&mut self, dark: bool, input: &str) {
@@ -64,12 +69,15 @@ impl Preview {
     }
 
     fn focus_on(&mut self, needle: &str) {
-        let Some(review) = self.state.review() else { return };
-        let Some(at) = review.original().find(needle) else { return };
-        let index = review
-            .changes()
-            .iter()
-            .position(|change| change.range.start <= at && at < change.range.end.max(change.range.start + 1));
+        let Some(review) = self.state.review() else {
+            return;
+        };
+        let Some(at) = review.original().find(needle) else {
+            return;
+        };
+        let index = review.changes().iter().position(|change| {
+            change.range.start <= at && at < change.range.end.max(change.range.start + 1)
+        });
         if let Some(index) = index
             && let Some(review) = self.state.review_mut()
         {
@@ -84,9 +92,10 @@ impl Preview {
     }
 
     fn focus_spelling(&mut self) {
-        let index = self.state.review().and_then(|review| {
-            review.changes().iter().position(|change| change.spelling)
-        });
+        let index = self
+            .state
+            .review()
+            .and_then(|review| review.changes().iter().position(|change| change.spelling));
         if let (Some(index), Some(review)) = (index, self.state.review_mut()) {
             review.focus_change(index);
         }
@@ -218,7 +227,9 @@ fn key_for(event: &KeyEvent) -> Option<Key> {
 }
 
 fn on_key(s: &mut Preview, event: &KeyEvent, _: &mut Tx) -> bool {
-    let Some(key) = key_for(event) else { return false };
+    let Some(key) = key_for(event) else {
+        return false;
+    };
     let outcome = match s.state.review_mut() {
         Some(review) => review.key(key),
         None => return false,
@@ -229,7 +240,11 @@ fn on_key(s: &mut Preview, event: &KeyEvent, _: &mut Tx) -> bool {
 
 fn view(s: &Preview, _: &mut Cx<Preview>) -> El {
     let k = kit(s.dark);
-    let (top, bottom) = if s.dark { (k.c.layer_02, k.c.bg_deep) } else { (k.c.layer_03, k.c.layer_04) };
+    let (top, bottom) = if s.dark {
+        (k.c.layer_02, k.c.bg_deep)
+    } else {
+        (k.c.layer_03, k.c.layer_04)
+    };
     let mut desk = col()
         .key("desk")
         .w_full()

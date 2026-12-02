@@ -78,7 +78,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut WaitingYou, text), 0, "WaitingYou fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut WaitingYou, text),
+            0,
+            "WaitingYou fired on {text:?}"
+        );
     }
 
     #[test]

@@ -65,11 +65,17 @@ fn review_card<S: Host + 'static>(review: &Review, k: &Kit) -> El {
 }
 
 fn hairline(k: &Kit) -> El {
-    el().key("mend-rule").w_full().h(1.0).fill(k.c.border_muted).a11y_hidden()
+    el().key("mend-rule")
+        .w_full()
+        .h(1.0)
+        .fill(k.c.border_muted)
+        .a11y_hidden()
 }
 
 fn header(review: &Review, k: &Kit) -> El {
-    let mark = icon(&icons::CIRCLE_CHECK_BOLD, 13.0).key("mend-mark").color(k.c.success.fg);
+    let mark = icon(&icons::CIRCLE_CHECK_BOLD, 13.0)
+        .key("mend-mark")
+        .color(k.c.success.fg);
     let name = text("Mend")
         .key("mend-name")
         .font(TextStyle::new(12.0, 600.0).lh(16.0))
@@ -88,7 +94,12 @@ fn header(review: &Review, k: &Kit) -> El {
         .gap(10.0)
         .child(hint("Enter", "Apply", k))
         .child(hint("Esc", "Cancel", k));
-    row().w_full().items_center().justify_between().child(left).child(right)
+    row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(left)
+        .child(right)
 }
 
 fn hint(key: &str, label: &str, k: &Kit) -> El {
@@ -182,11 +193,13 @@ fn diff(review: &Review, k: &Kit) -> Diff {
             }
             Choice::Keep if change.pending() => {
                 diff.text.push_str(&change.original);
-                diff.spans.push(Span::new(from, diff.text.len()).underline(k.c.warning.icon));
+                diff.spans
+                    .push(Span::new(from, diff.text.len()).underline(k.c.warning.icon));
             }
             Choice::Keep => {
                 diff.text.push_str(&change.original);
-                diff.spans.push(Span::new(from, diff.text.len()).underline(k.c.border_strong));
+                diff.spans
+                    .push(Span::new(from, diff.text.len()).underline(k.c.border_strong));
             }
         }
         if index == review.focus() {
@@ -209,8 +222,14 @@ fn diff(review: &Review, k: &Kit) -> Diff {
 }
 
 fn separate(text: &mut String, segment: &str) {
-    let glued = text.chars().next_back().is_some_and(|last| !last.is_whitespace())
-        && segment.chars().next().is_some_and(|first| !first.is_whitespace());
+    let glued = text
+        .chars()
+        .next_back()
+        .is_some_and(|last| !last.is_whitespace())
+        && segment
+            .chars()
+            .next()
+            .is_some_and(|first| !first.is_whitespace());
     if glued {
         text.push(' ');
     }
@@ -224,11 +243,17 @@ fn word(diff: &mut Diff, fragment: &Fragment, k: &Kit) {
     match fragment.piece {
         Piece::Kept => {}
         Piece::Removed => {
-            diff.spans.push(Span::new(start, end).color(k.c.danger.fg.alpha(0.85)));
-            diff.strikes.push((start, end, Some(k.c.danger.fg.alpha(0.55))));
+            diff.spans
+                .push(Span::new(start, end).color(k.c.danger.fg.alpha(0.85)));
+            diff.strikes
+                .push((start, end, Some(k.c.danger.fg.alpha(0.55))));
         }
         Piece::Inserted => {
-            diff.spans.push(Span::new(start, end).color(k.c.success.fg).bg(k.alpha(k.c.success.fg, 0.16), 4.0));
+            diff.spans.push(
+                Span::new(start, end)
+                    .color(k.c.success.fg)
+                    .bg(k.alpha(k.c.success.fg, 0.16), 4.0),
+            );
         }
     }
 }
@@ -265,7 +290,12 @@ fn detail<S: Host + 'static>(review: &Review, k: &Kit) -> Option<El> {
         .color(k.c.text_muted)
         .wrap();
 
-    let mut head = row().w_full().items_center().justify_between().gap(12.0).child(kind);
+    let mut head = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(12.0)
+        .child(kind);
     if review.changes().len() > 1 {
         head = head.child(
             text("Tab next change")
@@ -275,38 +305,64 @@ fn detail<S: Host + 'static>(review: &Review, k: &Kit) -> Option<El> {
         );
     }
 
-    let mut chips = row().w_full().gap(6.0).items_center().flex_wrap().shrink().min_w(0.0);
+    let mut chips = row()
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .flex_wrap()
+        .shrink()
+        .min_w(0.0);
     for (option, with) in change.options.iter().enumerate() {
-        let label = format!("{} {}", option + 1, if with.is_empty() { "remove" } else { with.as_str() });
+        let label = format!(
+            "{} {}",
+            option + 1,
+            if with.is_empty() {
+                "remove"
+            } else {
+                with.as_str()
+            }
+        );
         let selected = change.choice == Choice::Option(option);
-        let chip = chip(k, format!("chip-{option}"), label, selected)
-            .on_press(move |s: &mut S| {
-                if let Some(review) = s.popup_state().review_mut() {
-                    review.choose(option);
-                }
-            });
+        let chip = chip(k, format!("chip-{option}"), label, selected).on_press(move |s: &mut S| {
+            if let Some(review) = s.popup_state().review_mut() {
+                review.choose(option);
+            }
+        });
         chips = chips.child(chip);
     }
     if !change.options.is_empty() {
         let selected = change.choice == Choice::Keep;
         chips = chips.child(
-            chip(k, "chip-keep".to_string(), "0 keep original".to_string(), selected)
-                .on_press(|s: &mut S| {
-                    if let Some(review) = s.popup_state().review_mut() {
-                        review.keep();
-                    }
-                }),
+            chip(
+                k,
+                "chip-keep".to_string(),
+                "0 keep original".to_string(),
+                selected,
+            )
+            .on_press(|s: &mut S| {
+                if let Some(review) = s.popup_state().review_mut() {
+                    review.keep();
+                }
+            }),
         );
     }
     if change.spelling {
         chips = chips.child(
-            chip(k, "chip-add".to_string(), "A add to dictionary".to_string(), false)
-                .on_press(|s: &mut S| {
-                    let outcome = s.popup_state().review_mut().map(|review| review.key(Key::AddWord));
-                    if let Some(outcome) = outcome {
-                        s.outcome(outcome);
-                    }
-                }),
+            chip(
+                k,
+                "chip-add".to_string(),
+                "A add to dictionary".to_string(),
+                false,
+            )
+            .on_press(|s: &mut S| {
+                let outcome = s
+                    .popup_state()
+                    .review_mut()
+                    .map(|review| review.key(Key::AddWord));
+                if let Some(outcome) = outcome {
+                    s.outcome(outcome);
+                }
+            }),
         );
     }
 
@@ -325,7 +381,11 @@ fn detail<S: Host + 'static>(review: &Review, k: &Kit) -> Option<El> {
 
 fn chip(k: &Kit, key: String, label: String, selected: bool) -> El {
     let (ink, fill, border) = if selected {
-        (k.c.text_base, k.alpha(k.c.text_base, 0.08), k.c.border_strong)
+        (
+            k.c.text_base,
+            k.alpha(k.c.text_base, 0.08),
+            k.c.border_strong,
+        )
     } else {
         (k.c.text_muted, Color::TRANSPARENT, k.c.border_muted)
     };
@@ -343,7 +403,12 @@ fn chip(k: &Kit, key: String, label: String, selected: bool) -> El {
 
 fn checking_card(k: &Kit) -> El {
     compact(k)
-        .child(rune_kit::Loader::new().size(14.0).color(k.c.icon_muted).build(k))
+        .child(
+            rune_kit::Loader::new()
+                .size(14.0)
+                .color(k.c.icon_muted)
+                .build(k),
+        )
         .child(
             text("Checking...")
                 .key("mend-checking")
@@ -354,20 +419,47 @@ fn checking_card(k: &Kit) -> El {
 
 fn no_issues_card(k: &Kit) -> El {
     compact(k)
-        .child(icon(&icons::CIRCLE_CHECK_BOLD, 16.0).key("mend-no-issues-mark").color(k.c.success.fg))
         .child(
-            col().gap(1.0)
-                .child(text("Looks good").key("mend-no-issues").font(k.ty.ui_medium).color(k.c.text_base))
-                .child(text("Nothing to change").font(k.ty.caption()).color(k.c.text_muted)),
+            icon(&icons::CIRCLE_CHECK_BOLD, 16.0)
+                .key("mend-no-issues-mark")
+                .color(k.c.success.fg),
+        )
+        .child(
+            col()
+                .gap(1.0)
+                .child(
+                    text("Looks good")
+                        .key("mend-no-issues")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base),
+                )
+                .child(
+                    text("Nothing to change")
+                        .font(k.ty.caption())
+                        .color(k.c.text_muted),
+                ),
         )
 }
 
 fn error_card(k: &Kit, message: &str) -> El {
     compact(k)
-        .child(icon(&icons::WARNING, 16.0).key("mend-error-mark").color(k.c.warning.icon))
         .child(
-            col().gap(1.0).shrink().min_w(0.0)
-                .child(text(message.to_string()).key("mend-error").font(k.ty.ui).color(k.c.text_base).wrap())
+            icon(&icons::WARNING, 16.0)
+                .key("mend-error-mark")
+                .color(k.c.warning.icon),
+        )
+        .child(
+            col()
+                .gap(1.0)
+                .shrink()
+                .min_w(0.0)
+                .child(
+                    text(message.to_string())
+                        .key("mend-error")
+                        .font(k.ty.ui)
+                        .color(k.c.text_base)
+                        .wrap(),
+                )
                 .child(
                     text("Select the text again and retry")
                         .font(k.ty.caption())
@@ -407,7 +499,10 @@ mod tests {
 
     fn app(dark: bool) -> App {
         let issues = Checker::new().check(SAMPLE, Format::Plain);
-        App { state: State::checked(SAMPLE, issues), dark }
+        App {
+            state: State::checked(SAMPLE, issues),
+            dark,
+        }
     }
 
     fn view(s: &App, _: &mut Cx<App>) -> El {
@@ -429,7 +524,12 @@ mod tests {
             assert!(rt.find("mend-text").is_some(), "the diff draws");
             assert!(rt.find("mend-mark").is_some(), "the header mark draws");
             assert!(rt.find("mend-kind").is_some(), "the detail row draws");
-            assert!(rt.state.state.review().is_some_and(|review| !review.changes().is_empty()));
+            assert!(
+                rt.state
+                    .state
+                    .review()
+                    .is_some_and(|review| !review.changes().is_empty())
+            );
             let ([_, _, w, h], _) = rt.presented("mend-popup").expect("the card has a box");
             assert!((w - 560.0).abs() < 1.0, "the card is 560 wide: {w}");
             assert!(h > 40.0, "the card fits its content: {h}");
@@ -457,7 +557,10 @@ mod tests {
             .state
             .review_mut()
             .and_then(|review| {
-                let index = review.changes().iter().position(|change| change.options.len() > 1)?;
+                let index = review
+                    .changes()
+                    .iter()
+                    .position(|change| change.options.len() > 1)?;
                 review.focus_change(index);
                 Some(index)
             })
@@ -474,7 +577,11 @@ mod tests {
 
     #[test]
     fn the_compact_states_render_without_a_review() {
-        for state in [State::NoIssues, State::Checking, State::Error("Nothing selected".to_string())] {
+        for state in [
+            State::NoIssues,
+            State::Checking,
+            State::Error("Nothing selected".to_string()),
+        ] {
             let app = App { state, dark: true };
             let mut rt = Runtime::new(app, view, (620.0, 240.0), Env::new(true, 2.0));
             rt.frame(0.0);

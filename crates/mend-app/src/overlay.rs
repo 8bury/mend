@@ -19,7 +19,10 @@ pub struct Card {
 
 impl Card {
     pub fn new(press: Sender<Event>) -> Self {
-        Card { state: State::Checking, press }
+        Card {
+            state: State::Checking,
+            press,
+        }
     }
 }
 
@@ -46,7 +49,9 @@ pub fn view(card: &Card, cx: &mut Cx<Card>) -> El {
 }
 
 pub fn key(card: &mut Card, event: &KeyEvent, _: &mut Tx) -> bool {
-    let Some(key) = translate(event) else { return false };
+    let Some(key) = translate(event) else {
+        return false;
+    };
     let outcome = match card.state.review_mut() {
         Some(review) => review.key(key),
         None => return false,
@@ -115,7 +120,10 @@ mod tests {
     use rune::{Key as Rune, KeyEvent, Mods};
 
     fn press(key: Rune) -> Option<Key> {
-        translate(&KeyEvent { key, mods: Mods::default() })
+        translate(&KeyEvent {
+            key,
+            mods: Mods::default(),
+        })
     }
 
     fn typed(text: &str) -> Option<Key> {
@@ -129,7 +137,13 @@ mod tests {
         assert_eq!(press(Rune::Tab), Some(Key::Tab));
         assert_eq!(press(Rune::Backspace), Some(Key::Backspace));
         assert_eq!(
-            translate(&KeyEvent { key: Rune::Tab, mods: Mods { shift: true, ..Mods::default() } }),
+            translate(&KeyEvent {
+                key: Rune::Tab,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                }
+            }),
             Some(Key::BackTab)
         );
     }

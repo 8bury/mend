@@ -4,15 +4,56 @@ use harper_core::{Document, Span, Token, TokenStringExt};
 pub struct GoToHome;
 
 const VERBS: &[&str] = &[
-    "go", "goes", "went", "going", "gone", "come", "comes", "came", "coming", "get", "gets", "got",
-    "getting", "arrive", "arrives", "arrived", "arriving", "return", "returns", "returned",
+    "go",
+    "goes",
+    "went",
+    "going",
+    "gone",
+    "come",
+    "comes",
+    "came",
+    "coming",
+    "get",
+    "gets",
+    "got",
+    "getting",
+    "arrive",
+    "arrives",
+    "arrived",
+    "arriving",
+    "return",
+    "returns",
+    "returned",
     "returning",
 ];
 const PREPOSITIONS: &[&str] = &["to", "in"];
 const HOME_NOUNS: &[&str] = &[
-    "page", "pages", "screen", "screens", "folder", "folders", "directory", "directory", "dir",
-    "dashboard", "menu", "tab", "link", "button", "router", "wifi", "network", "server", "laptop",
-    "machine", "office", "device", "app", "assistant", "brew", "lab",
+    "page",
+    "pages",
+    "screen",
+    "screens",
+    "folder",
+    "folders",
+    "directory",
+    "directory",
+    "dir",
+    "dashboard",
+    "menu",
+    "tab",
+    "link",
+    "button",
+    "router",
+    "wifi",
+    "network",
+    "server",
+    "laptop",
+    "machine",
+    "office",
+    "device",
+    "app",
+    "assistant",
+    "brew",
+    "lab",
 ];
 
 fn text(token: &Token, source: &[char]) -> String {
@@ -122,16 +163,26 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut GoToHome, text), 0, "GoToHome fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut GoToHome, text),
+            0,
+            "GoToHome fired on {text:?}"
+        );
     }
 
     #[test]
     fn drops_the_preposition_before_home() {
         assert_eq!(fixes("I want to go to home."), ["I want to go home."]);
         assert_eq!(fixes("We arrived in home late."), ["We arrived home late."]);
-        assert_eq!(fixes("She is coming to home now."), ["She is coming home now."]);
+        assert_eq!(
+            fixes("She is coming to home now."),
+            ["She is coming home now."]
+        );
         assert_eq!(fixes("Get in home and sleep."), ["Get home and sleep."]);
-        assert_eq!(fixes("They got to home at noon."), ["They got home at noon."]);
+        assert_eq!(
+            fixes("They got to home at noon."),
+            ["They got home at noon."]
+        );
     }
 
     #[test]

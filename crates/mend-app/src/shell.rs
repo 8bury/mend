@@ -97,7 +97,9 @@ impl Shell {
     }
 
     fn show(&mut self, state: State, keys: bool) -> bool {
-        let Some(overlay) = self.overlay.clone() else { return false };
+        let Some(overlay) = self.overlay.clone() else {
+            return false;
+        };
         overlay.update(move |card, _| card.state = state);
         overlay.show();
         if keys {
@@ -126,7 +128,11 @@ impl Shell {
     }
 
     fn interval(&self) -> Duration {
-        if self.controller.busy() { BUSY_TICK } else { IDLE_TICK }
+        if self.controller.busy() {
+            BUSY_TICK
+        } else {
+            IDLE_TICK
+        }
     }
 
     fn tick(&mut self) -> bool {
@@ -157,7 +163,12 @@ impl Shell {
 }
 
 fn view(_: &Shell, _: &mut Cx<Shell>) -> El {
-    col().w_full().h_full().padding(24.0).center().child(text("Mend is in the tray"))
+    col()
+        .w_full()
+        .h_full()
+        .padding(24.0)
+        .center()
+        .child(text("Mend is in the tray"))
 }
 
 fn placeholder() -> Shell {
@@ -179,9 +190,14 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
     let (press, inbox) = channel::<Event>();
     let jobs = worker::spawn(PlatformInput, HarperRules::new, press.clone());
     let tries = TryLink::live(jobs.clone());
-    let accelerator = saved_settings().shortcut.unwrap_or_else(|| shortcut::DEFAULT.to_string());
-    let registry: Arc<dyn Keys> =
-        Arc::new(Live::new(handle.clone(), press.clone(), shortcut::parse(&accelerator)));
+    let accelerator = saved_settings()
+        .shortcut
+        .unwrap_or_else(|| shortcut::DEFAULT.to_string());
+    let registry: Arc<dyn Keys> = Arc::new(Live::new(
+        handle.clone(),
+        press.clone(),
+        shortcut::parse(&accelerator),
+    ));
     let ui = Ui::new(
         Box::new(settings::Disk),
         registry.clone(),
@@ -190,8 +206,15 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
         shortcut::owner(),
     );
     let (window, _) = app.window(settings::window_spec(ui));
-    let mut shell =
-        Shell::new(handle.clone(), press.clone(), jobs, inbox, registry, tries, problems.clone());
+    let mut shell = Shell::new(
+        handle.clone(),
+        press.clone(),
+        jobs,
+        inbox,
+        registry,
+        tries,
+        problems.clone(),
+    );
     match tray(handle.clone(), press, window, &problems, &accelerator) {
         Ok(tray) => shell.tray = Some(tray),
         Err(error) => eprintln!("mend: the tray icon is unavailable: {error}"),
@@ -204,7 +227,9 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
 }
 
 pub fn run(problems: Vec<String>) {
-    run_windows_with(RunOptions { accessory: true }, move |_| vec![window(problems.clone())]);
+    run_windows_with(RunOptions { accessory: true }, move |_| {
+        vec![window(problems.clone())]
+    });
 }
 
 fn tray(
@@ -353,6 +378,9 @@ mod tests {
         let alpha = |x: u32, y: u32| pixels[((y * ICON + x) * 4 + 3) as usize];
         assert!(alpha(16, 2) > 200, "the disc is solid at the top");
         assert_eq!(alpha(0, 0), 0, "the corner stays clear");
-        assert!(alpha(16, 19) < alpha(16, 12), "the check is cut out of the disc");
+        assert!(
+            alpha(16, 19) < alpha(16, 12),
+            "the check is cut out of the disc"
+        );
     }
 }

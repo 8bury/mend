@@ -34,20 +34,8 @@ const DURATIVE: &[(&str, &str)] = &[
 ];
 const PERFECT_AUXILIARIES: &[&str] = &["have", "has", "had", "been"];
 const BOUNDARIES: &[&str] = &[
-    "and",
-    "but",
-    "because",
-    "so",
-    "which",
-    "who",
-    "that",
-    "when",
-    "while",
-    "although",
-    "though",
-    "if",
-    "then",
-    "plus",
+    "and", "but", "because", "so", "which", "who", "that", "when", "while", "although", "though",
+    "if", "then", "plus",
 ];
 const POINTS_IN_TIME: &[&str] = &[
     "last",
@@ -182,7 +170,8 @@ fn starts_a_time(tokens: &[Token], source: &[char], since: usize) -> bool {
     if word != "the" {
         return false;
     }
-    next_word(tokens, point).is_some_and(|anchor| ANCHORS.contains(&text(&tokens[anchor], source).as_str()))
+    next_word(tokens, point)
+        .is_some_and(|anchor| ANCHORS.contains(&text(&tokens[anchor], source).as_str()))
 }
 
 fn continues_to_now(tokens: &[Token], source: &[char], index: usize) -> bool {
@@ -206,7 +195,11 @@ fn naturally(subject: &str) -> &'static str {
 fn contract(subject: &Token, source: &[char]) -> String {
     let original = subject.get_str(source);
     let lower = original.to_lowercase();
-    let verb = if lower == "i" { "'ve been" } else { been(&lower) };
+    let verb = if lower == "i" {
+        "'ve been"
+    } else {
+        been(&lower)
+    };
     format!("{original}{verb}")
 }
 
@@ -306,8 +299,9 @@ fn durative_lint(tokens: &[Token], source: &[char], verb: usize, participle: &st
                     .chars()
                     .collect(),
             )],
-            message: "Something that started in the past and continues takes `have` plus the participle."
-                .to_owned(),
+            message:
+                "Something that started in the past and continues takes `have` plus the participle."
+                    .to_owned(),
             ..Default::default()
         });
     }
@@ -370,7 +364,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut WasSince, text), 0, "WasSince fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut WasSince, text),
+            0,
+            "WasSince fired on {text:?}"
+        );
     }
 
     #[test]
@@ -379,12 +377,30 @@ mod tests {
             fixes("I was a claude code user since the end of 2025."),
             ["I've been a claude code user since the end of 2025."]
         );
-        assert_eq!(fixes("We were friends since childhood."), ["We've been friends since childhood."]);
-        assert_eq!(fixes("She was a teacher since 2019."), ["She's been a teacher since 2019."]);
-        assert_eq!(fixes("They were here since monday."), ["They've been here since monday."]);
-        assert_eq!(fixes("He was sick since last week."), ["He's been sick since last week."]);
-        assert_eq!(fixes("i was waiting since the beginning."), ["i've been waiting since the beginning."]);
-        assert_eq!(fixes("You were away since january."), ["You've been away since january."]);
+        assert_eq!(
+            fixes("We were friends since childhood."),
+            ["We've been friends since childhood."]
+        );
+        assert_eq!(
+            fixes("She was a teacher since 2019."),
+            ["She's been a teacher since 2019."]
+        );
+        assert_eq!(
+            fixes("They were here since monday."),
+            ["They've been here since monday."]
+        );
+        assert_eq!(
+            fixes("He was sick since last week."),
+            ["He's been sick since last week."]
+        );
+        assert_eq!(
+            fixes("i was waiting since the beginning."),
+            ["i've been waiting since the beginning."]
+        );
+        assert_eq!(
+            fixes("You were away since january."),
+            ["You've been away since january."]
+        );
     }
 
     #[test]
@@ -393,17 +409,26 @@ mod tests {
             fixes("i am learning english since last year"),
             ["i've been learning english since last year"]
         );
-        assert_eq!(fixes("he is working here since 2020"), ["he's been working here since 2020"]);
+        assert_eq!(
+            fixes("he is working here since 2020"),
+            ["he's been working here since 2020"]
+        );
         assert_eq!(
             fixes("we are waiting since the beginning"),
             ["we've been waiting since the beginning"]
         );
-        assert_eq!(fixes("i live here since 2020"), ["i've lived here since 2020"]);
+        assert_eq!(
+            fixes("i live here since 2020"),
+            ["i've lived here since 2020"]
+        );
         assert_eq!(
             fixes("they work at the shop since 2019"),
             ["they've worked at the shop since 2019"]
         );
-        assert_eq!(fixes("i know her since childhood"), ["i've known her since childhood"]);
+        assert_eq!(
+            fixes("i know her since childhood"),
+            ["i've known her since childhood"]
+        );
     }
 
     #[test]
@@ -435,4 +460,3 @@ mod tests {
         allows("i am a developer since 2025.");
     }
 }
-
