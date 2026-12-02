@@ -66,3 +66,18 @@ bind = CTRL ALT, M, global, app.mend:check-selection
 Rune is pre-release and pinned to one `dev` rev in the root `Cargo.toml`. Every
 `[patch.crates-io]` entry uses that same rev. To bump it, read Rune's root `Cargo.toml` at the
 new rev and copy its patch list.
+
+## Releases
+
+Releases are cut by hand from `main` through the `packages` workflow (Actions -> packages -> Run
+workflow):
+
+1. Bump `version` in `[workspace.package]` in `Cargo.toml` and `pkgver` in
+   `packaging/arch/PKGBUILD`; the two must match.
+2. Commit and push to `main`.
+3. Run the workflow and pick `draft`, `published` or `none`.
+
+The workflow stops early if the versions differ or the tag, release or draft already exists. It
+builds the `.deb` on Ubuntu 24.04, the Arch package, the Windows zip and NSIS installer, and both
+macOS `.dmg` files, install-tests the Linux package, then creates the GitHub release with
+`SHA256SUMS`. `none` only produces the artifacts.
