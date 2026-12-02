@@ -1,0 +1,23 @@
+expr orders [first, last, next, past]
+expr units [days, weeks, months, years, hours, minutes]
+
+expr main [<(at the @orders @units), at>, <(at the @orders * @units), at>]
+
+let message "A period of time starts with `in`: `in the first 6 months`."
+let description "Changes `at the` to `in the` before an ordinal number of days, weeks, months or years."
+let kind "Usage"
+let becomes "in"
+
+test "it should appear as one of the collateral symptoms at the first 6 months" "it should appear as one of the collateral symptoms in the first 6 months"
+test "That happened at the last 3 weeks." "That happened in the last 3 weeks."
+test "We will ship at the next 2 months." "We will ship in the next 2 months."
+test "It grew at the past 5 years." "It grew in the past 5 years."
+test "I felt better at the first weeks." "I felt better in the first weeks."
+test "She changed at the last few weeks." "She changed in the last few weeks."
+
+allows "Look at the first sign of trouble."
+allows "We stopped at the end of the year."
+allows "At first I did not believe it."
+allows "I got there at the first opportunity."
+allows "In the first 6 months I learned a lot."
+allows "He arrived at the last minute."

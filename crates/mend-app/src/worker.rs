@@ -1,8 +1,8 @@
 use std::sync::mpsc::{Sender, channel};
 
-use mend_core::Issue;
+use mend_core::{Issue, Options};
 
-use crate::controller::{Effect, Event};
+use crate::controller::{Attempt, Effect, Event};
 
 pub trait Input {
     type Held;
@@ -15,6 +15,8 @@ pub trait Input {
 pub trait Rules {
     fn check(&mut self, text: &str) -> Vec<Issue>;
     fn add_word(&mut self, word: &str) -> Result<(), String>;
+    fn attempt(&mut self, text: &str) -> Attempt;
+    fn reconfigure(&mut self, options: Options);
 }
 
 pub struct Worker<I: Input, R: Rules> {
@@ -42,6 +44,11 @@ impl<I: Input, R: Rules> Worker<I, R> {
             Effect::Check => Some(Event::Checked(self.check())),
             Effect::AddWord(word) => Some(Event::Rechecked(self.add_word(&word))),
             Effect::Replace(text) => Some(Event::Applied(self.replace(&text))),
+            Effect::Try(text) => Some(Event::Tried(self.rules.attempt(&text))),
+            Effect::Reconfigure(options) => {
+                self.rules.reconfigure(options);
+                None
+            }
             Effect::Release => {
                 if let Some((_, held)) = self.selection.take() {
                     self.input.cancel(held);

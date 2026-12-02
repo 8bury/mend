@@ -1,0 +1,138 @@
+use harper_core::linting::{Lint, LintKind, Linter, Suggestion};
+use harper_core::{Document, Token, TokenStringExt};
+
+pub struct ThinkingIn;
+
+const THINKING: &[&str] = &["think", "thinks", "thinking", "thought"];
+const MIN_GERUND: usize = 5;
+
+fn text(token: &Token, source: &[char]) -> String {
+    token.get_str(source).to_lowercase()
+}
+
+fn previous_word(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut cursor = index;
+    while cursor > 0 {
+        cursor -= 1;
+        if tokens[cursor].kind.is_word() {
+            return Some(cursor);
+        }
+        if !tokens[cursor].kind.is_whitespace() {
+            return None;
+        }
+    }
+    None
+}
+
+fn next_word(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut cursor = index + 1;
+    while cursor < tokens.len() {
+        if tokens[cursor].kind.is_word() {
+            return Some(cursor);
+        }
+        if !tokens[cursor].kind.is_whitespace() {
+            return None;
+        }
+        cursor += 1;
+    }
+    None
+}
+
+fn is_gerund(word: &str) -> bool {
+    word.len() >= MIN_GERUND && word.ends_with("ing")
+}
+
+fn keeps_case(original: &str, replacement: &str) -> String {
+    let capitalized = original.chars().next().is_some_and(char::is_uppercase);
+    if !capitalized {
+        return replacement.to_owned();
+    }
+    let mut chars = replacement.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+impl Linter for ThinkingIn {
+    fn lint(&mut self, document: &Document) -> Vec<Lint> {
+        let source = document.get_source();
+        let mut lints = Vec::new();
+        for sentence in document.get_tokens().iter_sentences() {
+            for index in 1..sentence.len() {
+                if !sentence[index].kind.is_word() || text(&sentence[index], source) != "in" {
+                    continue;
+                }
+                let Some(thinking) = previous_word(sentence, index) else {
+                    continue;
+                };
+                if !THINKING.contains(&text(&sentence[thinking], source).as_str()) {
+                    continue;
+                }
+                let Some(gerund) = next_word(sentence, index) else {
+                    continue;
+                };
+                if !is_gerund(&text(&sentence[gerund], source)) {
+                    continue;
+                }
+                let word = sentence[index].get_str(source);
+                lints.push(Lint {
+                    span: sentence[index].span,
+                    lint_kind: LintKind::Grammar,
+                    suggestions: vec![Suggestion::ReplaceWith(
+                        keeps_case(&word, "about").chars().collect(),
+                    )],
+                    message: "Thinking about something takes `about`, not `in`.".to_owned(),
+                    ..Default::default()
+                });
+            }
+        }
+        lints
+    }
+
+    fn description(&self) -> &str {
+        "Flags `thinking in` before a verb ending in `-ing`: `thinking about moving`."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ThinkingIn;
+    use crate::rules::support;
+
+    fn fixes(text: &str) -> Vec<String> {
+        support::fixes(&mut ThinkingIn, text)
+    }
+
+    fn allows(text: &str) {
+        assert_eq!(support::lint_count(&mut ThinkingIn, text), 0, "ThinkingIn fired on {text:?}");
+    }
+
+    #[test]
+    fn thinking_about_a_gerund_takes_about() {
+        assert_eq!(
+            fixes("i'm thinking in switching careers"),
+            ["i'm thinking about switching careers"]
+        );
+        assert_eq!(fixes("thinking in moving abroad"), ["thinking about moving abroad"]);
+        assert_eq!(
+            fixes("she thinks in buying a house"),
+            ["she thinks about buying a house"]
+        );
+        assert_eq!(
+            fixes("he thought in going there yesterday"),
+            ["he thought about going there yesterday"]
+        );
+        assert_eq!(fixes("Thinking in learning rust"), ["Thinking about learning rust"]);
+    }
+
+    #[test]
+    fn a_language_or_a_noun_stays_in() {
+        allows("thinking in english");
+        allows("thinking in binary");
+        allows("thinking in terms of code");
+        allows("thinking in the morning");
+        allows("thinking about moving");
+        allows("thinking in public");
+    }
+}

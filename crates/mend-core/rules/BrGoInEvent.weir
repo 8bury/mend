@@ -1,0 +1,23 @@
+expr verbs [go, goes, going, went, gone]
+expr dets [a, an, the, this, that]
+expr events [event, events, party, parties, concert, concerts, show, shows, festival, festivals, hackathon, hackathons, wedding, weddings, conference, conferences, meetup, meetups, meeting, meetings, game, games, match, matches, club, clubs, bar, bars, restaurant, restaurants]
+
+expr main <(@verbs in @dets @events), in>
+
+let message "You attend an event with `go to`: `i go to an event`."
+let description "Changes `go in` to `go to` when an event follows."
+let kind "Usage"
+let becomes "to"
+
+test "i go in an event, collect some and then choose the best ones." "i go to an event, collect some and then choose the best ones."
+test "She goes in a party every weekend." "She goes to a party every weekend."
+test "We were going in the conference when it rained." "We were going to the conference when it rained."
+test "He went in a hackathon last month." "He went to a hackathon last month."
+test "They have gone in this meetup twice." "They have gone to this meetup twice."
+
+allows "I go in the house when it rains."
+allows "He went in the room and closed the door."
+allows "Go in there and wait."
+allows "We are going in a car."
+allows "They go in the office at nine."
+allows "She went to the conference."

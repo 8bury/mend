@@ -1,4 +1,4 @@
-use mend_core::Issue;
+use mend_core::{Issue, Options};
 
 use crate::popup::{Outcome, Review, State};
 
@@ -14,8 +14,16 @@ pub enum Event {
     Checked(Vec<Issue>),
     Rechecked(Result<Vec<Issue>, String>),
     Applied(Result<(), String>),
+    Tried(Attempt),
     Hidden,
     Tick(u64),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attempt {
+    pub input: String,
+    pub fixed: String,
+    pub changes: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +33,8 @@ pub enum Effect {
     AddWord(String),
     Replace(String),
     Release,
+    Try(String),
+    Reconfigure(Options),
     Show { state: State, keys: bool },
     Hide,
 }
@@ -78,6 +88,7 @@ impl Controller {
                 Err(message) => self.error(message),
             },
             Event::Applied(result) => self.applied(result),
+            Event::Tried(_) => Vec::new(),
             Event::Hidden => self.hidden(),
             Event::Tick(now) => self.tick(now),
         }

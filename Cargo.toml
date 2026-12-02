@@ -16,6 +16,10 @@ clap = { version = "4", features = ["derive"] }
 dirs = "6"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
+toml = "1"
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["download-binaries", "std", "tls-rustls"] }
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
@@ -24,9 +28,11 @@ objc2-app-kit = { version = "0.3.2", features = ["NSPasteboard", "NSPasteboardIt
 objc2-foundation = "0.3.2"
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
+  "Win32_Security",
   "Win32_System_DataExchange",
   "Win32_System_Memory",
   "Win32_System_Ole",
+  "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",

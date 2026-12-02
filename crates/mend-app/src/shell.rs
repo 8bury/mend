@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -7,20 +8,16 @@ use rune::{
 };
 
 use crate::controller::{Controller, Effect, Event};
-use crate::native::{HarperRules, PlatformInput};
+use crate::native::{HarperRules, PlatformInput, saved_settings};
 use crate::overlay::{self, Card};
-use crate::playground::{self, Playground};
 use crate::popup::State;
+use crate::settings::{self, Pane, TryLink, Ui};
+use crate::shortcut::{self, Keys, Live};
 use crate::worker;
 
 const BUSY_TICK: Duration = Duration::from_millis(25);
 const IDLE_TICK: Duration = Duration::from_millis(200);
 const ICON: u32 = 32;
-
-#[cfg(target_os = "macos")]
-const SHORTCUT: &str = "ctrl+option+m";
-#[cfg(not(target_os = "macos"))]
-const SHORTCUT: &str = "ctrl+alt+m";
 
 pub struct Shell {
     overlay: Option<OverlayHandle<Card>>,
@@ -32,14 +29,23 @@ pub struct Shell {
     problems: Vec<String>,
     app: AppHandle<Shell>,
     started: Instant,
-    reported: bool,
     keys: bool,
+    registry: Arc<dyn Keys>,
+    tries: TryLink,
+    installed: bool,
+    errors: Vec<String>,
 }
 
 impl Shell {
-    fn new(app: AppHandle<Shell>, problems: Vec<String>) -> Self {
-        let (press, inbox) = channel::<Event>();
-        let jobs = worker::spawn(PlatformInput, HarperRules::new, press.clone());
+    fn new(
+        app: AppHandle<Shell>,
+        press: Sender<Event>,
+        jobs: Sender<Effect>,
+        inbox: Receiver<Event>,
+        registry: Arc<dyn Keys>,
+        tries: TryLink,
+        problems: Vec<String>,
+    ) -> Self {
         Shell {
             overlay: None,
             controller: Controller::new(),
@@ -50,8 +56,11 @@ impl Shell {
             problems,
             app,
             started: Instant::now(),
-            reported: false,
             keys: false,
+            registry,
+            tries,
+            installed: false,
+            errors: Vec::new(),
         }
     }
 
@@ -66,6 +75,9 @@ impl Shell {
     }
 
     fn deliver(&mut self, event: Event) -> bool {
+        if let Event::Tried(attempt) = &event {
+            self.tries.deliver(attempt.clone());
+        }
         let mut changed = false;
         for effect in self.controller.event(event) {
             changed |= self.apply(effect);
@@ -118,9 +130,9 @@ impl Shell {
     }
 
     fn tick(&mut self) -> bool {
-        if !self.reported {
-            self.reported = true;
-            self.report_shortcut();
+        if !self.installed {
+            self.installed = true;
+            self.install();
         }
         let mut events: Vec<Event> = Vec::new();
         while let Ok(event) = self.inbox.try_recv() {
@@ -134,18 +146,12 @@ impl Shell {
         changed
     }
 
-    fn report_shortcut(&mut self) {
-        let errors = self.app.take_shortcut_errors();
-        if errors.is_empty() {
-            return;
-        }
-        let labels: Vec<String> =
-            errors.iter().map(|error| format!("{SHORTCUT} unavailable: {error}")).collect();
-        for label in &labels {
-            eprintln!("mend: {label}");
-        }
-        if let Some(tray) = &self.tray {
-            tray.set_menu(menu(&self.problems, &labels));
+    fn install(&mut self) {
+        if let Err(message) = self.registry.install() {
+            self.errors = vec![format!("check-selection unavailable: {message}")];
+            if let Some(tray) = &self.tray {
+                tray.set_menu(menu(&self.problems, &self.errors));
+            }
         }
     }
 }
@@ -158,62 +164,63 @@ fn placeholder() -> Shell {
     panic!("mend builds its shell through App::init")
 }
 
-fn on_shortcut(shell: &mut Shell, _: &mut Tx) {
-    shell.trigger();
-}
-
 fn poll(shell: &mut Shell, _t: f64, tx: &mut Tx) -> bool {
     let changed = shell.tick();
     tx.wake_after(shell.interval());
     changed
 }
 
-pub fn window(problems: Vec<String>, playground: AppHandle<Playground>) -> AnyWindowSpec {
+pub fn window(problems: Vec<String>) -> AnyWindowSpec {
     let mut app = App::new(AppSpec {
         poll: Some(poll),
         ..AppSpec::new("Mend", (360.0, 200.0), placeholder, view)
     });
     let handle = app.handle();
-    let mut shell = Shell::new(handle.clone(), problems.clone());
-    let press = shell.press();
-    match tray(handle.clone(), press.clone(), playground, &problems) {
+    let (press, inbox) = channel::<Event>();
+    let jobs = worker::spawn(PlatformInput, HarperRules::new, press.clone());
+    let tries = TryLink::live(jobs.clone());
+    let accelerator = saved_settings().shortcut.unwrap_or_else(|| shortcut::DEFAULT.to_string());
+    let registry: Arc<dyn Keys> =
+        Arc::new(Live::new(handle.clone(), press.clone(), shortcut::parse(&accelerator)));
+    let ui = Ui::new(
+        Box::new(settings::Disk),
+        registry.clone(),
+        tries.clone(),
+        problems.clone(),
+        shortcut::owner(),
+    );
+    let (window, _) = app.window(settings::window_spec(ui));
+    let mut shell =
+        Shell::new(handle.clone(), press.clone(), jobs, inbox, registry, tries, problems.clone());
+    match tray(handle.clone(), press, window, &problems, &accelerator) {
         Ok(tray) => shell.tray = Some(tray),
         Err(error) => eprintln!("mend: the tray icon is unavailable: {error}"),
     }
-    let card = app.overlay(overlay::spec(), Card::new(press));
+    let card = app.overlay(overlay::spec(), Card::new(shell.press()));
     handle.update(move |shell, _| shell.overlay = Some(card));
     handle.update(|_, tx| tx.wake_after(BUSY_TICK));
-    let app = app
-        .windowless()
-        .global_shortcut_named(SHORTCUT, "check-selection", "Check the selected text with Mend", on_shortcut)
-        .init(move || shell);
+    let app = app.windowless().init(move || shell);
     WindowSpec::from_app("mend", app).boxed()
 }
 
-pub fn playground_window(spec: AppSpec<Playground>) -> (AnyWindowSpec, AppHandle<Playground>) {
-    let app = App::new(spec).windowless();
-    let handle = app.handle();
-    (WindowSpec::from_app("playground", app).boxed(), handle)
-}
-
 pub fn run(problems: Vec<String>) {
-    run_windows_with(RunOptions { accessory: true }, move |_| {
-        let (play, handle) = playground_window(playground::spec());
-        vec![window(problems.clone(), handle), play]
-    });
+    run_windows_with(RunOptions { accessory: true }, move |_| vec![window(problems.clone())]);
 }
 
 fn tray(
     handle: AppHandle<Shell>,
     press: Sender<Event>,
-    playground: AppHandle<Playground>,
+    settings: AppHandle<Ui>,
     problems: &[String],
+    accelerator: &str,
 ) -> Result<Tray, rune::TrayError> {
+    let tooltip = format!("Mend: select text, then press {accelerator}");
     let spec = TraySpec::new("dev.mend.app", "Mend", icon())
-        .tooltip(format!("Mend: select text, then press {SHORTCUT}"))
+        .tooltip(tooltip)
         .menu(menu(problems, &[]));
     let check = handle.clone();
-    let play = handle.clone();
+    let general = settings.clone();
+    let writing = settings.clone();
     let quit = handle;
     Tray::new(spec, move |event| match event {
         TrayEvent::Menu(id) => match id.as_str() {
@@ -221,21 +228,30 @@ fn tray(
                 let _ = press.send(Event::Trigger);
                 check.wake();
             }
-            "try" => play.open(),
+            "settings" => open(&general, Pane::General),
+            "try" => open(&writing, Pane::Writing),
             "quit" => quit.quit(),
             _ => {}
         },
         TrayEvent::Activate { token } => match token {
-            Some(token) => playground.activate(token),
-            None => playground.open(),
+            Some(token) => settings.activate(token),
+            None => settings.open(),
         },
         _ => {}
     })
 }
 
+fn open(ui: &AppHandle<Ui>, pane: Pane) {
+    ui.update(move |ui, _| ui.show(pane));
+    ui.open();
+}
+
 fn menu(problems: &[String], errors: &[String]) -> Vec<TrayItem> {
-    let mut items =
-        vec![TrayItem::action("check", "Check selection"), TrayItem::action("try", "Try Mend")];
+    let mut items = vec![
+        TrayItem::action("check", "Check selection"),
+        TrayItem::action("try", "Try Mend"),
+        TrayItem::action("settings", "Settings"),
+    ];
     if !errors.is_empty() || !problems.is_empty() {
         items.push(TrayItem::Separator);
     }
@@ -307,19 +323,27 @@ mod tests {
             .collect();
         assert_eq!(
             labels,
-            ["Check selection", "Try Mend", "---", "the primary selection is unavailable", "---", "Quit"]
+            [
+                "Check selection",
+                "Try Mend",
+                "Settings",
+                "---",
+                "the primary selection is unavailable",
+                "---",
+                "Quit"
+            ]
         );
-        assert!(matches!(items[3], TrayItem::Action { enabled: false, .. }));
+        assert!(matches!(items[4], TrayItem::Action { enabled: false, .. }));
         assert!(matches!(items[1], TrayItem::Action { enabled: true, .. }));
     }
 
     #[test]
     fn the_shortcut_errors_sit_above_the_problems() {
         let items = menu(&[], &["ctrl+alt+m unavailable: already in use".to_string()]);
-        assert_eq!(items.len(), 6);
-        assert!(matches!(&items[3], TrayItem::Action { id, .. } if id == "shortcut-0"));
-        assert!(matches!(items[4], TrayItem::Separator));
-        assert!(matches!(&items[5], TrayItem::Action { id, .. } if id == "quit"));
+        assert_eq!(items.len(), 7);
+        assert!(matches!(&items[4], TrayItem::Action { id, .. } if id == "shortcut-0"));
+        assert!(matches!(items[5], TrayItem::Separator));
+        assert!(matches!(&items[6], TrayItem::Action { id, .. } if id == "quit"));
     }
 
     #[test]

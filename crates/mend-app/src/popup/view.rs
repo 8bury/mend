@@ -119,9 +119,41 @@ struct Diff {
     boxes: Vec<(Range<usize>, SpanBox)>,
 }
 
+impl Diff {
+    fn new() -> Self {
+        Diff {
+            text: String::new(),
+            spans: Vec::new(),
+            strikes: Vec::new(),
+            boxes: Vec::new(),
+        }
+    }
+}
+
+pub(crate) fn diff_el(
+    key: &str,
+    fragments: &[Fragment],
+    font: TextStyle,
+    ink: Color,
+    k: &Kit,
+) -> El {
+    let mut diff = Diff::new();
+    for fragment in fragments {
+        word(&mut diff, fragment, k);
+    }
+    text(diff.text)
+        .key(key)
+        .font(font)
+        .color(ink)
+        .wrap()
+        .spans(diff.spans)
+        .strikes(diff.strikes)
+        .span_boxes(diff.boxes)
+}
+
 fn diff(review: &Review, k: &Kit) -> Diff {
     let source = review.original();
-    let mut diff = Diff { text: String::with_capacity(source.len() + 32), spans: Vec::new(), strikes: Vec::new(), boxes: Vec::new() };
+    let mut diff = Diff::new();
     let mut at = 0usize;
     let mut spliced = false;
     for (index, change) in review.changes().iter().enumerate() {

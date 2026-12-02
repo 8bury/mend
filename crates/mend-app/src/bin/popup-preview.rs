@@ -7,6 +7,8 @@ const SAMPLE: &str = "I have 25 years and I work with software since 2019. The p
 
 const SPELLING: &str = "I apreciate your patience with me. The sentense is not correct but I try to improve every week.";
 
+const NAMES: &str = "i love radiohead and blackpink, hypeboy is my favorite. michelly sends me ragebait every day.";
+
 const LONG: &str = "I start to work with software in 2016 and I learn alot since then.
 The people from my team is very kind with me every day.
 I have a doubt about the deploy, can I make a question?
@@ -147,6 +149,16 @@ fn long_light(s: &mut Preview) {
     s.scene(false, LONG);
 }
 
+fn names_scene(s: &mut Preview) {
+    s.scene(true, NAMES);
+    s.focus_on("radiohead");
+}
+
+fn names_light(s: &mut Preview) {
+    s.scene(false, NAMES);
+    s.focus_on("radiohead");
+}
+
 fn no_issues_scene(s: &mut Preview) {
     s.dark = true;
     s.outcome = None;
@@ -253,6 +265,8 @@ fn main() {
             ("spelling-light", spelling_light),
             ("long", long_scene),
             ("long-light", long_light),
+            ("names", names_scene),
+            ("names-light", names_light),
             ("no-issues", no_issues_scene),
             ("no-issues-light", no_issues_light),
             ("checking", checking_scene),

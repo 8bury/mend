@@ -1,0 +1,280 @@
+use harper_core::linting::{Lint, LintKind, Linter, Suggestion};
+use harper_core::spell::{Dictionary, FstDictionary};
+use harper_core::{Document, Token, TokenStringExt};
+
+pub struct ThirdPersonS;
+
+const SUBJECTS: &[&str] = &["this", "it", "he", "she"];
+const BLOCKERS: &[&str] = &[
+    "do", "does", "did", "done", "doing", "can", "could", "will", "would", "should", "shall", "may",
+    "might", "must", "to", "let", "lets", "letting", "make", "makes", "made", "making", "help", "helps",
+    "helped", "helping", "see", "sees", "saw", "seen", "seeing", "watch", "watches", "watched",
+    "watching", "hear", "hears", "heard", "hearing", "feel", "feels", "felt", "feeling", "have", "has",
+    "had", "having", "get", "gets", "got", "gotten", "getting", "is", "are", "am", "was", "were", "be",
+    "been", "being",
+];
+const OBJECT_PRONOUNS: &[&str] = &["me", "you", "him", "her", "us", "them", "it"];
+const PARTICLES: &[&str] = &["away", "up", "out", "back", "off", "down", "about", "around", "along", "through", "over"];
+
+fn text(token: &Token, source: &[char]) -> String {
+    token.get_str(source).to_lowercase()
+}
+
+fn next_word(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut cursor = index + 1;
+    while cursor < tokens.len() {
+        if tokens[cursor].kind.is_word() {
+            return Some(cursor);
+        }
+        if !tokens[cursor].kind.is_whitespace() {
+            return None;
+        }
+        cursor += 1;
+    }
+    None
+}
+
+fn previous_non_space(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut cursor = index;
+    while cursor > 0 {
+        cursor -= 1;
+        if tokens[cursor].kind.is_whitespace() {
+            continue;
+        }
+        return Some(cursor);
+    }
+    None
+}
+
+fn blocked_before(tokens: &[Token], source: &[char], index: usize) -> bool {
+    let Some(previous) = previous_non_space(tokens, index) else {
+        return false;
+    };
+    let kind = &tokens[previous].kind;
+    if kind.is_word() {
+        let word = text(&tokens[previous], source);
+        return kind.is_preposition() || BLOCKERS.contains(&word.as_str());
+    }
+    false
+}
+
+fn is_base_verb(token: &Token) -> bool {
+    token.kind.is_verb() && token.kind.is_verb_lemma() && !token.kind.is_auxiliary_verb() && !token.kind.is_adverb()
+}
+
+fn ends_with_consonant_y(word: &str) -> bool {
+    let mut chars = word.chars().rev();
+    if chars.next() != Some('y') {
+        return false;
+    }
+    chars.next().is_some_and(|c| !"aeiou".contains(c))
+}
+
+fn third_person(word: &str) -> String {
+    let lower = word.to_lowercase();
+    match lower.as_str() {
+        "have" => "has".to_owned(),
+        "be" => "is".to_owned(),
+        "do" => "does".to_owned(),
+        _ if lower.ends_with("ch")
+            || lower.ends_with("sh")
+            || lower.ends_with('s')
+            || lower.ends_with('x')
+            || lower.ends_with('z')
+            || lower.ends_with('o') =>
+        {
+            format!("{lower}es")
+        }
+        _ if ends_with_consonant_y(&lower) => format!("{}ies", &lower[..lower.len() - 1]),
+        _ => format!("{lower}s"),
+    }
+}
+
+fn is_third_person(word: &str) -> bool {
+    FstDictionary::curated()
+        .get_word_metadata_str(word)
+        .is_some_and(|metadata| metadata.is_verb_third_person_singular_present_form())
+}
+
+fn keeps_case(original: &str, replacement: &str) -> String {
+    let capitalized = original.chars().next().is_some_and(char::is_uppercase);
+    if !capitalized {
+        return replacement.to_owned();
+    }
+    let mut chars = replacement.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+fn modifies_a_verb(tokens: &[Token], index: usize) -> bool {
+    next_word(tokens, index).is_some_and(|next| tokens[next].kind.is_verb())
+}
+
+fn this_reads_as_a_subject(tokens: &[Token], source: &[char], verb: usize) -> bool {
+    let Some(after) = next_word(tokens, verb) else {
+        return false;
+    };
+    let word = text(&tokens[after], source);
+    if PARTICLES.contains(&word.as_str()) {
+        return false;
+    }
+    if OBJECT_PRONOUNS.contains(&word.as_str()) {
+        return true;
+    }
+    let kind = &tokens[after].kind;
+    if kind.is_adverb() && modifies_a_verb(tokens, after) {
+        return false;
+    }
+    kind.is_conjunction() || kind.is_adjective()
+}
+
+impl Linter for ThirdPersonS {
+    fn lint(&mut self, document: &Document) -> Vec<Lint> {
+        let source = document.get_source();
+        let mut lints = Vec::new();
+        for sentence in document.get_tokens().iter_sentences() {
+            for index in 0..sentence.len() {
+                if !sentence[index].kind.is_word() {
+                    continue;
+                }
+                let subject = text(&sentence[index], source);
+                if !SUBJECTS.contains(&subject.as_str()) {
+                    continue;
+                }
+                if blocked_before(sentence, source, index) {
+                    continue;
+                }
+                let Some(verb) = next_word(sentence, index) else {
+                    continue;
+                };
+                if !is_base_verb(&sentence[verb]) {
+                    continue;
+                }
+                if subject == "this"
+                    && sentence[verb].kind.is_noun()
+                    && !this_reads_as_a_subject(sentence, source, verb)
+                {
+                    continue;
+                }
+                let word = sentence[verb].get_str(source);
+                let form = third_person(&word);
+                if !is_third_person(&form) {
+                    continue;
+                }
+                lints.push(Lint {
+                    span: sentence[verb].span,
+                    lint_kind: LintKind::Grammar,
+                    suggestions: vec![Suggestion::ReplaceWith(
+                        keeps_case(&word, &form).chars().collect(),
+                    )],
+                    message: format!("A subject like `{}` takes the `-s` form: `{}`.", subject, form),
+                    ..Default::default()
+                });
+            }
+        }
+        lints
+    }
+
+    fn description(&self) -> &str {
+        "Flags a missing `-s` after `this`, `it`, `he` and `she`: `this gives me hope`."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ThirdPersonS;
+    use crate::rules::support;
+
+    fn fixes(text: &str) -> Vec<String> {
+        support::fixes(&mut ThirdPersonS, text)
+    }
+
+    fn allows(text: &str) {
+        assert_eq!(support::lint_count(&mut ThirdPersonS, text), 0, "ThirdPersonS fired on {text:?}");
+    }
+
+    #[test]
+    fn adds_the_s_to_a_third_person_subject() {
+        assert_eq!(fixes("this give me hope"), ["this gives me hope"]);
+        assert_eq!(
+            fixes("which is kinda sad bc this show how unequal it is"),
+            ["which is kinda sad bc this shows how unequal it is"]
+        );
+        assert_eq!(fixes("commenting hoping this become true"), ["commenting hoping this becomes true"]);
+        assert_eq!(fixes("she want to go"), ["she wants to go"]);
+        assert_eq!(fixes("it make no sense"), ["it makes no sense"]);
+    }
+
+    #[test]
+    fn conjugates_the_verb_by_its_ending() {
+        assert_eq!(fixes("she watch the stream"), ["she watches the stream"]);
+        assert_eq!(fixes("he go there"), ["he goes there"]);
+        assert_eq!(fixes("it try again"), ["it tries again"]);
+        assert_eq!(fixes("it say yes"), ["it says yes"]);
+        assert_eq!(fixes("it pass the test"), ["it passes the test"]);
+    }
+
+    #[test]
+    fn leaves_an_infinitive_or_a_causative_alone() {
+        allows("let it go");
+        allows("make it work");
+        allows("to make this happen");
+        allows("does it work");
+        allows("did she know");
+        allows("can he come");
+        allows("will it run");
+        allows("would this help");
+        allows("i saw it happen");
+        allows("help it grow");
+        allows("watch it burn");
+        allows("had it fixed");
+    }
+
+    #[test]
+    fn leaves_an_adverb_between_the_subject_and_the_verb_alone() {
+        allows("no way he still alive");
+        allows("he just left");
+        allows("it only works sometimes");
+        allows("she also came");
+        allows("this even works");
+        allows("he well known guy");
+    }
+
+    #[test]
+    fn leaves_correct_forms_and_other_words_alone() {
+        allows("this guy is");
+        allows("it is");
+        allows("it was");
+        allows("this time");
+        allows("this one");
+        allows("this weekend");
+        allows("he and i went");
+        allows("this rocks");
+        allows("it works");
+        allows("if it rains");
+        allows("this gives me hope");
+    }
+
+    #[test]
+    fn leaves_a_determiner_before_a_noun_alone() {
+        allows("this design is fine");
+        allows("this work takes a while");
+        allows("this change breaks the build");
+        allows("this post is good");
+        allows("this comment says it all");
+        allows("this week was long");
+    }
+
+    #[test]
+    fn an_adverb_after_the_noun_names_the_verb() {
+        allows("ngl this update kinda slaps");
+        allows("this design really works");
+        allows("this build just broke");
+        assert_eq!(fixes("this show how unequal it is"), ["this shows how unequal it is"]);
+        assert_eq!(fixes("this give me hope"), ["this gives me hope"]);
+        assert_eq!(fixes("this make me so happy lol"), ["this makes me so happy lol"]);
+        assert_eq!(fixes("commenting hoping this become true"), ["commenting hoping this becomes true"]);
+    }
+}

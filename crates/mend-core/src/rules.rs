@@ -1,14 +1,29 @@
 use harper_core::linting::{LintGroup, Linter};
 use harper_core::weirpack::{Weirpack, WeirpackManifest};
 
+mod br_doesnt_verbs;
+mod br_dropped_subject;
+mod br_focus_in;
+mod br_he_dont;
+mod br_how_adj_is;
+mod br_in_at_place;
+mod br_in_my_laptop;
+mod br_plural_seems;
+mod br_so_much_people;
+mod br_third_person_s;
+mod br_thinking_in;
+mod br_waiting_you;
+mod br_was_since;
 mod go_to_home;
 mod have_years;
 mod phrase;
 mod yesterday_i_go;
 
 const WEIR_RULES: &[(&str, &str)] = &[
+    ("BrAtTheFirstMonths", include_str!("../rules/BrAtTheFirstMonths.weir")),
     ("BrDiscussAbout", include_str!("../rules/BrDiscussAbout.weir")),
     ("BrExplainMe", include_str!("../rules/BrExplainMe.weir")),
+    ("BrGoInEvent", include_str!("../rules/BrGoInEvent.weir")),
     ("BrHaveADoubt", include_str!("../rules/BrHaveADoubt.weir")),
     ("BrInTheWeekend", include_str!("../rules/BrInTheWeekend.weir")),
     ("BrMarriedWith", include_str!("../rules/BrMarriedWith.weir")),
@@ -39,6 +54,19 @@ pub fn pack() -> LintGroup {
     enable(&mut group, "BrHaveYears", have_years::HaveYears);
     enable(&mut group, "BrYesterdayIGo", yesterday_i_go::YesterdayIGo);
     enable(&mut group, "BrGoToHome", go_to_home::GoToHome);
+    enable(&mut group, "BrThirdPersonS", br_third_person_s::ThirdPersonS);
+    enable(&mut group, "BrDoesntVerbs", br_doesnt_verbs::DoesntVerbs);
+    enable(&mut group, "BrPluralSeems", br_plural_seems::PluralSeems);
+    enable(&mut group, "BrDroppedSubject", br_dropped_subject::DroppedSubject);
+    enable(&mut group, "BrSoMuchPeople", br_so_much_people::SoMuchPeople);
+    enable(&mut group, "BrFocusIn", br_focus_in::FocusIn);
+    enable(&mut group, "BrInMyLaptop", br_in_my_laptop::InMyLaptop);
+    enable(&mut group, "BrWasSince", br_was_since::WasSince);
+    enable(&mut group, "BrHowAdjIs", br_how_adj_is::HowAdjIs);
+    enable(&mut group, "BrHeDont", br_he_dont::HeDont);
+    enable(&mut group, "BrThinkingIn", br_thinking_in::ThinkingIn);
+    enable(&mut group, "BrInAtPlace", br_in_at_place::InAtPlace);
+    enable(&mut group, "BrWaitingYou", br_waiting_you::WaitingYou);
     group
 }
 
@@ -70,7 +98,7 @@ pub(crate) mod support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Checker, Format};
+    use crate::{Checker, FixMode, Format};
 
     #[test]
     fn every_weir_rule_passes_its_own_tests() {
@@ -91,7 +119,7 @@ mod tests {
         let group = pack();
         let mut names: Vec<&str> = group.iter_keys().collect();
         names.sort();
-        assert_eq!(names.len(), 18, "{names:#?}");
+        assert_eq!(names.len(), 33, "{names:#?}");
         assert!(names.iter().all(|name| name.starts_with("Br")), "{names:#?}");
     }
 
@@ -152,5 +180,101 @@ mod tests {
         let (original, replacements) = first_fix("Yesterday I go to the conference.");
         assert_eq!(original, "go");
         assert_eq!(replacements[0], "went");
+    }
+
+    #[test]
+    fn flags_the_missing_s_after_a_third_person_subject() {
+        let (original, replacements) = first_fix("this give me hope");
+        assert_eq!(original, "give");
+        assert_eq!(replacements[0], "gives");
+    }
+
+    #[test]
+    fn fixes_a_third_person_verb_in_a_whole_sentence() {
+        let text = "which is kinda sad bc this show how unequal it is";
+        let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, "which is kinda sad bc this shows how unequal it is");
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn fixes_the_extra_s_after_a_negated_do() {
+        let fixed = Checker::new().fix("it doesn't knows how", Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, "it doesn't know how");
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn fixes_a_plural_subject_with_a_singular_verb() {
+        let fixed = Checker::new().fix("the limits seems low", Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, "the limits seem low");
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn fixes_a_clause_that_dropped_its_subject() {
+        let text = "or just finish the passes in 1 month lol is not that hard tbh";
+        let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, "or just finish the passes in 1 month lol it's not that hard tbh");
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn fixes_much_before_a_plural_noun() {
+        let text = "there's so much people that could help build it";
+        let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, "there's so many people that could help build it");
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn fixes_focus_in() {
+        let text = "i really need to focus in my academic career";
+        let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, "i really need to focus on my academic career");
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn fixes_going_in_an_event() {
+        let text = "i go in an event, collect some and then choose the best ones";
+        let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, "i go to an event, collect some and then choose the best ones");
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn fixes_content_shown_in_a_device() {
+        let text = "choose the best ones to display in my laptop";
+        let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, "choose the best ones to display on my laptop");
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn fixes_at_the_first_months() {
+        let text = "it should appear as one of the collateral symptoms at the first 6 months";
+        let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(
+            fixed.text,
+            "it should appear as one of the collateral symptoms in the first 6 months"
+        );
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn fixes_was_with_since() {
+        let text = "I was a claude code user since the end of 2025.";
+        let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, "I've been a claude code user since the end of 2025.");
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn fixes_the_portuguese_order_of_an_indirect_question() {
+        let text = "i want to see how good is our design";
+        let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, "i want to see how good our design is");
+        assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 }

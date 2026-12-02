@@ -1,11 +1,16 @@
+af
 afaik
 afk
+alr
 asap
 bbl
 bc
+bday
+bf
 brb
 btw
 coz
+cus
 cuz
 cya
 def
@@ -13,9 +18,11 @@ dm
 dms
 eta
 ez
+ff
 fomo
 fr
 fyi
+gf
 gg
 ggs
 ggwp
@@ -29,6 +36,7 @@ hmu
 hru
 idc
 idk
+ig
 iirc
 ikr
 imho
@@ -47,6 +55,7 @@ lmk
 lol
 meme
 memes
+mf
 mfw
 nah
 nbd
@@ -67,7 +76,9 @@ prob
 rly
 rn
 rofl
+sec
 smh
+smth
 sorta
 srsly
 sus
@@ -98,6 +109,7 @@ wp
 wtf
 wyd
 ya
+yall
 yea
 yeah
 yep

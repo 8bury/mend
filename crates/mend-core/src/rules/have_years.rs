@@ -1,5 +1,5 @@
 use harper_core::linting::{Lint, LintKind, Linter, Suggestion};
-use harper_core::{Document, Punctuation, Span, Token, TokenKind, TokenStringExt};
+use harper_core::{Document, Span, Token, TokenStringExt};
 
 pub struct HaveYears;
 
@@ -36,27 +36,51 @@ fn token_after(tokens: &[Token], index: usize) -> Option<usize> {
     None
 }
 
+const DURATION_WORDS: &[&str] = &[
+    "of", "to", "in", "at", "on", "with", "for", "as", "until", "till", "since", "before", "after",
+    "under", "over", "behind", "ahead", "left", "remaining", "more", "experience", "ago", "together",
+    "worth", "total", "straight", "running", "runway", "history", "tenure", "service", "warranty",
+    "support", "coverage", "data",
+];
+
 fn clause_end(tokens: &[Token], source: &[char], index: usize) -> Option<usize> {
     let Some(next) = token_after(tokens, index) else {
         return Some(index);
     };
     let kind = &tokens[next].kind;
-    if kind.is_sentence_terminator() {
-        return Some(index);
+    if !kind.is_word() {
+        return if kind.is_number() { None } else { Some(index) };
     }
-    if matches!(kind, TokenKind::Punctuation(Punctuation::Comma)) {
-        return Some(index);
-    }
-    if text(&tokens[next], source) == "old" {
+    let word = text(&tokens[next], source);
+    if word == "old" {
         return Some(next);
     }
-    if !BOUNDARIES.contains(&text(&tokens[next], source).as_str()) {
-        return None;
+    if casual_trailer(&word) {
+        return Some(index);
     }
-    if token_after(tokens, next).is_some_and(|after| tokens[after].kind.is_number()) {
-        return None;
+    if BOUNDARIES.contains(&word.as_str()) {
+        let number_follows = token_after(tokens, next).is_some_and(|after| tokens[after].kind.is_number());
+        return if number_follows { None } else { Some(index) };
     }
-    Some(index)
+    let duration = DURATION_WORDS.contains(&word.as_str())
+        || kind.is_preposition()
+        || kind.is_verb_progressive_form();
+    if duration { None } else { Some(index) }
+}
+
+fn casual_trailer(word: &str) -> bool {
+    if crate::ABBREVIATIONS_SET.contains(word) {
+        return true;
+    }
+    let laughter = |unit: &str| {
+        word.len() >= unit.len() * 2 && word.len().is_multiple_of(unit.len()) && word.as_bytes().chunks(unit.len()).all(|c| c == unit.as_bytes())
+    };
+    (word.len() >= 3 && word.chars().all(|c| c == 'k'))
+        || laughter("ha")
+        || laughter("he")
+        || laughter("hi")
+        || laughter("rs")
+        || word == "xd"
 }
 
 fn to_be(pronoun: &str, auxiliary: &str) -> &'static str {
@@ -158,6 +182,38 @@ mod tests {
             ["They are 40 years old, but they look young."]
         );
         assert_eq!(fixes("I have 30 years old."), ["I am 30 years old."]);
+    }
+
+    #[test]
+    fn a_casual_trailer_ends_the_clause() {
+        assert_eq!(fixes("I have 25 years lol"), ["I am 25 years old lol"]);
+        assert_eq!(fixes("I have 25 years LOL"), ["I am 25 years old LOL"]);
+        assert_eq!(fixes("I have 25 years old LOL"), ["I am 25 years old LOL"]);
+        assert_eq!(fixes("i have 25 years kkkk"), ["i am 25 years old kkkk"]);
+        assert_eq!(fixes("I have 25 years hahaha"), ["I am 25 years old hahaha"]);
+        assert_eq!(fixes("I have 25 years rsrs"), ["I am 25 years old rsrs"]);
+        assert_eq!(fixes("I have 25 years tbh"), ["I am 25 years old tbh"]);
+    }
+
+    #[test]
+    fn fires_by_default_after_years() {
+        assert_eq!(fixes("I have 25 years bro"), ["I am 25 years old bro"]);
+        assert_eq!(fixes("I have 25 years!"), ["I am 25 years old!"]);
+        assert_eq!(fixes("I have 25 years 🎉"), ["I am 25 years old 🎉"]);
+        assert_eq!(fixes("I have 25 years and I love Rust."), ["I am 25 years old and I love Rust."]);
+        assert_eq!(fixes("She has 30 years now."), ["She is 30 years old now."]);
+    }
+
+    #[test]
+    fn stays_quiet_when_the_years_are_a_duration() {
+        allows("I have 10 years working with Rust.");
+        allows("We have 2 years in Lisbon.");
+        allows("I have 3 years at Google.");
+        allows("They have 20 years together.");
+        allows("I have 4 years as a backend engineer.");
+        allows("I have 6 years until retirement.");
+        allows("We have 5 years ahead of us.");
+        allows("I have 8 years coding professionally.");
     }
 
     #[test]

@@ -1,0 +1,253 @@
+use harper_core::linting::{Lint, LintKind, Linter, Suggestion};
+use harper_core::{Document, Span, Token, TokenStringExt};
+
+pub struct HowAdjIs;
+
+const REPORTING: &[&str] = &[
+    "show",
+    "shows",
+    "showed",
+    "shown",
+    "know",
+    "knows",
+    "knew",
+    "see",
+    "sees",
+    "saw",
+    "seen",
+    "realize",
+    "realized",
+    "understand",
+    "understood",
+    "imagine",
+    "explain",
+    "explained",
+    "tell",
+    "told",
+    "notice",
+    "noticed",
+    "believe",
+    "wonder",
+    "remember",
+    "forget",
+    "learn",
+    "learned",
+    "check",
+];
+const DETERMINERS: &[&str] = &[
+    "our", "the", "my", "your", "this", "his", "her", "their", "its", "these", "those",
+];
+const SUBJECT_PRONOUNS: &[&str] =
+    &["i", "you", "he", "she", "it", "we", "they", "this", "that"];
+const VERSIONS: &[&str] = &["am", "is", "are", "was", "were"];
+const OBJECT_PRONOUNS: &[&str] = &["me", "us", "him", "her", "them"];
+
+fn text(token: &Token, source: &[char]) -> String {
+    token.get_str(source).to_lowercase()
+}
+
+fn previous_word(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut cursor = index;
+    while cursor > 0 {
+        cursor -= 1;
+        if tokens[cursor].kind.is_word() {
+            return Some(cursor);
+        }
+        if !tokens[cursor].kind.is_whitespace() {
+            return None;
+        }
+    }
+    None
+}
+
+fn next_word(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut cursor = index + 1;
+    while cursor < tokens.len() {
+        if tokens[cursor].kind.is_word() {
+            return Some(cursor);
+        }
+        if !tokens[cursor].kind.is_whitespace() {
+            return None;
+        }
+        cursor += 1;
+    }
+    None
+}
+
+fn describes_the_noun(token: &Token) -> bool {
+    let kind = &token.kind;
+    if kind.is_adjective() || kind.is_adverb() {
+        return true;
+    }
+    if kind.is_noun() || kind.is_verb() || kind.is_preposition() || kind.is_determiner() {
+        return false;
+    }
+    kind.is_word() && kind.is_oov()
+}
+
+fn ends_the_clause(tokens: &[Token], index: usize) -> bool {
+    next_word(tokens, index).is_none()
+}
+
+fn reports(tokens: &[Token], source: &[char], how: usize) -> bool {
+    let Some(previous) = previous_word(tokens, how) else {
+        return false;
+    };
+    let word = text(&tokens[previous], source);
+    if REPORTING.contains(&word.as_str()) {
+        return true;
+    }
+    if !OBJECT_PRONOUNS.contains(&word.as_str()) {
+        return false;
+    }
+    previous_word(tokens, previous)
+        .is_some_and(|earlier| REPORTING.contains(&text(&tokens[earlier], source).as_str()))
+}
+
+impl Linter for HowAdjIs {
+    fn lint(&mut self, document: &Document) -> Vec<Lint> {
+        let source = document.get_source();
+        let mut lints = Vec::new();
+        for sentence in document.get_tokens().iter_sentences() {
+            for index in 1..sentence.len() {
+                if !sentence[index].kind.is_word() || text(&sentence[index], source) != "how" {
+                    continue;
+                }
+                if !reports(sentence, source, index) {
+                    continue;
+                }
+                let Some(adjective) = next_word(sentence, index) else {
+                    continue;
+                };
+                if !describes_the_noun(&sentence[adjective]) {
+                    continue;
+                }
+                let Some(verb) = next_word(sentence, adjective) else {
+                    continue;
+                };
+                let verb_word = text(&sentence[verb], source);
+                if !VERSIONS.contains(&verb_word.as_str()) {
+                    continue;
+                }
+                if let Some(subject) = next_word(sentence, verb)
+                    && SUBJECT_PRONOUNS.contains(&text(&sentence[subject], source).as_str())
+                    && ends_the_clause(sentence, subject)
+                {
+                    let pronoun: String = source
+                        [sentence[subject].span.start..sentence[subject].span.end]
+                        .iter()
+                        .collect();
+                    lints.push(Lint {
+                        span: Span::new(sentence[verb].span.start, sentence[subject].span.end),
+                        lint_kind: LintKind::WordOrder,
+                        suggestions: vec![Suggestion::ReplaceWith(
+                            format!("{pronoun} {verb_word}").chars().collect(),
+                        )],
+                        message: "An indirect question keeps the subject first: `how old she is`."
+                            .to_owned(),
+                        ..Default::default()
+                    });
+                    continue;
+                }
+                let Some(determiner) = next_word(sentence, verb) else {
+                    continue;
+                };
+                if !DETERMINERS.contains(&text(&sentence[determiner], source).as_str()) {
+                    continue;
+                }
+                let Some(noun) = next_word(sentence, determiner) else {
+                    continue;
+                };
+                if !sentence[noun].kind.is_noun() || !ends_the_clause(sentence, noun) {
+                    continue;
+                }
+                let noun_phrase: String = source[sentence[determiner].span.start..sentence[noun].span.end]
+                    .iter()
+                    .collect();
+                let replacement = format!("{noun_phrase} {}", sentence[verb].get_str(source));
+                lints.push(Lint {
+                    span: Span::new(sentence[verb].span.start, sentence[noun].span.end),
+                    lint_kind: LintKind::WordOrder,
+                    suggestions: vec![Suggestion::ReplaceWith(replacement.chars().collect())],
+                    message: "An indirect question keeps the subject first: `how unequal our country is`."
+                        .to_owned(),
+                    ..Default::default()
+                });
+            }
+        }
+        lints
+    }
+
+    fn description(&self) -> &str {
+        "Moves the verb after `how` plus an adjective to the end of the clause, as English indirect questions do."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HowAdjIs;
+    use crate::rules::support;
+
+    fn fixes(text: &str) -> Vec<String> {
+        support::fixes(&mut HowAdjIs, text)
+    }
+
+    fn allows(text: &str) {
+        assert_eq!(support::lint_count(&mut HowAdjIs, text), 0, "HowAdjIs fired on {text:?}");
+    }
+
+    #[test]
+    fn the_verb_moves_to_the_end() {
+        assert_eq!(
+            fixes("which is kinda sad bc this show how inequal is our country"),
+            ["which is kinda sad bc this show how inequal our country is"]
+        );
+        assert_eq!(
+            fixes("I know how hard is the exam."),
+            ["I know how hard the exam is."]
+        );
+        assert_eq!(
+            fixes("She explained how long are the meetings."),
+            ["She explained how long the meetings are."]
+        );
+        assert_eq!(
+            fixes("We should see how good was the result."),
+            ["We should see how good the result was."]
+        );
+        assert_eq!(
+            fixes("Let me explain how ugly is his layout."),
+            ["Let me explain how ugly his layout is."]
+        );
+        assert_eq!(
+            fixes("which is kinda sad bc this show how unequal is our country"),
+            ["which is kinda sad bc this show how unequal our country is"]
+        );
+    }
+
+    #[test]
+    fn a_pronoun_subject_moves_to_the_front() {
+        assert_eq!(
+            fixes("do you know how old is she"),
+            ["do you know how old she is"]
+        );
+        assert_eq!(fixes("tell me how tall is he"), ["tell me how tall he is"]);
+        assert_eq!(fixes("i wonder how good is it"), ["i wonder how good it is"]);
+        assert_eq!(
+            fixes("she explained how cold were they"),
+            ["she explained how cold they were"]
+        );
+    }
+
+    #[test]
+    fn direct_questions_keep_their_order() {
+        allows("How hard is the exam?");
+        allows("how big is the file");
+        allows("How good is your english?");
+        allows("How old is she?");
+        allows("how tall is he");
+        allows("I know how it works.");
+        allows("This shows how fast the build is.");
+        allows("They noticed how well the team did.");
+        allows("I know how hard the exam is.");
+    }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "mend-app"
-description = "Mend's desktop app: the tray, the global shortcut, the review popup overlay and the checker playground."
+description = "Mend's desktop app: the tray, the global shortcut, the review popup overlay and the settings window."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,9 +22,23 @@ path = "src/bin/popup-preview.rs"
 name = "overlay-preview"
 path = "src/bin/overlay-preview.rs"
 
+[[bin]]
+name = "settings-preview"
+path = "src/bin/settings-preview.rs"
+
 [dependencies]
 mend-core = { workspace = true }
 mend-input = { workspace = true }
 rune = { workspace = true, default-features = true }
 rune-kit = { workspace = true }
 rune-theme-opencode = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dirs = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-service-management = "0.3"

@@ -4,8 +4,8 @@ Local English spelling and grammar checking for macOS, Windows and Linux. Select
 shortcut, and the fixed text replaces it. Checking runs on your machine with
 [Harper](https://github.com/Automattic/harper); nothing leaves it.
 
-Early days: today there is the checking engine, a CLI and a playground window. The global
-shortcut and in-place replacement come next.
+Early days: today there is the checking engine, a CLI, and a background app with a tray, a
+global shortcut, a review popup and a settings window.
 
 ## Layout
 
@@ -16,7 +16,9 @@ shortcut and in-place replacement come next.
 - `crates/mend-cli`: the `mend` command.
 - `crates/mend-app`: the desktop app, built with [Rune](https://github.com/anomalyco/rune). It runs
   in the background with a tray icon. Select text in any app, press the shortcut, review the
-  popup, and Enter pastes the fix. The tray's "Try Mend" opens a playground window.
+  popup, and Enter pastes the fix. The tray's "Settings" opens the settings window (tone,
+  English variant, the Brazilian rule pack, your own words, the shortcut) and "Try Mend" opens
+  it on the Writing pane, where a sentence shows what Mend would send back.
 - `crates/mend-input`: reads the selected text in the focused app and pastes over it, restoring
   the clipboard, on Linux (Wayland and X11), macOS and Windows. Adapted from Hex.
 
@@ -31,7 +33,7 @@ cargo gc run -p mend-app -- --snap mend.png                     # render it head
 
 Checking is casual by default: lowercase, slang like `btw` or `tbh` and style suggestions are left
 alone. `--formal` turns them back on. `--no-brazilian` turns off the Brazilian English rule pack,
-and `--dialect us|uk|ca|au|in` picks the English variant.
+and `--dialect us|uk` picks the English variant.
 
 Words Mend should accept, such as names, are kept in `~/.config/mend/words.txt` (the platform's
 config folder on macOS and Windows):

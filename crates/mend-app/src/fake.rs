@@ -1,8 +1,8 @@
 use std::sync::{Mutex, OnceLock};
 
-use mend_core::{Checker, Format, Issue};
+use mend_core::{Checker, Format, Issue, Options};
 
-use crate::controller::{Controller, Effect, Event};
+use crate::controller::{Attempt, Controller, Effect, Event};
 use crate::popup::{Key, State};
 use crate::worker::{Input, Rules, Worker};
 
@@ -53,6 +53,8 @@ pub struct FakeRules {
     pub issues: Vec<Issue>,
     pub added: Vec<String>,
     pub failure: Option<String>,
+    pub configured: Option<Options>,
+    pub attempt: Option<Attempt>,
 }
 
 impl Rules for FakeRules {
@@ -67,6 +69,18 @@ impl Rules for FakeRules {
         self.added.push(word.to_string());
         self.issues.retain(|issue| issue.original != word);
         Ok(())
+    }
+
+    fn attempt(&mut self, text: &str) -> Attempt {
+        self.attempt.clone().unwrap_or_else(|| Attempt {
+            input: text.to_string(),
+            fixed: text.to_string(),
+            changes: 0,
+        })
+    }
+
+    fn reconfigure(&mut self, options: Options) {
+        self.configured = Some(options);
     }
 }
 

@@ -95,11 +95,9 @@ pub struct Change {
 impl Change {
     pub fn new(issue: &Issue) -> Self {
         let options = issue.replacements.clone();
-        let choice = if !options.is_empty() && (issue.kind.is_spelling() || issue.is_safe()) {
-            Choice::Option(0)
-        } else {
-            Choice::Keep
-        };
+        let preselected = issue
+            .preselected()
+            .and_then(|with| options.iter().position(|option| option == with));
         Change {
             range: issue.range.clone(),
             original: issue.original.clone(),
@@ -107,8 +105,8 @@ impl Change {
             message: issue.message.clone(),
             kind: issue.kind.name(),
             spelling: issue.kind.is_spelling(),
-            safe: issue.is_safe(),
-            choice,
+            safe: preselected.is_some(),
+            choice: preselected.map_or(Choice::Keep, Choice::Option),
         }
     }
 
@@ -208,18 +206,25 @@ impl Review {
     }
 
     pub fn summary(&self) -> String {
-        let count = self.changes.len();
+        let applied = self.changes.iter().filter(|change| change.replacement().is_some()).count();
         let pending = self.pending();
-        let changes = match count {
-            0 => return "Nothing to change".to_string(),
+        if applied == 0 && pending == 0 {
+            return "Nothing to change".to_string();
+        }
+        let changes = match applied {
+            0 => String::new(),
             1 => "1 change".to_string(),
             n => format!("{n} changes"),
         };
-        match pending {
-            0 => format!("{changes}, all set"),
-            1 => format!("{changes}, 1 to choose"),
-            n => format!("{changes}, {n} to choose"),
+        let choose = match pending {
+            0 => "all set".to_string(),
+            1 => "1 to choose".to_string(),
+            n => format!("{n} to choose"),
+        };
+        if applied == 0 {
+            return choose;
         }
+        format!("{changes}, {choose}")
     }
 
     pub fn result_text(&self) -> String {
@@ -362,6 +367,10 @@ mod tests {
         review.changes().iter().position(|change| change.spelling)
     }
 
+    fn change_named<'a>(review: &'a Review, original: &str) -> &'a Change {
+        review.changes().iter().find(|change| change.original == original).expect("the word is flagged")
+    }
+
     #[test]
     fn a_single_safe_suggestion_starts_applied() {
         let review = review("This is an test.");
@@ -410,6 +419,28 @@ mod tests {
         assert_eq!(review.pending(), 0);
         assert_eq!(review.summary(), "2 changes, all set");
         assert_eq!(review.result_text(), "I appreciate your patience with me. The sentence is not correct but I try to improve every week.");
+    }
+
+    #[test]
+    fn typos_start_applied_and_names_wait_for_the_user() {
+        let review = review("i love radiohead and brazillian funk");
+        let name = change_named(&review, "radiohead");
+        assert_eq!(name.choice, Choice::Keep, "{name:#?}");
+        assert!(name.pending());
+        assert!(name.options.iter().any(|option| option == "radioed"), "{name:#?}");
+        let typo = change_named(&review, "brazillian");
+        assert_eq!(typo.choice, Choice::Option(0), "{typo:#?}");
+        assert_eq!(typo.replacement(), Some("Brazilian"));
+        assert_eq!(review.result_text(), "i love radiohead and Brazilian funk");
+    }
+
+    #[test]
+    fn its_starts_applied_as_the_contraction() {
+        let review = review("its working very well here");
+        let change = change_named(&review, "its");
+        assert_eq!(change.choice, Choice::Option(0), "{change:#?}");
+        assert_eq!(change.replacement(), Some("it's"));
+        assert_eq!(review.result_text(), "it's working very well here");
     }
 
     #[test]
@@ -516,15 +547,41 @@ mod tests {
         assert_eq!(State::checked("All good here.", Vec::new()), State::NoIssues);
     }
 
+    fn change_with(original: &str, choice: Choice, options: usize) -> Change {
+        Change {
+            range: 0..0,
+            original: original.to_string(),
+            options: (0..options).map(|n| format!("option {n}")).collect(),
+            message: String::new(),
+            kind: "Grammar".to_string(),
+            spelling: false,
+            safe: choice != Choice::Keep,
+            choice,
+        }
+    }
+
     #[test]
-    fn the_summary_counts_changes_and_choices() {
-        let review = review(SAMPLE);
-        let pending = review.pending();
-        assert!(pending > 0);
-        assert!(review.changes().len() > 1);
-        let summary = review.summary();
-        assert!(summary.starts_with(&format!("{} changes", review.changes().len())), "{summary}");
-        assert!(summary.contains(&format!("{pending} to choose")), "{summary}");
+    fn the_summary_only_counts_the_changes_that_apply_a_replacement() {
+        let keep = |original: &str| change_with(original, Choice::Keep, 2);
+        let take = |original: &str| change_with(original, Choice::Option(0), 2);
+        let summary = |changes: Vec<Change>| Review { original: String::new(), changes, focus: 0 }.summary();
+        assert_eq!(summary(Vec::new()), "Nothing to change");
+        assert_eq!(summary(vec![keep("a"), keep("b"), keep("c"), keep("d"), keep("e")]), "5 to choose");
+        assert_eq!(
+            summary(vec![take("a"), take("b"), keep("c"), keep("d"), keep("e")]),
+            "2 changes, 3 to choose"
+        );
+        assert_eq!(summary(vec![keep("a")]), "1 to choose");
+        assert_eq!(summary(vec![take("a")]), "1 change, all set");
+        assert_eq!(summary(vec![take("a"), take("b")]), "2 changes, all set");
+    }
+
+    #[test]
+    fn a_review_of_open_choices_says_how_many_are_to_choose() {
+        let open = review("i love radiohead and blackpink, hypeboy is my favorite");
+        assert!(open.changes().iter().all(|change| change.pending()), "{:#?}", open.changes());
+        assert_eq!(open.summary(), "3 to choose");
+        assert_eq!(review("The sentense is wrong.").summary(), "1 change, all set");
     }
 
     fn pieces(diff: Vec<Fragment>) -> Vec<(Piece, String)> {
