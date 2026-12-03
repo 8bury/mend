@@ -3,7 +3,7 @@ mend is a local-only english spelling and grammar checker for all platforms.
 this project was born of my own needs:
 
  - english is not my first language
- - sometimes i want to speak english in the internet (X, linkedin, etc...)
+ - sometimes i want to speak english on the internet (X, linkedin, etc...)
  - i don't want to make silly mistakes
  - i want to learn more and improve my english
  - i don't want to lose my personality or talk like an AI just like everyone else
@@ -19,7 +19,7 @@ this project is possible because of:
 - [Harper](https://github.com/Automattic/harper) (amazing project, go check it out!)
 - [Hex](https://github.com/anomalyco/hex) (the biggest inspiration for this project)
 
-also, you can choose to use a optional grammar model, which can be quite useful as the harper rules sometimes don't catch some mistakes. the models are downloaded from huggingface and are completely optional.
+also, you can choose to use an optional grammar model, which can be quite useful as the harper rules don't catch every mistake. the models are downloaded from huggingface and are completely optional.
 
 ## Layout
 
