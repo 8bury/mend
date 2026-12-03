@@ -241,7 +241,7 @@ mod tests {
 
     #[test]
     fn unpaired_utf16_units_do_not_panic() {
-        assert_eq!(utf16(&[0xd8, 0x00]), "\u{fffd}");
+        assert_eq!(utf16(&[0x00, 0xd8]), "\u{fffd}");
     }
 
     #[test]

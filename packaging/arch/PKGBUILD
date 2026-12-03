@@ -1,0 +1,23 @@
+# Packages the binaries built by scripts/package.sh.
+pkgname=mend
+pkgver=0.0.1
+pkgrel=1
+pkgdesc='Local English spelling and grammar checking'
+arch=('x86_64')
+url='https://github.com/8bury/mend'
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'mesa'
+         'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr')
+options=('!debug')
+source=('mend-app' 'mend' 'app.mend.desktop')
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+package() {
+  install -Dm755 "$srcdir/mend-app" "$pkgdir/usr/bin/mend-app"
+  install -Dm755 "$srcdir/mend" "$pkgdir/usr/bin/mend"
+  install -Dm644 "$srcdir/app.mend.desktop" \
+    "$pkgdir/usr/share/applications/app.mend.desktop"
+  if [[ -f "$startdir/LICENSE" ]]; then
+    install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/mend/LICENSE"
+  fi
+}

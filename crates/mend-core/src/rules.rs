@@ -40,10 +40,14 @@ const WEIR_RULES: &[(&str, &str)] = &[
     ("BrUtil", include_str!("../rules/BrUtil.weir")),
 ];
 
+fn normalize(source: &str) -> String {
+    source.replace('\r', "")
+}
+
 fn weirpack() -> Weirpack {
     let mut pack = Weirpack::new(WeirpackManifest::new());
     for (name, rule) in WEIR_RULES {
-        pack.add_rule(*name, *rule);
+        pack.add_rule(*name, normalize(rule));
     }
     pack
 }
@@ -133,6 +137,17 @@ mod tests {
             })
             .collect();
         assert!(listed.is_empty(), "{}", listed.join("\n"));
+    }
+
+    #[test]
+    fn the_rule_pack_compiles_from_crlf_sources() {
+        let mut pack = Weirpack::new(WeirpackManifest::new());
+        for (name, rule) in WEIR_RULES {
+            assert!(!rule.contains('\r'), "{name} has a carriage return");
+            pack.add_rule(*name, normalize(&rule.replace('\n', "\r\n")));
+        }
+        let compiled = pack.to_lint_group();
+        assert!(compiled.is_ok(), "{:?}", compiled.err());
     }
 
     #[test]

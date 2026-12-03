@@ -1,0 +1,268 @@
+name: packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: GitHub release
+        type: choice
+        options:
+          - draft
+          - published
+          - none
+        default: draft
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  RUSTUP_MAX_RETRIES: 10
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      pkgver: ${{ steps.version.outputs.pkgver }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the version before building
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.release }}
+        run: |
+          if [ "$MODE" != none ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases can only be created from main (current ref: $GITHUB_REF)."
+            exit 1
+          fi
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
+          pkgver=$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)
+          expected_pkgver="${version//-/}"
+          if [ "$expected_pkgver" != "$pkgver" ]; then
+            echo "::error::Cargo.toml ($version -> $expected_pkgver) and PKGBUILD ($pkgver) have different versions."
+            exit 1
+          fi
+          if [ "$MODE" != none ]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+              echo "::error::Tag v$version already exists. Bump Cargo.toml and PKGBUILD."
+              exit 1
+            fi
+            status=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" --include 2>&1 | head -1 || true)
+            if [[ "$status" == *" 200 "* ]]; then
+              echo "::error::Release v$version already exists. Bump Cargo.toml and PKGBUILD."
+              exit 1
+            elif [[ "$status" != *" 404 "* ]]; then
+              echo "::error::Could not check existing releases: $status"
+              exit 1
+            fi
+            drafts=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq "[.[] | select(.tag_name == \"v$version\")] | length")
+            if [ "$drafts" -gt 0 ]; then
+              echo "::error::A draft release for v$version already exists."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "pkgver=$pkgver" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - format: deb
+            image: ubuntu:24.04
+          - format: arch
+            image: archlinux:base-devel
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      SKIP_CHECKS: 1
+    steps:
+      - name: Checkout dependencies
+        run: |
+          if [ '${{ matrix.format }}' = arch ]; then
+            pacman -Syu --noconfirm git zstd
+          else
+            apt-get update
+            apt-get install -y --no-install-recommends -o Acquire::Retries=5 git ca-certificates zstd
+          fi
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            target/release-${{ matrix.format }}/release/deps
+            target/release-${{ matrix.format }}/release/build
+            target/release-${{ matrix.format }}/release/.fingerprint
+            target/cargo-${{ matrix.format }}/bin
+            target/cargo-${{ matrix.format }}/registry/index
+            target/cargo-${{ matrix.format }}/registry/cache
+            target/cargo-${{ matrix.format }}/git/db
+            target/rustup-${{ matrix.format }}
+          key: linux-release-v1-${{ matrix.format }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'scripts/release-container.sh') }}
+          restore-keys: |
+            linux-release-v1-${{ matrix.format }}-
+      - name: Build, package and test the installed package
+        run: bash scripts/release-container.sh '${{ matrix.format }}'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mend-${{ matrix.format }}
+          path: |
+            target/dist/*.deb
+            target/dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  package-windows:
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Set up the fast linker (lld-link)
+        shell: pwsh
+        run: |
+          if (Get-Command lld-link -ErrorAction SilentlyContinue) {
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+      - uses: actions/cache@v6
+        id: nsis_cache
+        with:
+          path: .cache/nsis
+          key: nsis-3.13-ba63dffc
+      - name: Download portable NSIS 3.13
+        if: steps.nsis_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .cache/nsis | Out-Null
+          $zip = ".cache/nsis/nsis-3.13.zip"
+          curl.exe -fsSL --retry 5 --retry-all-errors --max-time 120 -o $zip "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download NSIS 3.13" }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8") {
+            throw "Unexpected SHA-256 for NSIS 3.13: $hash"
+          }
+          Expand-Archive -Path $zip -DestinationPath .cache/nsis -Force
+          Remove-Item -Force $zip
+      - name: Add NSIS to PATH
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_PATH -Value "$PWD\.cache\nsis\nsis-3.13"
+      - name: Build release
+        run: cargo build --release --locked -p mend-app -p mend-cli
+      - name: Package zip and NSIS installer
+        shell: pwsh
+        run: pwsh -File scripts/package-windows.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mend-windows
+          path: |
+            target/dist/*-windows-x86_64.zip
+            target/dist/*-windows-x86_64-setup.exe
+          if-no-files-found: error
+
+  package-macos:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            lto: thin
+          - arch: x86_64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            lto: "false"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.0
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-macos-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build release
+        run: cargo build --release --locked -p mend-app -p mend-cli --target "${{ matrix.target }}"
+      - name: Package .app and .dmg
+        run: bash scripts/package-macos.sh "${{ matrix.arch }}" "${{ matrix.target }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mend-macos-${{ matrix.arch }}
+          path: target/dist/*-macos-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+
+  release:
+    needs: [version, package, package-windows, package-macos]
+    if: inputs.release != 'none'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+      PKGVER: ${{ needs.version.outputs.pkgver }}
+      MODE: ${{ inputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        run: |
+          cd dist
+          deb=$(ls mend_"${VERSION//-/\~}"_amd64.deb)
+          pkg=$(ls mend-"$PKGVER"-*-x86_64.pkg.tar.zst)
+          win_zip="mend-${VERSION}-windows-x86_64.zip"
+          win_setup="mend-${VERSION}-windows-x86_64-setup.exe"
+          mac_arm64="mend-${VERSION}-macos-arm64.dmg"
+          mac_x86_64="mend-${VERSION}-macos-x86_64.dmg"
+          for f in "$pkg" "$deb" "$win_zip" "$win_setup" "$mac_arm64" "$mac_x86_64"; do
+            test -f "$f"
+          done
+          sha256sum "$pkg" "$deb" "$win_zip" "$win_setup" "$mac_arm64" "$mac_x86_64" > SHA256SUMS
+          sed \
+            -e "s|@PKG@|$pkg|g" \
+            -e "s|@DEB@|$deb|g" \
+            -e "s|@WIN_ZIP@|$win_zip|g" \
+            -e "s|@WIN_SETUP@|$win_setup|g" \
+            -e "s|@MAC_ARM64@|$mac_arm64|g" \
+            -e "s|@MAC_X86_64@|$mac_x86_64|g" \
+            ../packaging/release-notes.md > notes.md
+          flags=()
+          if [ "$MODE" = draft ]; then flags+=(--draft); fi
+          if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "v$VERSION" \
+            "$pkg" "$deb" "$win_zip" "$win_setup" "$mac_arm64" "$mac_x86_64" SHA256SUMS \
+            -R "$GITHUB_REPOSITORY" "${flags[@]}" --target "$GITHUB_SHA" \
+            --title "Mend $VERSION" --notes-file notes.md --generate-notes
+          echo "Release v$VERSION created ($MODE)." >> "$GITHUB_STEP_SUMMARY"
