@@ -57,7 +57,7 @@ impl ClipboardJob for Job {
             ));
         }
         keys::wait_for_modifier_release()?;
-        clipboard::set_text(text)?;
+        clipboard::set_transient_text(text)?;
         let written = clipboard::sequence();
         keys::chord(keys::PASTE, self.plan.shifted)?;
         let Some(original) = original else {

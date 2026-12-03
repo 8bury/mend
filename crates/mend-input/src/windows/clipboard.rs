@@ -33,6 +33,10 @@ const HANDLE_ONLY_FORMATS: [u32; 5] = [
 
 const REGISTERED_FORMAT_FLOOR: u32 = 0xc000;
 
+const TRANSIENT_FORMATS: [&str; 2] = ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
+
+const TRANSIENT_FLAG: [u8; 4] = 0_u32.to_le_bytes();
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Snapshot {
     formats: Vec<Flavor>,
@@ -109,18 +113,37 @@ pub(crate) fn clear() -> Result<(), Error> {
 }
 
 pub(crate) fn set_text(text: &str) -> Result<(), Error> {
-    let wide = text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let bytes = wide
-        .iter()
-        .flat_map(|unit| unit.to_le_bytes())
-        .collect::<Vec<u8>>();
+    write_text(text, &[])
+}
+
+pub(crate) fn set_transient_text(text: &str) -> Result<(), Error> {
+    write_text(text, &TRANSIENT_FORMATS)
+}
+
+fn write_text(text: &str, transient: &[&str]) -> Result<(), Error> {
+    let bytes = text_bytes(text);
     let _clipboard = Open::new()?;
     if unsafe { EmptyClipboard() } == 0 {
         return Err(Error::Failed(
             "could not clear the Windows clipboard".into(),
         ));
     }
-    put(u32::from(CF_UNICODETEXT), &bytes)
+    put(u32::from(CF_UNICODETEXT), &bytes)?;
+    for name in transient {
+        let format = register(name);
+        if format == 0 {
+            continue;
+        }
+        let _ = put(format, &TRANSIENT_FLAG);
+    }
+    Ok(())
+}
+
+fn text_bytes(text: &str) -> Vec<u8> {
+    text.encode_utf16()
+        .chain([0])
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect()
 }
 
 pub(crate) fn restore(snapshot: &Snapshot) -> Result<(), Error> {
@@ -253,5 +276,20 @@ mod tests {
     fn only_registered_formats_carry_a_name() {
         assert_eq!(registered_name(u32::from(CF_UNICODETEXT)), None);
         assert_eq!(registered_name(CF_BITMAP), None);
+    }
+
+    #[test]
+    fn transient_text_is_flagged_for_history_and_cloud_sync() {
+        assert_eq!(
+            TRANSIENT_FORMATS,
+            ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"]
+        );
+        assert_eq!(TRANSIENT_FLAG, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_written_text_ends_with_a_wide_terminator() {
+        assert_eq!(text_bytes("hi"), [b'h', 0, b'i', 0, 0, 0]);
+        assert_eq!(text_bytes(""), [0, 0]);
     }
 }
