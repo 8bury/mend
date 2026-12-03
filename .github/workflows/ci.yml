@@ -20,19 +20,34 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 libwayland-dev libxkbcommon-dev libgl1-mesa-dev libx11-dev libxcb1-dev libxi-dev libxtst-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.0
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: bash scripts/check.sh lint
+
   ubuntu:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          sudo apt-get clean
       - name: Linux libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y -o Acquire::Retries=5 build-essential pkg-config libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libgl1-mesa-dev libegl1 libgl1-mesa-dri mesa-vulkan-drivers libx11-dev libxcb1-dev libxi-dev libxtst-dev libdbus-1-dev xvfb xauth
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libgl1-mesa-dev libegl1 libgl1-mesa-dri mesa-vulkan-drivers libx11-dev libxcb1-dev libxi-dev libxtst-dev libdbus-1-dev xvfb xauth
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.98.0
@@ -40,8 +55,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: bash scripts/check.sh
+      - run: bash scripts/check.sh test
       - name: Screenshots
+        timeout-minutes: 5
         run: |
           mkdir -p .cache/shots
           xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 cargo run --locked -p mend-app --bin popup-preview -- --settle --snap .cache/shots/popup-review.png --scene review
@@ -52,6 +68,7 @@ jobs:
         with:
           name: ubuntu-screenshots
           path: .cache/shots/*.png
+          if-no-files-found: error
 
   arch:
     runs-on: ubuntu-24.04
@@ -59,7 +76,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Dependencies
-        run: pacman -Syu --noconfirm git zstd rustup pkgconf ca-certificates wayland libxkbcommon libxkbcommon-x11 mesa vulkan-icd-loader libxcb libx11 libxi libxtst dbus
+        run: pacman -Syu --noconfirm --needed git zstd rustup pkgconf ca-certificates wayland libxkbcommon libxkbcommon-x11 mesa vulkan-icd-loader libxcb libx11 libxi libxtst dbus
       - uses: actions/checkout@v7
       - name: Pinned Rust
         run: |
@@ -69,7 +86,7 @@ jobs:
         with:
           shared-key: ci-arch
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: bash scripts/check.sh
+      - run: bash scripts/check.sh test
 
   windows:
     runs-on: windows-2025
