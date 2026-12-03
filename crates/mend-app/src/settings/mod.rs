@@ -246,8 +246,7 @@ impl Ui {
 
     pub fn show(&mut self, pane: Pane) {
         self.pane = pane;
-        self.words = self.store.words();
-        self.refresh();
+        self.words_changed();
     }
 
     pub fn tone(&self) -> Tone {
@@ -1636,6 +1635,56 @@ mod tests {
                 )
             }
             other => panic!("opening the window repoints the checker: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn showing_the_window_drops_a_preview_computed_before_the_words_changed() {
+        let (jobs, asked) = std::sync::mpsc::channel();
+        let link = TryLink::live(jobs);
+        let state = Ui::new(
+            Box::new(Memory::new(Saved::default(), vec!["Pedrinho".to_string()])),
+            Arc::new(shortcut::Fixed::default()),
+            link.clone(),
+            Vec::new(),
+            Owner::App,
+        );
+        let mut rt = frame(state);
+        rt.update(|ui, _| ui.pane = Pane::Writing);
+        rt.update(|ui, _| ui.try_edit.replace_text("I apreciate it.".to_string()));
+        rt.frame(0.0);
+        poll(&mut rt.state, 0.0, &mut Tx::default());
+        poll(&mut rt.state, 0.4, &mut Tx::default());
+        link.deliver(Attempt {
+            input: "I apreciate it.".to_string(),
+            fixed: "I appreciate it.".to_string(),
+            changes: 1,
+        });
+        poll(&mut rt.state, 0.8, &mut Tx::default());
+        assert!(
+            rt.state.attempt.is_some(),
+            "the card shows the answer it was given"
+        );
+        while asked.try_recv().is_ok() {}
+        rt.state
+            .store()
+            .add_word("apreciate")
+            .expect("the popup adds a word");
+        rt.update(|ui, _| ui.show(Pane::Writing));
+        assert!(
+            rt.state.attempt.is_none(),
+            "the preview computed without the word goes"
+        );
+        match asked.try_recv() {
+            Ok(Effect::Reconfigure(options)) => assert!(
+                options.words.contains(&"apreciate".to_string()),
+                "the checker learns the word first: {options:?}"
+            ),
+            other => panic!("the checker is repointed first: {other:?}"),
+        }
+        match asked.try_recv() {
+            Ok(Effect::Try(text)) => assert_eq!(text, "I apreciate it."),
+            other => panic!("the card asks again with the new word: {other:?}"),
         }
     }
 
