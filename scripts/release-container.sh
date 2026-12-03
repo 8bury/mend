@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and install-test environment used locally and by GitHub Actions.
+# Builds, packages and install-tests Mend inside a clean arch or deb container, as root.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
@@ -60,25 +60,6 @@ if [[ "$skip_checks" != 1 ]]; then
   bash scripts/check.sh
 fi
 
-cargo build --release --locked -p mend-app -p mend-cli
-"$CARGO_TARGET_DIR/release/mend" --version
-if [[ "$kind" == arch ]]; then
-  # makepkg refuses to run as root; the builder only gets the packaging directories.
-  id release-builder &>/dev/null || useradd --system --create-home release-builder
-  mkdir -p target/packaging/arch target/dist
-  chown -R release-builder target/packaging/arch target/dist
-  runuser -u release-builder -- env CARGO_TARGET_DIR="$CARGO_TARGET_DIR" bash scripts/package.sh arch
-  pacman -U --noconfirm target/dist/mend-*.pkg.tar.zst
-else
-  bash scripts/package.sh deb
-  apt-get install -y ./target/dist/mend_*_amd64.deb
-fi
-
-mend --version
-mend --help > /dev/null
-test -x /usr/bin/mend-app
-ldd /usr/bin/mend-app
-if ldd /usr/bin/mend-app | grep -q "not found"; then
-  echo "mend-app has unresolved shared libraries" >&2
-  exit 1
-fi
+cargo build --release --locked -p mend-app -p mend-cli --bin mend-app --bin mend
+bash scripts/package.sh "$kind"
+bash scripts/install-test.sh "$kind"

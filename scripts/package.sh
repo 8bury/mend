@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Run inside the target distribution after cargo build --release --locked.
+# Packages the binaries of: cargo build --release --locked -p mend-app -p mend-cli --bin mend-app --bin mend
+# The .deb needs dpkg-deb (Debian or Ubuntu); the Arch package needs makepkg, and when run as root it
+# re-runs itself as an unprivileged user, since makepkg refuses root.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
@@ -16,7 +18,6 @@ work="$PWD/target/packaging/$kind"
 test -x "$app"
 test -x "$cli"
 test "$("$cli" --version)" = "mend $version"
-mkdir -p "$output" "$work"
 
 license=()
 if [[ -f LICENSE ]]; then license=(LICENSE); fi
@@ -25,17 +26,27 @@ case "$kind" in
   arch)
     test "$(uname -m)" = x86_64
     test "$arch_version" = "$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)"
-    rm -rf "$work"
-    mkdir -p "$work"
+    if [[ "$EUID" -eq 0 ]]; then
+      id release-builder &>/dev/null || useradd --system --create-home release-builder
+      rm -rf "$work"
+      mkdir -p "$work" "$output"
+      chown release-builder "$work" "$output"
+      exec runuser -u release-builder -- env CARGO_TARGET_DIR="$target_dir" bash "$PWD/scripts/package.sh" arch
+    fi
+    mkdir -p "$work" "$output"
+    find "$work" -mindepth 1 -delete
     install -m755 "$app" "$work/mend-app"
     install -m755 "$cli" "$work/mend"
     install -m644 packaging/linux/app.mend.desktop "$work/app.mend.desktop"
     install -m644 packaging/arch/PKGBUILD "$work/PKGBUILD"
     if ((${#license[@]})); then install -m644 "${license[@]}" "$work/"; fi
-    (cd "$work" && PKGDEST="$output" makepkg --force --nodeps)
+    cp /etc/makepkg.conf "$work/makepkg.conf"
+    echo 'COMPRESSZST=(zstd -c -T0 -10 -)' >> "$work/makepkg.conf"
+    (cd "$work" && PKGDEST="$output" PKGEXT=.pkg.tar.zst makepkg --config "$work/makepkg.conf" --force --nodeps)
     ;;
   deb)
     test "$(dpkg --print-architecture)" = amd64
+    mkdir -p "$output" "$work"
     root="$work/mend_${deb_version}_amd64"
     rm -rf "$root"
     mkdir -p "$root/DEBIAN"
@@ -61,7 +72,7 @@ Description: Local English spelling and grammar checking
  Select text in any app, press the shortcut, review the fixed text and paste it
  back. Checking runs on your machine with Harper, plus an optional local model.
 EOF
-    dpkg-deb --root-owner-group --build "$root" "$output/mend_${deb_version}_amd64.deb"
+    dpkg-deb -Zzstd -z9 --root-owner-group --build "$root" "$output/mend_${deb_version}_amd64.deb"
     ;;
   *) echo "Unknown format: $kind" >&2; exit 1 ;;
 esac
