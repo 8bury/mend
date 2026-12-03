@@ -1,12 +1,22 @@
+use std::cell::RefCell;
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
+use std::time::Duration;
 
 use crate::Error;
 use crate::job::{CLIPBOARD_RESTORE_DELAY, ClipboardJob, put_back_after_paste, warn};
 use crate::terminal;
 use crate::windows::{clipboard, front, keys};
 
+const REMOTE_DESKTOP_PASTE_DELAY: Duration = Duration::from_millis(400);
+const REMOTE_DESKTOP_RESTORE_DELAY: Duration = Duration::from_secs(3);
+const REMOTE_DESKTOP_STEMS: [&str; 2] = ["mstsc", "msrdc"];
+
 static RESTORE: Mutex<Restores> = Mutex::new(Restores::new());
+
+thread_local! {
+    static APPLICATION: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
+}
 
 pub(crate) struct Job {
     plan: terminal::Plan,
@@ -15,7 +25,7 @@ pub(crate) struct Job {
 impl Job {
     pub(crate) fn new() -> Self {
         Self {
-            plan: terminal::plan(front::foreground_application().as_deref()),
+            plan: terminal::plan(application().as_deref()),
         }
     }
 }
@@ -24,6 +34,7 @@ impl ClipboardJob for Job {
     type Snapshot = clipboard::Snapshot;
 
     fn begin(&mut self) -> Result<Option<Self::Snapshot>, Error> {
+        remember_application();
         let current = clipboard::sequence();
         if let Some(snapshot) = restores().adopt(|written| written == current) {
             return Ok(Some(snapshot));
@@ -64,12 +75,17 @@ impl ClipboardJob for Job {
             ));
         }
         keys::wait_for_modifier_release()?;
+        let remote_desktop = is_remote_desktop(application().as_deref());
         clipboard::set_transient_text(text)?;
         let written = clipboard::sequence();
+        if remote_desktop {
+            thread::sleep(REMOTE_DESKTOP_PASTE_DELAY);
+        }
         keys::chord(keys::PASTE, self.plan.shifted)?;
         let generation = restores().register(original, written);
+        let delay = restore_delay(remote_desktop);
         thread::spawn(move || {
-            thread::sleep(CLIPBOARD_RESTORE_DELAY);
+            thread::sleep(delay);
             restore_after_paste(generation);
         });
         Ok(())
@@ -77,6 +93,45 @@ impl ClipboardJob for Job {
 
     fn restore(&mut self, snapshot: Self::Snapshot) -> Result<(), Error> {
         clipboard::restore(&snapshot)
+    }
+}
+
+fn application() -> Option<String> {
+    if let Some(cached) = APPLICATION.with(|cached| cached.borrow().clone()) {
+        return cached;
+    }
+    remember_application()
+}
+
+fn remember_application() -> Option<String> {
+    let application = front::foreground_application();
+    APPLICATION.with(|cached| *cached.borrow_mut() = Some(application.clone()));
+    application
+}
+
+fn is_remote_desktop(application: Option<&str>) -> bool {
+    application
+        .map(stem)
+        .is_some_and(|stem| REMOTE_DESKTOP_STEMS.contains(&stem.as_str()))
+}
+
+fn stem(application: &str) -> String {
+    let file = application
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(application);
+    let lowered = file.trim().to_ascii_lowercase();
+    match lowered.strip_suffix(".exe") {
+        Some(stem) => stem.to_owned(),
+        None => lowered,
+    }
+}
+
+fn restore_delay(remote_desktop: bool) -> Duration {
+    if remote_desktop {
+        REMOTE_DESKTOP_RESTORE_DELAY
+    } else {
+        CLIPBOARD_RESTORE_DELAY
     }
 }
 
@@ -199,5 +254,32 @@ mod tests {
         let generation = restores.register(None, 11);
 
         assert_eq!(restores.pending(generation), None);
+    }
+
+    #[test]
+    fn remote_desktop_clients_get_the_slower_paste() {
+        for client in [
+            r"C:\Windows\System32\mstsc.exe",
+            r"C:\Program Files\Remote Desktop\msrdc.exe",
+            r"C:\Windows\System32\MSTSC.EXE",
+        ] {
+            assert!(is_remote_desktop(Some(client)), "{client}");
+        }
+        for app in [
+            r"C:\Program Files\Microsoft VS Code\Code.exe",
+            r"C:\Windows\System32\notepad.exe",
+            "mstsc-old",
+        ] {
+            assert!(!is_remote_desktop(Some(app)), "{app}");
+        }
+        assert!(!is_remote_desktop(None));
+    }
+
+    #[test]
+    fn a_remote_paste_keeps_the_clipboard_longer_than_a_local_one() {
+        assert_eq!(restore_delay(true), REMOTE_DESKTOP_RESTORE_DELAY);
+        assert_eq!(restore_delay(false), CLIPBOARD_RESTORE_DELAY);
+        assert!(REMOTE_DESKTOP_RESTORE_DELAY > CLIPBOARD_RESTORE_DELAY);
+        assert!(REMOTE_DESKTOP_PASTE_DELAY > Duration::ZERO);
     }
 }
