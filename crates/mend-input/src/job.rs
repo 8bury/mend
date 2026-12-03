@@ -221,6 +221,28 @@ fn refilled<J: ClipboardJob>(job: &mut J, timing: Timing) -> Result<bool, Error>
         .is_some_and(|text| !text.trim().is_empty()))
 }
 
+#[cfg(target_os = "linux")]
+fn refresh_snapshot<J: ClipboardJob>(
+    job: &mut J,
+    original: &str,
+    snapshot: &mut Option<J::Snapshot>,
+) {
+    if snapshot.is_none() {
+        return;
+    }
+    let changed = match job.clipboard_text() {
+        Ok(None) => true,
+        Ok(Some(current)) => current != original,
+        Err(_) => false,
+    };
+    if !changed {
+        return;
+    }
+    if let Ok(Some(fresh)) = job.begin() {
+        *snapshot = Some(fresh);
+    }
+}
+
 fn replace_selection<J: ClipboardJob>(
     job: &mut J,
     original: &str,
@@ -228,6 +250,8 @@ fn replace_selection<J: ClipboardJob>(
     snapshot: &mut Option<J::Snapshot>,
     timing: Timing,
 ) -> Result<(), Error> {
+    #[cfg(target_os = "linux")]
+    refresh_snapshot(job, original, snapshot);
     let recopied = match job.generation()? {
         Some(generation) => {
             job.copy_selection()?;
@@ -394,6 +418,8 @@ mod tests {
         read_fails: bool,
         refill_after_clear: Option<String>,
         reads_since_clear: usize,
+        fresh: VecDeque<Option<String>>,
+        begins: usize,
     }
 
     impl Fake {
@@ -419,11 +445,22 @@ mod tests {
                 read_fails: false,
                 refill_after_clear: None,
                 reads_since_clear: 0,
+                fresh: VecDeque::new(),
+                begins: 0,
             }
         }
 
         fn copies(mut self, copies: &[Option<&str>]) -> Self {
             self.copies = copies.iter().map(|copy| copy.map(str::to_owned)).collect();
+            self
+        }
+
+        #[cfg(target_os = "linux")]
+        fn freshened(mut self, snapshots: &[Option<&str>]) -> Self {
+            self.fresh = snapshots
+                .iter()
+                .map(|snapshot| snapshot.map(str::to_owned))
+                .collect();
             self
         }
 
@@ -452,6 +489,12 @@ mod tests {
         type Snapshot = String;
 
         fn begin(&mut self) -> Result<Option<Self::Snapshot>, Error> {
+            self.begins += 1;
+            if self.begins > 1
+                && let Some(fresh) = self.fresh.pop_front()
+            {
+                return Ok(fresh);
+            }
             Ok(self.snapshot.clone())
         }
 
@@ -648,6 +691,96 @@ mod tests {
         assert!(matches!(result, Err(Error::SelectionChanged)), "{result:?}");
         assert!(fake.pasted.is_empty());
         assert_eq!(fake.restored, [original()]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clipboard_the_user_replaced_during_the_review_comes_back_as_it_is_now() {
+        let mut fake = Fake::new()
+            .copies(&[Some("teh cat"), Some("teh cat")])
+            .freshened(&[Some("copied while the review was open")]);
+        capture_job(&mut fake, timing()).unwrap();
+        fake.clipboard = Some("copied while the review was open".to_owned());
+
+        let result = replace_job(&mut fake, "teh cat", "the cat", Some(original()), timing());
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(fake.pasted, ["the cat"]);
+        assert_eq!(
+            fake.pasted_original,
+            Some("copied while the review was open".to_owned()),
+            "the paste restores what the clipboard holds now, not what it held before the review"
+        );
+        assert!(fake.fresh.is_empty(), "the stale snapshot is replaced once");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replacement_that_lost_the_selection_puts_the_newer_clipboard_back() {
+        let mut fake = Fake::new()
+            .copies(&[Some("teh cat"), Some("teh cat!")])
+            .freshened(&[Some("copied while the review was open")]);
+        capture_job(&mut fake, timing()).unwrap();
+        fake.clipboard = Some("copied while the review was open".to_owned());
+
+        let result = replace_job(&mut fake, "teh cat", "the cat", Some(original()), timing());
+
+        assert!(matches!(result, Err(Error::SelectionChanged)), "{result:?}");
+        assert!(fake.pasted.is_empty());
+        assert_eq!(
+            fake.restored,
+            ["copied while the review was open".to_owned()],
+            "the copy made during the review must not be thrown away"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unchanged_clipboard_keeps_the_snapshot_taken_at_capture() {
+        let mut fake = Fake::new()
+            .copies(&[Some("teh cat"), Some("teh cat")])
+            .freshened(&[Some("unexpected")]);
+        capture_job(&mut fake, timing()).unwrap();
+
+        let result = replace_job(&mut fake, "teh cat", "the cat", Some(original()), timing());
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(fake.pasted_original, Some(original()));
+        assert_eq!(fake.fresh.len(), 1, "the capture snapshot is still the one");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clipboard_that_cannot_be_read_at_paste_time_keeps_the_capture_snapshot() {
+        let mut fake = Fake::new()
+            .copies(&[Some("teh cat"), Some("teh cat")])
+            .freshened(&[None]);
+        capture_job(&mut fake, timing()).unwrap();
+        fake.clipboard = None;
+
+        let result = replace_job(&mut fake, "teh cat", "the cat", Some(original()), timing());
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            fake.pasted_original,
+            Some(original()),
+            "an unreadable clipboard must not throw the saved one away"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_empty_clipboard_at_paste_time_is_snapshotted_afresh() {
+        let mut fake = Fake::new()
+            .copies(&[Some("teh cat"), Some("teh cat")])
+            .freshened(&[Some("")]);
+        capture_job(&mut fake, timing()).unwrap();
+        fake.clipboard = Some(String::new());
+
+        let result = replace_job(&mut fake, "teh cat", "the cat", Some(original()), timing());
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(fake.pasted_original, Some(String::new()));
     }
 
     #[test]
