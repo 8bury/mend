@@ -27,3 +27,8 @@ pub fn enabled() -> Result<bool, String> {
 pub fn set(on: bool) -> Result<(), String> {
     platform::set(on)
 }
+
+pub fn repoint() {
+    #[cfg(target_os = "linux")]
+    platform::repoint();
+}

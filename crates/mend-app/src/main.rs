@@ -5,6 +5,7 @@ fn main() {
     if !rune::single_instance("app.mend") {
         return;
     }
+    mend_app::login_item::repoint();
     let problems = mend_input::problems();
     for problem in &problems {
         eprintln!("mend: {problem}");

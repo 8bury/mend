@@ -20,6 +20,16 @@ pub fn set(on: bool) -> Result<(), String> {
     set_in(&directory, on, &executable)
 }
 
+pub fn repoint() {
+    let Some(directory) = autostart_dir() else {
+        return;
+    };
+    let Ok(executable) = std::env::current_exe() else {
+        return;
+    };
+    let _ = repoint_in(&directory, &executable);
+}
+
 fn config_dir_unavailable() -> String {
     "the config directory is unavailable".into()
 }
@@ -60,6 +70,54 @@ fn set_in(directory: &Path, on: bool, executable: &Path) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+fn repoint_in(directory: &Path, executable: &Path) -> Result<(), String> {
+    let path = entry_path(directory);
+    let Some(existing) = read(&path)? else {
+        return Ok(());
+    };
+    if !ours(&existing) || !starts(&existing) {
+        return Ok(());
+    }
+    let wanted = exec_argument(&executable.to_string_lossy());
+    match command(&existing) {
+        Some(current) if current == wanted => Ok(()),
+        Some(current) if Path::new(&unquote(&current)).exists() => Ok(()),
+        _ => write_atomically(&path, &entry(executable)),
+    }
+}
+
+fn command(entry: &str) -> Option<String> {
+    entry
+        .lines()
+        .map(str::trim)
+        .find_map(|line| line.strip_prefix("Exec="))
+        .map(str::to_string)
+}
+
+fn unquote(value: &str) -> String {
+    let inner = value
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(value);
+    let mut path = String::with_capacity(inner.len());
+    let mut characters = inner.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '\\' => {
+                if let Some(escaped) = characters.next() {
+                    path.push(escaped);
+                }
+            }
+            '%' if characters.as_str().starts_with('%') => {
+                characters.next();
+                path.push('%');
+            }
+            other => path.push(other),
+        }
+    }
+    path
 }
 
 fn read(path: &Path) -> Result<Option<String>, String> {
@@ -263,5 +321,84 @@ mod tests {
             "\"/a b/\\$me/\\`x\\`/\\\"y\\\"/100%%\""
         );
         assert_eq!(exec_argument("/a\\b"), "\"/a\\\\b\"");
+    }
+
+    fn written(dir: &Path) -> String {
+        fs::read_to_string(dir.join("app.mend.desktop")).expect("reads the entry")
+    }
+
+    #[test]
+    fn an_entry_whose_executable_moved_is_pointed_at_the_new_one() {
+        let dir = temp_dir("repoint");
+        let gone = dir.join("Mend-1.0.AppImage");
+        let here = dir.join("Mend-2.0.AppImage");
+        set_in(&dir, true, &gone).expect("writes the entry");
+        fs::write(&here, "").expect("creates the new executable");
+        repoint_in(&dir, &here).expect("repoints the entry");
+        assert!(
+            written(&dir).contains(&format!(
+                "\nExec={}\n",
+                exec_argument(&here.to_string_lossy())
+            )),
+            "{}",
+            written(&dir)
+        );
+        assert!(enabled_in(&dir).expect("reads the entry"));
+        fs::remove_dir_all(&dir).expect("cleans up the temp directory");
+    }
+
+    #[test]
+    fn an_entry_whose_executable_is_still_there_is_left_alone() {
+        let dir = temp_dir("repoint-live");
+        let installed = dir.join("mend");
+        fs::write(&installed, "").expect("creates the installed executable");
+        set_in(&dir, true, &installed).expect("writes the entry");
+        let elsewhere = dir.join("mend-dev");
+        repoint_in(&dir, &elsewhere).expect("keeps the entry");
+        assert!(
+            written(&dir).contains(&format!(
+                "\nExec={}\n",
+                exec_argument(&installed.to_string_lossy())
+            )),
+            "{}",
+            written(&dir)
+        );
+        fs::remove_dir_all(&dir).expect("cleans up the temp directory");
+    }
+
+    #[test]
+    fn a_disabled_or_foreign_entry_is_not_repointed() {
+        let dir = temp_dir("repoint-skip");
+        let path = dir.join("app.mend.desktop");
+        let here = dir.join("mend");
+        let disabled = format!(
+            "[Desktop Entry]\nExec={}\nX-GNOME-Autostart-enabled=false\n{MANAGED_MARK}\n",
+            exec_argument("/gone/mend")
+        );
+        fs::write(&path, &disabled).expect("writes a disabled entry");
+        repoint_in(&dir, &here).expect("leaves a disabled entry alone");
+        assert_eq!(
+            fs::read_to_string(&path).expect("reads the entry"),
+            disabled
+        );
+        let theirs = "[Desktop Entry]\nExec=\"/gone/mend\"\n";
+        fs::write(&path, theirs).expect("writes someone else's entry");
+        repoint_in(&dir, &here).expect("leaves a foreign entry alone");
+        assert_eq!(fs::read_to_string(&path).expect("reads the entry"), theirs);
+        fs::remove_dir_all(&dir).expect("cleans up the temp directory");
+    }
+
+    #[test]
+    fn the_exec_of_an_entry_is_readable_before_it_is_repointed() {
+        assert_eq!(
+            command("[Desktop Entry]\nExec=\"/a b/mend\"\n"),
+            Some("\"/a b/mend\"".to_string())
+        );
+        assert_eq!(command("[Desktop Entry]\nTerminal=false\n"), None);
+        assert_eq!(unquote("\"/opt/mend\""), "/opt/mend");
+        assert_eq!(unquote("\"/a b/100%%/mend\""), "/a b/100%/mend");
+        assert_eq!(unquote("\"/100%/mend\""), "/100%/mend");
+        assert_eq!(unquote("/plain"), "/plain");
+        assert_eq!(unquote("\"/a\\\\b\""), "/a\\b");
     }
 }
