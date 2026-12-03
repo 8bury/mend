@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mend-dark.gif">
+    <img src="docs/assets/mend-light.gif" alt="mend fixing the typo &quot;mnd&quot; into &quot;mend&quot;" width="800">
+  </picture>
+</p>
+
 mend is a local-only english spelling and grammar checker for all platforms.
 
 this project was born of my own needs:
