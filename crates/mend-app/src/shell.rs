@@ -658,6 +658,7 @@ mod gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controller::ERROR_CARD_MS;
 
     fn quiet() -> (Shell, Receiver<Effect>) {
         let (press, inbox) = channel::<Event>();
