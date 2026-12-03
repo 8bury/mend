@@ -324,6 +324,23 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("I got home late.");
+        allows("We walked home.");
+        allows("The home page is down.");
+        allows("Navigate to Home.");
+        allows("The plan is very close to home.");
+        allows("The path to the home directory.");
+        allows("I am heading home.");
+        allows("She sent it to her home address.");
+        allows("There is no place like home.");
+        allows("Take me home.");
+        allows("Let us go home.");
+        allows("Welcome home.");
+        assert_eq!(fixes("I need to go to home."), ["I need to go home."]);
+    }
+
+    #[test]
     fn drops_the_preposition_after_common_verbs() {
         assert_eq!(
             fixes("I walk to home every day."),

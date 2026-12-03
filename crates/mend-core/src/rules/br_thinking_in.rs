@@ -195,6 +195,25 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("thinking in the shower");
+        allows("thinking in terms of cost");
+        allows("i keep thinking it is fine");
+        allows("let me think in silence");
+        allows("thinking in circles");
+        allows("i was thinking in bed");
+        allows("he thinks in pictures");
+        allows("thinking in layers");
+        allows("thinking in advance");
+        allows("i am thinking in portuguese");
+        allows("thinking about switching jobs");
+        assert_eq!(
+            fixes("i am thinking in switching jobs"),
+            ["i am thinking about switching jobs"]
+        );
+    }
+
+    #[test]
     fn an_all_caps_in_keeps_its_case() {
         assert_eq!(
             fixes("I AM THINKING IN SWITCHING CAREERS"),

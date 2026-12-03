@@ -552,6 +552,23 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("I was tired yesterday.");
+        allows("I have been here since 2019.");
+        allows("I was there when it happened.");
+        allows("It was fun.");
+        allows("Since then, I have moved on.");
+        allows("We were late because it rained.");
+        allows("Since I was a kid, I have loved it.");
+        allows("He was born in 2019.");
+        allows("It was a long time since we talked.");
+        allows("I was not ready since it was late.");
+        allows("It was the first time I had been there since 2019.");
+        allows("I was a teacher for ten years.");
+        allows("It was only then that I understood.");
+    }
+
+    #[test]
     fn moves_a_frequency_or_negation_adverb_before_been() {
         assert_eq!(
             fixes("I was always a big fan since the first album."),

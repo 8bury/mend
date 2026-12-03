@@ -286,6 +286,27 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("I spent so much time on this.");
+        allows("We had so much fun.");
+        allows("There is too much traffic today.");
+        allows("So many people came.");
+        allows("How many hours did it take?");
+        allows("How much does it cost?");
+        allows("Much appreciated.");
+        allows("This one is so much better.");
+        allows("Much of it was lost.");
+        allows("How much is left?");
+        allows("Too many questions.");
+        allows("Many thanks.");
+        allows("Much as I love it, it is slow.");
+        allows("So much attention for one bug.");
+        allows("How much water do you need?");
+        assert_eq!(fixes("so much people"), ["so many people"]);
+        assert_eq!(fixes("too many money"), ["too much money"]);
+    }
+
+    #[test]
     fn an_uncountable_modifying_a_plural_keeps_many() {
         allows("many work hours");
         allows("many research papers");

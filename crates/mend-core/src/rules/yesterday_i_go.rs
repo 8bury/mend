@@ -252,6 +252,24 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("Yesterday I went to the gym.");
+        allows("Last week I saw the bug.");
+        allows("Yesterday it rained all day.");
+        allows("Last week the team shipped it.");
+        allows("Yesterday, my friend and I went out.");
+        allows("The last week was busy.");
+        allows("Last night's game was great.");
+        allows("Yesterday I am tired.");
+        allows("Last year I worked at Google.");
+        allows("Yesterday I was thinking in changing jobs.");
+        assert_eq!(
+            fixes("Yesterday I go to the gym."),
+            ["Yesterday I went to the gym."]
+        );
+    }
+
+    #[test]
     fn writes_the_past_tense_in_lowercase() {
         assert_eq!(
             fixes("Yesterday I Go to the store."),
