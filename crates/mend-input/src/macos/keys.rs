@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -13,15 +14,26 @@ const COMBINED_SESSION_STATE: u32 = 0;
 
 const COMMAND_FLAG: u64 = 1 << 20;
 
-pub(crate) const SELECT_ALL: u16 = 0;
-pub(crate) const COPY: u16 = 8;
-pub(crate) const PASTE: u16 = 9;
+pub(crate) const SELECT_ALL: char = 'a';
+pub(crate) const COPY: char = 'c';
+pub(crate) const PASTE: char = 'v';
 
 const COMMAND_KEY_CODE: u16 = 55;
 const MODIFIER_KEY_CODES: [u16; 8] = [54, 55, 56, 58, 59, 60, 61, 62];
 
+const KEY_ACTION_DISPLAY: u16 = 3;
+const NO_DEAD_KEYS: isize = 0;
+const NO_MODIFIER_STATE: u32 = 0;
+const COMMAND_MODIFIER_STATE: u32 = 1;
+const KEY_CODE_LIMIT: u16 = 128;
+
+const ANSI_KEY_CODES: [(char, u16); 3] = [('a', 0), ('c', 8), ('v', 9)];
+
+type CfTypeRef = *const c_void;
+
 const REMOTE_GAP: Duration = Duration::from_millis(15);
 const LOCAL_GAP: Duration = Duration::from_millis(3);
+const LAYOUT_QUERY_LIMIT: Duration = Duration::from_millis(250);
 
 const REMOTE_CONTROL_CLIENTS: &[&str] = &[
     "com.microsoft.rdc.macos",
@@ -65,9 +77,31 @@ unsafe extern "C" {
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
 }
 
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn TISCopyCurrentKeyboardLayoutInputSource() -> CfTypeRef;
+    fn TISCopyCurrentASCIICapableKeyboardLayoutInputSource() -> CfTypeRef;
+    fn TISGetInputSourceProperty(source: CfTypeRef, key: CfTypeRef) -> CfTypeRef;
+    static kTISPropertyUnicodeKeyLayoutData: CfTypeRef;
+    fn UCKeyTranslate(
+        layout: *const u8,
+        key_code: u16,
+        key_action: u16,
+        modifier_state: u32,
+        keyboard_type: u32,
+        options: isize,
+        dead_key_state: *mut u32,
+        max_length: isize,
+        actual_length: *mut isize,
+        output: *mut u16,
+    ) -> i32;
+    fn LMGetKbdType() -> u8;
+}
+
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     static kCFBooleanTrue: *const c_void;
+    fn CFDataGetBytePtr(data: CfTypeRef) -> *const u8;
     fn CFDictionaryCreate(
         allocator: *const c_void,
         keys: *const *const c_void,
@@ -77,6 +111,17 @@ unsafe extern "C" {
         value_callbacks: *const c_void,
     ) -> *mut c_void;
     fn CFRelease(value: *const c_void);
+}
+
+#[link(name = "System")]
+unsafe extern "C" {
+    fn dispatch_get_main_queue() -> *mut c_void;
+    fn dispatch_async_f(
+        queue: *mut c_void,
+        context: *mut c_void,
+        work: unsafe extern "C" fn(*mut c_void),
+    );
+    fn pthread_main_np() -> i32;
 }
 
 pub(crate) fn trusted() -> bool {
@@ -106,7 +151,9 @@ pub(crate) fn prompt_for_trust() {
     }
 }
 
-pub(crate) fn post_command(key: u16, gap: Duration) -> Result<(), Error> {
+pub(crate) fn post_command(character: char, gap: Duration) -> Result<(), Error> {
+    let key = shortcut_key_code(character)
+        .ok_or_else(|| Error::Failed("the keyboard has no key for this shortcut".into()))?;
     let events = command_specs(key)
         .into_iter()
         .map(KeyboardEvent::new)
@@ -118,6 +165,135 @@ pub(crate) fn post_command(key: u16, gap: Duration) -> Result<(), Error> {
         event.post();
     }
     Ok(())
+}
+
+fn shortcut_key_code(character: char) -> Option<u16> {
+    let answer = if unsafe { pthread_main_np() } != 0 {
+        Some(lookup_key_code(character))
+    } else {
+        on_main_queue(character)
+    };
+    answer_key_code(answer, character)
+}
+
+fn answer_key_code(answer: Option<Option<u16>>, character: char) -> Option<u16> {
+    answer.flatten().or_else(|| ansi_key_code(character))
+}
+
+struct LayoutQuery {
+    character: char,
+    reply: mpsc::Sender<Option<u16>>,
+}
+
+fn on_main_queue(character: char) -> Option<Option<u16>> {
+    let (reply, answers) = mpsc::channel();
+    let query = Box::into_raw(Box::new(LayoutQuery { character, reply }));
+    unsafe { dispatch_async_f(dispatch_get_main_queue(), query.cast(), answer_layout_query) };
+    answers.recv_timeout(LAYOUT_QUERY_LIMIT).ok()
+}
+
+unsafe extern "C" fn answer_layout_query(context: *mut c_void) {
+    let query = unsafe { Box::from_raw(context.cast::<LayoutQuery>()) };
+    let _ = query.reply.send(lookup_key_code(query.character));
+}
+
+fn lookup_key_code(character: char) -> Option<u16> {
+    let source = layout_source()?;
+    let layout = layout_bytes(&source)?;
+    resolved_key_code(
+        |key_code| translated(layout, key_code, COMMAND_MODIFIER_STATE),
+        |key_code| translated(layout, key_code, NO_MODIFIER_STATE),
+        character,
+    )
+    .or_else(|| ascii_capable_key_code(character))
+}
+
+fn resolved_key_code(
+    command: impl Fn(u16) -> Option<String>,
+    plain: impl Fn(u16) -> Option<String>,
+    character: char,
+) -> Option<u16> {
+    typed_key_code(&command, character).or_else(|| typed_key_code(&plain, character))
+}
+
+fn typed_key_code(translate: impl Fn(u16) -> Option<String>, character: char) -> Option<u16> {
+    let mut buffer = [0_u8; 4];
+    let target = character.encode_utf8(&mut buffer).to_ascii_lowercase();
+    (0..KEY_CODE_LIMIT).find(|&key_code| {
+        translate(key_code).is_some_and(|translated| translated.eq_ignore_ascii_case(&target))
+    })
+}
+
+fn ansi_key_code(character: char) -> Option<u16> {
+    ANSI_KEY_CODES
+        .iter()
+        .find(|(letter, _)| letter.eq_ignore_ascii_case(&character))
+        .map(|&(_, key_code)| key_code)
+}
+
+struct LayoutSource(CfTypeRef);
+
+impl Drop for LayoutSource {
+    fn drop(&mut self) {
+        unsafe { CFRelease(self.0) }
+    }
+}
+
+fn layout_source() -> Option<LayoutSource> {
+    let current = unsafe { TISCopyCurrentKeyboardLayoutInputSource() };
+    (!current.is_null())
+        .then_some(LayoutSource(current))
+        .or_else(ascii_capable_source)
+}
+
+fn ascii_capable_source() -> Option<LayoutSource> {
+    let source = unsafe { TISCopyCurrentASCIICapableKeyboardLayoutInputSource() };
+    (!source.is_null()).then_some(LayoutSource(source))
+}
+
+fn layout_bytes(source: &LayoutSource) -> Option<*const u8> {
+    let data = unsafe { TISGetInputSourceProperty(source.0, kTISPropertyUnicodeKeyLayoutData) };
+    if data.is_null() {
+        return None;
+    }
+    let bytes = unsafe { CFDataGetBytePtr(data) };
+    (!bytes.is_null()).then_some(bytes)
+}
+
+fn ascii_capable_key_code(character: char) -> Option<u16> {
+    if !character.is_ascii_alphabetic() {
+        return None;
+    }
+    let source = ascii_capable_source()?;
+    let layout = layout_bytes(&source)?;
+    typed_key_code(
+        |key_code| translated(layout, key_code, NO_MODIFIER_STATE),
+        character,
+    )
+}
+
+fn translated(layout: *const u8, key_code: u16, modifier_state: u32) -> Option<String> {
+    let mut dead_key_state = 0;
+    let mut output = [0_u16; 4];
+    let mut length = 0;
+    let status = unsafe {
+        UCKeyTranslate(
+            layout,
+            key_code,
+            KEY_ACTION_DISPLAY,
+            modifier_state,
+            LMGetKbdType().into(),
+            NO_DEAD_KEYS,
+            &mut dead_key_state,
+            output.len() as isize,
+            &mut length,
+            output.as_mut_ptr(),
+        )
+    };
+    if status != 0 || length <= 0 {
+        return None;
+    }
+    String::from_utf16(&output[..length as usize]).ok()
 }
 
 pub(crate) fn shortcut_gap(app: Option<&str>) -> Duration {
@@ -188,16 +364,43 @@ impl Drop for KeyboardEvent {
 mod tests {
     use super::*;
 
+    const SHORTCUTS: [char; 3] = [SELECT_ALL, COPY, PASTE];
+
+    fn ansi_keys() -> Vec<(char, u16)> {
+        SHORTCUTS
+            .into_iter()
+            .map(|character| {
+                (
+                    character,
+                    ansi_key_code(character).expect("every shortcut has an ANSI key"),
+                )
+            })
+            .collect()
+    }
+
+    fn layout_of(pairs: &[(u16, &str)]) -> impl Fn(u16) -> Option<String> {
+        let pairs = pairs
+            .iter()
+            .map(|(key_code, letter)| (*key_code, (*letter).to_owned()))
+            .collect::<Vec<_>>();
+        move |key_code| {
+            pairs
+                .iter()
+                .find(|(code, _)| *code == key_code)
+                .map(|(_, letter)| letter.clone())
+        }
+    }
+
     #[test]
     fn a_command_chord_holds_command_across_the_letter() {
-        let specs = command_specs(PASTE);
+        let specs = command_specs(ansi_key_code(PASTE).unwrap());
 
         assert_eq!(
             specs,
             [
                 (COMMAND_KEY_CODE, true, COMMAND_FLAG),
-                (PASTE, true, COMMAND_FLAG),
-                (PASTE, false, COMMAND_FLAG),
+                (9, true, COMMAND_FLAG),
+                (9, false, COMMAND_FLAG),
                 (COMMAND_KEY_CODE, false, 0),
             ]
         );
@@ -205,7 +408,7 @@ mod tests {
 
     #[test]
     fn every_command_chord_starts_and_ends_with_command() {
-        for key in [SELECT_ALL, COPY, PASTE] {
+        for (character, key) in ansi_keys() {
             let specs = command_specs(key);
             assert_eq!(specs[0].0, COMMAND_KEY_CODE);
             assert!(specs[0].1);
@@ -215,17 +418,17 @@ mod tests {
             assert_eq!(
                 specs.iter().filter(|(_, down, _)| *down).count(),
                 2,
-                "{key}"
+                "{character}"
             );
         }
     }
 
     #[test]
     fn the_letter_presses_carry_the_command_flag() {
-        for key in [SELECT_ALL, COPY, PASTE] {
+        for (character, key) in ansi_keys() {
             for (code, _, flags) in command_specs(key) {
                 if code != COMMAND_KEY_CODE {
-                    assert_eq!(flags, COMMAND_FLAG, "{key}");
+                    assert_eq!(flags, COMMAND_FLAG, "{character}");
                 }
             }
         }
@@ -234,9 +437,80 @@ mod tests {
     #[test]
     fn the_command_key_is_reported_as_a_modifier() {
         assert!(MODIFIER_KEY_CODES.contains(&COMMAND_KEY_CODE));
-        for key in [SELECT_ALL, COPY, PASTE] {
-            assert!(!MODIFIER_KEY_CODES.contains(&key), "{key}");
+        for (character, key) in ansi_keys() {
+            assert!(!MODIFIER_KEY_CODES.contains(&key), "{character}");
         }
+    }
+
+    #[test]
+    fn a_shortcut_follows_the_letter_where_the_layout_puts_it() {
+        let dvorak = layout_of(&[(47, "v"), (0, "a"), (8, "c")]);
+
+        assert_eq!(typed_key_code(&dvorak, PASTE), Some(47));
+        assert_eq!(typed_key_code(&dvorak, SELECT_ALL), Some(0));
+        assert_eq!(typed_key_code(&dvorak, COPY), Some(8));
+    }
+
+    #[test]
+    fn a_shortcut_prefers_the_layout_that_switches_under_command() {
+        let plain = layout_of(&[(47, "v")]);
+        let command = layout_of(&[(9, "v")]);
+
+        assert_eq!(resolved_key_code(&command, &plain, PASTE), Some(9));
+        assert_eq!(
+            resolved_key_code(layout_of(&[]), &plain, PASTE),
+            Some(47),
+            "a layout without a command layer falls back to the plain one"
+        );
+    }
+
+    #[test]
+    fn the_first_key_typing_the_letter_wins() {
+        let presses = layout_of(&[(19, "q"), (47, "v"), (54, "v")]);
+
+        assert_eq!(typed_key_code(&presses, PASTE), Some(47));
+    }
+
+    #[test]
+    fn a_letter_the_layout_does_not_type_is_absent() {
+        assert_eq!(typed_key_code(layout_of(&[]), PASTE), None);
+        assert_eq!(typed_key_code(layout_of(&[(9, "k")]), PASTE), None);
+    }
+
+    #[test]
+    fn ansi_key_codes_are_the_fallback_of_last_resort() {
+        assert_eq!(
+            ANSI_KEY_CODES,
+            [('a', 0), ('c', 8), ('v', 9)],
+            "the key codes every Mac layout keeps for a, c and v"
+        );
+        assert_eq!(ansi_key_code('A'), Some(0));
+        assert_eq!(ansi_key_code('x'), None);
+    }
+
+    #[test]
+    fn a_main_queue_answer_is_used_as_it_comes() {
+        assert_eq!(answer_key_code(Some(Some(47)), PASTE), Some(47));
+        assert_eq!(answer_key_code(Some(Some(0)), SELECT_ALL), Some(0));
+    }
+
+    #[test]
+    fn an_answer_that_never_arrives_leaves_the_ansi_key_code() {
+        assert_eq!(
+            answer_key_code(None, PASTE),
+            Some(9),
+            "a main queue that does not answer within the limit still pastes"
+        );
+        assert_eq!(
+            answer_key_code(Some(None), COPY),
+            Some(8),
+            "a layout without the letter still copies"
+        );
+        assert_eq!(
+            answer_key_code(None, 'x'),
+            None,
+            "a shortcut without an ANSI key code has no fallback"
+        );
     }
 
     #[test]
@@ -295,7 +569,11 @@ mod tests {
     #[test]
     fn an_unnamed_app_gets_the_slow_pace() {
         assert_eq!(shortcut_gap(None), REMOTE_GAP);
-        assert_eq!(shortcut_gap(Some("")), LOCAL_GAP, "an empty name is not remote");
+        assert_eq!(
+            shortcut_gap(Some("")),
+            LOCAL_GAP,
+            "an empty name is not remote"
+        );
     }
 
     #[test]
