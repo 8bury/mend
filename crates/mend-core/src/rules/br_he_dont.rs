@@ -50,6 +50,20 @@ fn blocked_before(tokens: &[Token], source: &[char], index: usize) -> bool {
     BLOCKERS.contains(&text(&tokens[previous], source).as_str())
 }
 
+fn subject_before(tokens: &[Token], source: &[char], negation: usize) -> Option<usize> {
+    let mut cursor = negation;
+    loop {
+        let previous = previous_word(tokens, cursor)?;
+        if SUBJECTS.contains(&text(&tokens[previous], source).as_str()) {
+            return Some(previous);
+        }
+        if !tokens[previous].kind.is_adverb() {
+            return None;
+        }
+        cursor = previous;
+    }
+}
+
 impl Linter for HeDont {
     fn lint(&mut self, document: &Document) -> Vec<Lint> {
         let source = document.get_source();
@@ -62,22 +76,22 @@ impl Linter for HeDont {
                 if !NEGATIONS.contains(&text(&sentence[index], source).as_str()) {
                     continue;
                 }
-                let Some(subject) = previous_word(sentence, index) else {
+                let Some(subject) = subject_before(sentence, source, index) else {
                     continue;
                 };
-                if !SUBJECTS.contains(&text(&sentence[subject], source).as_str()) {
-                    continue;
-                }
                 if blocked_before(sentence, source, subject) {
                     continue;
                 }
                 let subject_text = sentence[subject].get_str(source);
                 let contraction = in_cases_of(sentence[index].get_ch(source), "doesn't");
+                let kept: String = source[sentence[subject].span.start..sentence[index].span.start]
+                    .iter()
+                    .collect();
                 lints.push(Lint {
                     span: Span::new(sentence[subject].span.start, sentence[index].span.end),
                     lint_kind: LintKind::Grammar,
                     suggestions: vec![Suggestion::ReplaceWith(
-                        format!("{subject_text} {contraction}").chars().collect(),
+                        format!("{kept}{contraction}").chars().collect(),
                     )],
                     message: format!("`{subject_text}` takes `doesn't`, not `don't`."),
                     ..Default::default()
@@ -134,6 +148,14 @@ mod tests {
         allows("let he dont");
         allows("to make it dont break");
         allows("does he dont");
+    }
+
+    #[test]
+    fn an_adverb_between_the_subject_and_dont_is_fine() {
+        assert_eq!(fixes("he really dont care"), ["he really doesn't care"]);
+        assert_eq!(fixes("she just dont get it"), ["she just doesn't get it"]);
+        assert_eq!(fixes("it still dont work"), ["it still doesn't work"]);
+        assert_eq!(fixes("He Really Dont Care"), ["He Really Doesn't Care"]);
     }
 
     #[test]

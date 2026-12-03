@@ -198,7 +198,7 @@ const QUESTION_WORDS: WordSet = &["question", "questions"];
 const QUESTION_HEADS: WordSet = &[
     "list", "lists", "mark", "marks", "bank", "banks", "set", "sets",
 ];
-const QUESTION_ARTICLES: WordSet = &["a", "an"];
+const ARTICLES: WordSet = &["a", "an"];
 const SCREEN_NOUNS: WordSet = &[
     "movie", "movies", "film", "films", "series", "show", "shows", "match", "matches", "game",
     "games", "tv", "news",
@@ -339,7 +339,7 @@ pub fn rules() -> Vec<(&'static str, Phrase)> {
                     ("making", &["asking"]),
                 ],
                 before: &[],
-                after: &[&[QUESTION_ARTICLES, QUESTION_WORDS], &[QUESTION_WORDS]],
+                after: &[&[ARTICLES, QUESTION_WORDS], &[QUESTION_WORDS]],
                 unless_next: QUESTION_HEADS,
                 only_next: &[],
             },
@@ -405,7 +405,10 @@ pub fn rules() -> Vec<(&'static str, Phrase)> {
                 kind: LintKind::Usage,
                 words: &[("since", &["for"])],
                 before: &[],
-                after: &[&[QUANTITIES, TIME_UNITS]],
+                after: &[
+                    &[QUANTITIES, TIME_UNITS],
+                    &[ARTICLES, QUANTITIES, TIME_UNITS],
+                ],
                 unless_next: &["ago"],
                 only_next: &[],
             },
@@ -686,6 +689,14 @@ mod tests {
         assert_eq!(
             fixes("BrSinceYears", "It has been slow since 4 days."),
             ["It has been slow for 4 days."]
+        );
+        assert_eq!(
+            fixes("BrSinceYears", "I live here since a few years."),
+            ["I live here for a few years."]
+        );
+        assert_eq!(
+            fixes("BrSinceYears", "She has been away since a couple months."),
+            ["She has been away for a couple months."]
         );
         allows("BrSinceYears", "I work here since 2021.");
         allows("BrSinceYears", "I work here for 3 years.");

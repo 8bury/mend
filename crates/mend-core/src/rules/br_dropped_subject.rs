@@ -4,7 +4,36 @@ use harper_core::{Document, Punctuation, Token, TokenKind, TokenStringExt};
 pub struct DroppedSubject;
 
 const FOLLOWERS: &[&str] = &[
-    "not", "so", "too", "very", "really", "kinda", "pretty", "that",
+    "not",
+    "so",
+    "too",
+    "very",
+    "really",
+    "kinda",
+    "pretty",
+    "just",
+    "already",
+    "still",
+    "always",
+    "never",
+    "only",
+    "such",
+    "gonna",
+    "probably",
+    "definitely",
+    "actually",
+    "honestly",
+    "literally",
+    "also",
+    "even",
+    "both",
+    "quite",
+    "totally",
+    "absolutely",
+    "much",
+    "more",
+    "less",
+    "way",
 ];
 const NEGATIONS: &[&str] = &["don't", "dont", "doesn't", "doesnt", "didn't", "didnt"];
 const PRONOUNS: &[&str] = &["i", "you", "he", "she", "it", "we", "they"];
@@ -91,7 +120,10 @@ enum ClauseStart {
 }
 
 fn text(token: &Token, source: &[char]) -> String {
-    token.get_str(source).to_lowercase()
+    token
+        .get_str(source)
+        .to_lowercase()
+        .replace('\u{2019}', "'")
 }
 
 fn next_word(tokens: &[Token], index: usize) -> Option<usize> {

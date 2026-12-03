@@ -1,4 +1,4 @@
-expr compounds [age, era, economy, revolution, boom, bubble, industry, sector, infrastructure, backbone, protocol, protocols, culture, generation, company, companies, giant, giants, provider, providers, service, services, market, markets, connection, speed, traffic, access, history, edition]
+expr compounds [of, cafe, cafes, forum, forums, browser, browsers, age, era, economy, revolution, boom, bubble, industry, sector, infrastructure, backbone, protocol, protocols, culture, generation, company, companies, giant, giants, provider, providers, service, services, market, markets, connection, speed, traffic, access, history, edition]
 expr takesin [interest, interests, interested, invest, invests, invested, investing, investment, investments, growth, grow, grows, grew, change, changes, trust, trusts, faith, belief, believe, believes, believed, rise, increase, increases, decline, drop, boom, revolution, role, roles, part, participation, involved, expert, experts, pioneer, pioneers, advance, advances, trend, trends, innovation, innovations, shift, shifts, gap, gaps, hole, holes, flaw, flaws, bug, bugs, presence]
 
 expr main [<(!@takesin in the internet[., ?, ,]), in>, <(!@takesin in the internet !@compounds), in>]
@@ -28,4 +28,7 @@ allows "Trust in the internet is falling."
 allows "He played a big role in the internet revolution."
 allows "Read it on the Internet."
 allows "Prices in the internet market keep rising."
+allows "She works in the internet of things team."
+allows "We met in the internet cafe downtown."
+allows "He is active in the internet forum every day."
 allows "Speeds in the internet backbone doubled."

@@ -78,3 +78,48 @@ input = "The people is happy."
 expected = "The people is happy."
 brazilian = false
 note = "the same line is left alone with the pack off"
+
+[[case]]
+input = "it doesn’t knows how"
+expected = "it doesn’t know how"
+note = "a curly apostrophe still marks the negated do"
+
+[[case]]
+input = "they didn’t likes it"
+expected = "they didn’t like it"
+note = "a curly apostrophe in a past negated do"
+
+[[case]]
+input = "we don’t focus in the roadmap"
+expected = "we don’t focus on the roadmap"
+note = "focus in behind a curly apostrophe"
+
+[[case]]
+input = "he really dont care"
+expected = "he really doesn't care"
+note = "an adverb between the subject and dont"
+
+[[case]]
+input = "i asked how old is she"
+expected = "i asked how old she is"
+note = "asked is a reporting verb too"
+
+[[case]]
+input = "in the weekends i rest"
+expected = "on the weekends i rest"
+note = "in the weekends is the same mistake as in the weekend"
+
+[[case]]
+input = "is just a bug in the parser"
+expected = "it's just a bug in the parser"
+note = "an adverb right after a dropped subject"
+
+[[case]]
+input = "I live here since a few years."
+expected = "I live here for a few years."
+note = "since takes an article with few or couple"
+
+[[case]]
+input = "She works in the internet of things team."
+expected = "She works in the internet of things team."
+note = "the internet of things is a compound, not a place"

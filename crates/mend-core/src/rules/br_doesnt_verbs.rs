@@ -8,7 +8,10 @@ const NEGATIONS: &[&str] = &["doesn't", "doesnt", "didn't", "didnt", "don't", "d
 const AUXILIARIES: &[&str] = &["does", "did", "do"];
 
 fn text(token: &Token, source: &[char]) -> String {
-    token.get_str(source).to_lowercase()
+    token
+        .get_str(source)
+        .to_lowercase()
+        .replace('\u{2019}', "'")
 }
 
 fn next_word(tokens: &[Token], index: usize) -> Option<usize> {
@@ -234,6 +237,26 @@ mod tests {
         assert_eq!(
             messages("it doesn't knows how"),
             ["after `doesn't`, use the base verb `know`."]
+        );
+    }
+
+    #[test]
+    fn a_curly_apostrophe_counts_too() {
+        assert_eq!(
+            fixes("it doesn\u{2019}t knows how"),
+            ["it doesn\u{2019}t know how"]
+        );
+        assert_eq!(
+            fixes("they didn\u{2019}t likes it"),
+            ["they didn\u{2019}t like it"]
+        );
+        assert_eq!(
+            fixes("he doesn\u{2019}t has time"),
+            ["he doesn\u{2019}t have time"]
+        );
+        assert_eq!(
+            messages("she doesn\u{2019}t wants to go"),
+            ["after `doesn't`, use the base verb `want`."]
         );
     }
 

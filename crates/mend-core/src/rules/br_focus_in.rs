@@ -83,7 +83,10 @@ const COPULAS: &[&str] = &[
 ];
 
 fn text(token: &Token, source: &[char]) -> String {
-    token.get_str(source).to_lowercase()
+    token
+        .get_str(source)
+        .to_lowercase()
+        .replace('\u{2019}', "'")
 }
 
 fn previous_word(tokens: &[Token], index: usize) -> Option<usize> {
@@ -220,6 +223,18 @@ mod tests {
         assert_eq!(
             fixes("WE MUST FOCUS IN THE ROADMAP"),
             ["WE MUST FOCUS ON THE ROADMAP"]
+        );
+    }
+
+    #[test]
+    fn a_curly_apostrophe_counts_too() {
+        assert_eq!(
+            fixes("we don\u{2019}t focus in the roadmap"),
+            ["we don\u{2019}t focus on the roadmap"]
+        );
+        assert_eq!(
+            fixes("they didn\u{2019}t focus in the roadmap"),
+            ["they didn\u{2019}t focus on the roadmap"]
         );
     }
 
