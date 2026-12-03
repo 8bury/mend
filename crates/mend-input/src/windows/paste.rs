@@ -61,6 +61,10 @@ impl ClipboardJob for Job {
         let written = clipboard::sequence();
         keys::chord(keys::PASTE, self.plan.shifted)?;
         let Some(original) = original else {
+            warn(Error::Failed(
+                "the clipboard could not be saved before the paste, so it now holds the replacement text"
+                    .into(),
+            ));
             return Ok(());
         };
         thread::sleep(CLIPBOARD_RESTORE_DELAY);

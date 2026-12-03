@@ -100,36 +100,20 @@ pub(crate) fn text() -> Result<Option<String>, Error> {
 
 pub(crate) fn clear() -> Result<(), Error> {
     let _clipboard = Open::new()?;
-    if unsafe { EmptyClipboard() } == 0 {
-        return Err(Error::Failed(
-            "could not clear the Windows clipboard".into(),
-        ));
-    }
-    Ok(())
+    empty()
 }
 
 pub(crate) fn set_text(text: &str) -> Result<(), Error> {
-    let wide = text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let bytes = wide
-        .iter()
-        .flat_map(|unit| unit.to_le_bytes())
-        .collect::<Vec<u8>>();
+    let memory = Memory::new(&utf16_bytes(text))?;
     let _clipboard = Open::new()?;
-    if unsafe { EmptyClipboard() } == 0 {
-        return Err(Error::Failed(
-            "could not clear the Windows clipboard".into(),
-        ));
-    }
-    put(u32::from(CF_UNICODETEXT), &bytes)
+    empty()?;
+    memory.install(u32::from(CF_UNICODETEXT))
 }
 
 pub(crate) fn restore(snapshot: &Snapshot) -> Result<(), Error> {
     let _clipboard = Open::new()?;
-    if unsafe { EmptyClipboard() } == 0 {
-        return Err(Error::Failed(
-            "could not clear the Windows clipboard".into(),
-        ));
-    }
+    empty()?;
+    let mut problem: Option<Error> = None;
     for flavor in &snapshot.formats {
         let format = match &flavor.name {
             Some(name) => register(name),
@@ -138,9 +122,12 @@ pub(crate) fn restore(snapshot: &Snapshot) -> Result<(), Error> {
         if format == 0 {
             continue;
         }
-        put(format, &flavor.data)?;
+        let written = Memory::new(&flavor.data).and_then(|memory| memory.install(format));
+        if problem.is_none() {
+            problem = written.err();
+        }
     }
-    Ok(())
+    problem.map_or(Ok(()), Err)
 }
 
 pub(crate) fn sequence() -> u32 {
@@ -165,34 +152,59 @@ fn read(format: u32) -> Option<Vec<u8>> {
     Some(data)
 }
 
-fn put(format: u32, data: &[u8]) -> Result<(), Error> {
-    let memory = allocate(data)?;
-    if unsafe { SetClipboardData(format, memory) }.is_null() {
-        unsafe { GlobalFree(memory) };
+fn empty() -> Result<(), Error> {
+    if unsafe { EmptyClipboard() } == 0 {
         return Err(Error::Failed(
-            "could not write a format to the Windows clipboard".into(),
+            "could not clear the Windows clipboard".into(),
         ));
     }
     Ok(())
 }
 
-fn allocate(data: &[u8]) -> Result<HGLOBAL, Error> {
-    let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, data.len().max(1)) };
-    if memory.is_null() {
-        return Err(Error::Failed(
-            "could not allocate memory for the Windows clipboard".into(),
-        ));
+fn utf16_bytes(text: &str) -> Vec<u8> {
+    text.encode_utf16()
+        .chain([0])
+        .flat_map(|unit| unit.to_le_bytes())
+        .collect()
+}
+
+struct Memory(HGLOBAL);
+
+impl Memory {
+    fn new(data: &[u8]) -> Result<Self, Error> {
+        let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, data.len().max(1)) };
+        if memory.is_null() {
+            return Err(Error::Failed(
+                "could not allocate memory for the Windows clipboard".into(),
+            ));
+        }
+        let pointer = unsafe { GlobalLock(memory) };
+        if pointer.is_null() {
+            unsafe { GlobalFree(memory) };
+            return Err(Error::Failed(
+                "could not lock memory for the Windows clipboard".into(),
+            ));
+        }
+        unsafe { ptr::copy_nonoverlapping(data.as_ptr(), pointer.cast::<u8>(), data.len()) };
+        unsafe { GlobalUnlock(memory) };
+        Ok(Self(memory))
     }
-    let pointer = unsafe { GlobalLock(memory) };
-    if pointer.is_null() {
-        unsafe { GlobalFree(memory) };
-        return Err(Error::Failed(
-            "could not lock memory for the Windows clipboard".into(),
-        ));
+
+    fn install(self, format: u32) -> Result<(), Error> {
+        if unsafe { SetClipboardData(format, self.0) }.is_null() {
+            return Err(Error::Failed(
+                "could not write a format to the Windows clipboard".into(),
+            ));
+        }
+        std::mem::forget(self);
+        Ok(())
     }
-    unsafe { ptr::copy_nonoverlapping(data.as_ptr(), pointer.cast::<u8>(), data.len()) };
-    unsafe { GlobalUnlock(memory) };
-    Ok(memory)
+}
+
+impl Drop for Memory {
+    fn drop(&mut self) {
+        unsafe { GlobalFree(self.0) };
+    }
 }
 
 fn registered_name(format: u32) -> Option<String> {
@@ -242,6 +254,13 @@ mod tests {
     #[test]
     fn unpaired_utf16_units_do_not_panic() {
         assert_eq!(utf16(&[0x00, 0xd8]), "\u{fffd}");
+    }
+
+    #[test]
+    fn written_text_reads_back_unchanged() {
+        for text in ["teh cat", "ação", "print('hi')"] {
+            assert_eq!(utf16(&utf16_bytes(text)), text);
+        }
     }
 
     #[test]
