@@ -140,8 +140,7 @@ fn greet_once(path: &Path) -> bool {
     if path.exists() {
         return false;
     }
-    let _ = settings::save(path, &saved_settings());
-    true
+    settings::save(path, &saved_settings()).is_ok()
 }
 
 impl Default for HarperRules {
@@ -161,7 +160,9 @@ impl Rules for HarperRules {
         };
         user_words::add(&path, word).map_err(|error| error.to_string())?;
         let mut options = self.options.clone();
-        options.words = user_words::load(&path).unwrap_or_default();
+        if let Ok(words) = user_words::load(&path) {
+            options.words = words;
+        }
         self.rebuild(options);
         Ok(())
     }
@@ -345,6 +346,22 @@ mod tests {
             "the first launch leaves the settings file behind"
         );
         assert!(!greet_once(&path), "the greeting is a one-time thing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_first_launch_that_cannot_save_its_settings_does_not_greet_again() {
+        let dir =
+            std::env::temp_dir().join(format!("mend-first-launch-blocked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("creates the temp directory");
+        let blocker = dir.join("blocked");
+        std::fs::write(&blocker, "not a directory").expect("writes the blocker");
+        let path = blocker.join("settings.toml");
+        assert!(
+            !greet_once(&path),
+            "a greeting whose settings file cannot be written is not shown on every launch"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
