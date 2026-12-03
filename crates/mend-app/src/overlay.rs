@@ -88,7 +88,7 @@ pub fn hidden(card: &mut Card, _: &mut Tx) {
 }
 
 pub fn spec() -> ConfiguredOverlay<Card> {
-    OverlaySpec::new("mend-popup", (WIDTH, HEIGHT), view)
+    let overlay = OverlaySpec::new("mend-popup", (WIDTH, HEIGHT), view)
         .options(OverlayOptions {
             display: DisplayTarget::UnderPointer,
             follow_pointer: false,
@@ -105,10 +105,10 @@ pub fn spec() -> ConfiguredOverlay<Card> {
             prewarm: true,
             xwayland_input: false,
         })
-        .sizing(ContentSizing::FitHeight)
-        .release_gpu_when_hidden()
-        .on_key(key)
-        .on_availability(available)
+        .sizing(ContentSizing::FitHeight);
+    #[cfg(target_os = "windows")]
+    let overlay = overlay.release_gpu_when_hidden();
+    overlay.on_key(key).on_availability(available)
 }
 
 fn available(_card: &mut Card, availability: rune::Availability, _: &mut Tx) {
