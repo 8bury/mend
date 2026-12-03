@@ -170,6 +170,17 @@ pub(crate) fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
+#[cfg(test)]
+pub(crate) fn for_test(data: &[u8]) -> Snapshot {
+    Snapshot {
+        formats: vec![Flavor {
+            format: u32::from(CF_UNICODETEXT),
+            name: None,
+            data: data.to_vec(),
+        }],
+    }
+}
+
 fn read(format: u32) -> Option<Vec<u8>> {
     let handle: HANDLE = unsafe { GetClipboardData(format) };
     if handle.is_null() {

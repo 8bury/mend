@@ -1,9 +1,12 @@
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 
 use crate::Error;
 use crate::job::{CLIPBOARD_RESTORE_DELAY, ClipboardJob, put_back_after_paste, warn};
 use crate::terminal;
 use crate::windows::{clipboard, front, keys};
+
+static RESTORE: Mutex<Restores> = Mutex::new(Restores::new());
 
 pub(crate) struct Job {
     plan: terminal::Plan,
@@ -21,6 +24,10 @@ impl ClipboardJob for Job {
     type Snapshot = clipboard::Snapshot;
 
     fn begin(&mut self) -> Result<Option<Self::Snapshot>, Error> {
+        let current = clipboard::sequence();
+        if let Some(snapshot) = restores().adopt(|written| written == current) {
+            return Ok(Some(snapshot));
+        }
         Ok(clipboard::snapshot().ok())
     }
 
@@ -60,18 +67,137 @@ impl ClipboardJob for Job {
         clipboard::set_transient_text(text)?;
         let written = clipboard::sequence();
         keys::chord(keys::PASTE, self.plan.shifted)?;
-        let Some(original) = original else {
-            return Ok(());
-        };
-        thread::sleep(CLIPBOARD_RESTORE_DELAY);
-        let holds = Ok(clipboard::sequence() == written);
-        if let Some(problem) = put_back_after_paste(holds, || clipboard::restore(&original)) {
-            warn(problem);
-        }
+        let generation = restores().register(original, written);
+        thread::spawn(move || {
+            thread::sleep(CLIPBOARD_RESTORE_DELAY);
+            restore_after_paste(generation);
+        });
         Ok(())
     }
 
     fn restore(&mut self, snapshot: Self::Snapshot) -> Result<(), Error> {
         clipboard::restore(&snapshot)
+    }
+}
+
+fn restores() -> MutexGuard<'static, Restores> {
+    RESTORE.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn restore_after_paste(generation: u64) {
+    let Some((snapshot, written)) = restores().pending(generation) else {
+        return;
+    };
+    let holds = Ok(clipboard::sequence() == written);
+    if let Some(problem) = put_back_after_paste(holds, || clipboard::restore(&snapshot)) {
+        warn(problem);
+    }
+}
+
+struct Restores {
+    generation: u64,
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    snapshot: Option<clipboard::Snapshot>,
+    written: u32,
+}
+
+impl Restores {
+    const fn new() -> Self {
+        Self {
+            generation: 0,
+            pending: None,
+        }
+    }
+
+    fn register(&mut self, snapshot: Option<clipboard::Snapshot>, written: u32) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = Some(Pending { snapshot, written });
+        self.generation
+    }
+
+    fn adopt(&mut self, holds: impl FnOnce(u32) -> bool) -> Option<clipboard::Snapshot> {
+        self.generation = self.generation.wrapping_add(1);
+        let pending = self.pending.take()?;
+        if holds(pending.written) {
+            pending.snapshot
+        } else {
+            None
+        }
+    }
+
+    fn pending(&mut self, generation: u64) -> Option<(clipboard::Snapshot, u32)> {
+        if self.generation != generation {
+            return None;
+        }
+        let Pending { snapshot, written } = self.pending.take()?;
+        snapshot.map(|snapshot| (snapshot, written))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(text: &str) -> clipboard::Snapshot {
+        clipboard::for_test(text.as_bytes())
+    }
+
+    #[test]
+    fn a_restore_fires_once_and_keeps_the_mark_it_must_still_hold() {
+        let mut restores = Restores::new();
+        let generation = restores.register(Some(saved("original")), 11);
+
+        assert_eq!(restores.pending(generation), Some((saved("original"), 11)));
+        assert_eq!(restores.pending(generation), None);
+    }
+
+    #[test]
+    fn an_older_restore_leaves_the_newer_paste_alone() {
+        let mut restores = Restores::new();
+        let first = restores.register(Some(saved("original")), 11);
+        let second = restores.register(Some(saved("original")), 12);
+
+        assert_ne!(first, second);
+        assert_eq!(restores.pending(first), None);
+        assert_eq!(
+            restores.pending(second),
+            Some((saved("original"), 12)),
+            "the newer paste still restores"
+        );
+    }
+
+    #[test]
+    fn a_capture_during_a_pending_restore_keeps_the_earlier_original() {
+        let mut restores = Restores::new();
+        let generation = restores.register(Some(saved("original")), 11);
+
+        assert_eq!(
+            restores.adopt(|written| written == 11),
+            Some(saved("original"))
+        );
+        assert_eq!(
+            restores.pending(generation),
+            None,
+            "an adopted restore must not fire again"
+        );
+    }
+
+    #[test]
+    fn a_capture_after_someone_else_copied_takes_a_new_snapshot() {
+        let mut restores = Restores::new();
+        restores.register(Some(saved("original")), 11);
+
+        assert_eq!(restores.adopt(|written| written == 15), None);
+    }
+
+    #[test]
+    fn an_unreadable_clipboard_restores_nothing() {
+        let mut restores = Restores::new();
+        let generation = restores.register(None, 11);
+
+        assert_eq!(restores.pending(generation), None);
     }
 }
