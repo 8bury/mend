@@ -228,9 +228,6 @@ fn refresh_snapshot<J: ClipboardJob>(
     original: &str,
     snapshot: &mut Option<J::Snapshot>,
 ) {
-    if snapshot.is_none() {
-        return;
-    }
     let changed = match job.clipboard_text() {
         Ok(None) => true,
         Ok(Some(current)) => current != original,
@@ -787,6 +784,48 @@ mod tests {
         assert_eq!(fake.pasted_original, Some(String::new()));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_review_that_could_not_snapshot_still_puts_the_users_new_copy_back() {
+        let mut fake = Fake::new()
+            .copies(&[Some("teh cat"), Some("teh cat")])
+            .freshened(&[Some("copied while the review was open")]);
+        fake.snapshot = None;
+        let (text, snapshot) = capture_job(&mut fake, timing()).unwrap();
+        assert_eq!(text, "teh cat");
+        assert_eq!(snapshot, None, "the capture could not save the clipboard");
+        fake.clipboard = Some("copied while the review was open".to_owned());
+
+        let result = replace_job(&mut fake, "teh cat", "the cat", snapshot, timing());
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(fake.pasted, ["the cat"]);
+        assert_eq!(
+            fake.pasted_original,
+            Some("copied while the review was open".to_owned()),
+            "a copy made during the review is saved and comes back after the paste"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_review_that_could_not_snapshot_leaves_an_unchanged_clipboard_to_the_paste() {
+        let mut fake = Fake::new()
+            .copies(&[Some("teh cat"), Some("teh cat")])
+            .freshened(&[Some("the selected text")]);
+        fake.snapshot = None;
+        let (_, snapshot) = capture_job(&mut fake, timing()).unwrap();
+
+        let result = replace_job(&mut fake, "teh cat", "the cat", snapshot, timing());
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            fake.pasted_original, None,
+            "the clipboard still holds Mend's own copy of the selection, which must not come back"
+        );
+        assert_eq!(fake.fresh.len(), 1, "no snapshot is taken over it");
+    }
+
     #[test]
     fn a_selection_that_vanished_before_replace_changed() {
         let mut fake = Fake::new().copies(&[None]);
@@ -824,6 +863,7 @@ mod tests {
     #[test]
     fn a_job_without_a_snapshot_still_pastes() {
         let mut fake = Fake::new().copies(&[Some("teh cat")]);
+        fake.clipboard = Some("teh cat".to_owned());
 
         let result = replace_job(&mut fake, "teh cat", "the cat", None, timing());
 
