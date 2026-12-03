@@ -16,6 +16,7 @@ const DESKTOP_PATH: &str = "/org/freedesktop/portal/desktop";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const SESSION: &str = "org.freedesktop.portal.Session";
 
+const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 const KEYBOARD: u32 = 1;
 const PERSIST_UNTIL_REVOKED: u32 = 2;
@@ -100,8 +101,14 @@ fn unknown(error: &zbus::Error) -> bool {
     }
 }
 
+fn connect() -> zbus::Result<Connection> {
+    zbus::blocking::connection::Builder::session()?
+        .method_timeout(CALL_TIMEOUT)
+        .build()
+}
+
 pub(crate) fn offers(interface: &str) -> bool {
-    let Ok(connection) = Connection::session() else {
+    let Ok(connection) = connect() else {
         return false;
     };
     let property = (interface, "version");
@@ -128,7 +135,7 @@ pub(crate) struct PortalBus {
 
 impl PortalBus {
     pub(crate) fn open(interface: &'static str) -> Result<Option<Self>, Error> {
-        let Ok(connection) = Connection::session() else {
+        let Ok(connection) = connect() else {
             return Ok(None);
         };
         let Some(sender) = connection
@@ -296,13 +303,9 @@ impl PortalBus {
             },
             RESPONSE_TIMEOUT,
         )?;
-        results
-            .get("session_handle")
-            .and_then(|handle| <&str>::try_from(handle).ok())
-            .and_then(|handle| OwnedObjectPath::try_from(handle.to_owned()).ok())
-            .ok_or_else(|| {
-                Error::Failed(format!("the {} portal returned no session", self.interface))
-            })
+        session_handle(&results).ok_or_else(|| {
+            Error::Failed(format!("the {} portal returned no session", self.interface))
+        })
     }
 
     pub(crate) fn select_devices(
@@ -361,6 +364,14 @@ impl PortalBus {
     }
 }
 
+fn session_handle(results: &Results) -> Option<OwnedObjectPath> {
+    let handle = results.get("session_handle")?;
+    match <&str>::try_from(handle) {
+        Ok(handle) => OwnedObjectPath::try_from(handle.to_owned()).ok(),
+        Err(_) => OwnedObjectPath::try_from(handle.try_clone().ok()?).ok(),
+    }
+}
+
 fn answered_path(handle: Option<OwnedObjectPath>, guessed: String) -> String {
     match handle {
         Some(handle) => handle.as_str().to_owned(),
@@ -399,6 +410,34 @@ mod tests {
             "/org/freedesktop/portal/desktop/request/1_42/portal_chose_this"
         );
         assert_eq!(answered_path(None, guessed.clone()), guessed);
+    }
+
+    #[test]
+    fn a_session_handle_is_read_whether_it_is_a_string_or_a_path() {
+        use zbus::zvariant::{ObjectPath, Str};
+
+        let path = "/org/freedesktop/portal/desktop/session/1_42/mend1_1";
+        let as_string = HashMap::from([(
+            "session_handle".to_owned(),
+            OwnedValue::from(Str::from(path)),
+        )]);
+        assert_eq!(
+            session_handle(&as_string).map(|handle| handle.as_str().to_owned()),
+            Some(path.to_owned())
+        );
+
+        let as_path = HashMap::from([(
+            "session_handle".to_owned(),
+            OwnedValue::from(ObjectPath::try_from(path).unwrap()),
+        )]);
+        assert_eq!(
+            session_handle(&as_path).map(|handle| handle.as_str().to_owned()),
+            Some(path.to_owned())
+        );
+
+        assert_eq!(session_handle(&HashMap::new()), None);
+        let nonsense = HashMap::from([("session_handle".to_owned(), OwnedValue::from(7_u32))]);
+        assert_eq!(session_handle(&nonsense), None);
     }
 
     #[test]
