@@ -171,6 +171,7 @@ pub fn title_text(p: Paint, words: &str) -> El {
         .key("label")
         .font(p.k.ty.ui)
         .color(p.text())
+        .truncate()
         .a11y_hidden()
 }
 

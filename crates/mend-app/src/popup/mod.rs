@@ -158,6 +158,7 @@ fn chosen(rest: &str, issue: &Issue) -> Option<(String, usize)> {
             replacement.len(),
         )),
         _ if kept => Some((history::KEPT.to_string(), original.len())),
+        None if original.is_empty() => Some((history::KEPT.to_string(), 0)),
         Some(replacement) => Some((
             format!("{}:{replacement}", history::APPLIED),
             replacement.len(),
@@ -1158,6 +1159,77 @@ mod tests {
             choices[index].choice,
             format!("applied:{}", review.changes()[index].options[1])
         );
+    }
+
+    #[test]
+    fn a_selection_left_as_it_was_records_every_issue_as_kept() {
+        for text in [
+            SAMPLE,
+            SPELLING,
+            "Hello,world and welcome.",
+            "Hello , world and welcome.",
+            "Yesterday I go to the meetup and I talk with alot of devs.",
+        ] {
+            let issues = Checker::new().check(text, Format::Plain);
+            assert!(!issues.is_empty(), "{text}");
+            let choices = recorded(text, text, &issues);
+            assert_eq!(choices.len(), issues.len(), "{text}");
+            for (record, issue) in choices.iter().zip(&issues) {
+                assert_eq!(
+                    record.choice, "kept",
+                    "{text}: {:?} at {:?} could take {:?}",
+                    issue.original, issue.range, issue.replacements
+                );
+            }
+        }
+    }
+
+    fn an_inserted_change() -> Issue {
+        let kind = Checker::new().check("This is an test.", Format::Plain)[0].kind;
+        Issue {
+            range: 6..6,
+            original: String::new(),
+            replacements: vec![" been".to_string()],
+            kind,
+            message: String::new(),
+            rule: "Model".to_string(),
+            proper: false,
+            not_english: false,
+            suggested_only: true,
+        }
+    }
+
+    #[test]
+    fn an_insertion_left_alone_is_recorded_as_kept() {
+        let text = "I have worked here since 2019.";
+        let choices = recorded(text, text, &[an_inserted_change()]);
+        assert_eq!(choices.len(), 1, "{choices:#?}");
+        assert_eq!(choices[0].choice, "kept", "{choices:#?}");
+        assert_eq!(choices[0].original, "", "{choices:#?}");
+    }
+
+    #[test]
+    fn an_insertion_that_was_taken_is_recorded_as_its_text() {
+        let text = "I have worked here since 2019.";
+        let fixed = "I have been worked here since 2019.";
+        let choices = recorded(text, fixed, &[an_inserted_change()]);
+        assert_eq!(choices.len(), 1, "{choices:#?}");
+        assert_eq!(choices[0].choice, "applied: been", "{choices:#?}");
+    }
+
+    #[test]
+    fn an_insertion_left_alone_does_not_hide_the_choices_around_it() {
+        let text = "Yesterday I go to the meetup and I talk with alot of devs.";
+        let mut issues = Checker::new().check(text, Format::Plain);
+        assert!(issues.len() > 1, "{issues:#?}");
+        let mut inserted = an_inserted_change();
+        inserted.range = issues[0].range.end..issues[0].range.end;
+        issues.insert(1, inserted);
+        let choices = recorded(text, text, &issues);
+        assert_eq!(choices.len(), issues.len(), "{choices:#?}");
+        for record in &choices {
+            assert_eq!(record.choice, "kept", "{choices:#?}");
+        }
     }
 
     #[test]
