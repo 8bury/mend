@@ -158,13 +158,14 @@ impl Pending {
         &mut self,
         original: Option<Snapshot>,
         still_holds: impl FnOnce(&[u8]) -> bool,
+        snapshot: impl FnOnce() -> Option<Snapshot>,
     ) -> u64 {
         self.generation = self.generation.wrapping_add(1);
         let pending_before = self.pasted.take().is_some_and(|bytes| still_holds(&bytes));
         if let Some(original) = original {
             self.original = Some(original);
         } else if !pending_before {
-            self.original = None;
+            self.original = snapshot();
         }
         self.generation
     }
@@ -332,7 +333,11 @@ impl Job {
         }
         let selection = self.selection;
         wait_for_settle();
-        let generation = pending_state().prepare(original, |bytes| still_ours(selection, bytes));
+        let generation = pending_state().prepare(
+            original,
+            |bytes| still_ours(selection, bytes),
+            || selection.snapshot().ok(),
+        );
         let result = self
             .copy_text(text)
             .and_then(|()| self.send_chord(Chord::Paste));
@@ -832,11 +837,15 @@ mod tests {
         assert!(PASTE_SETTLE < CLIPBOARD_RESTORE_DELAY);
     }
 
+    fn no_snapshot() -> Option<Snapshot> {
+        unreachable!("a paste that already holds an original never snapshots again")
+    }
+
     #[test]
     fn a_capture_that_starts_before_the_restore_adopts_its_original() {
         let expected = original();
         let mut pending = Pending::default();
-        pending.prepare(Some(expected.clone()), |_| false);
+        pending.prepare(Some(expected.clone()), |_| false, no_snapshot);
         let generation = pending.commit("the fixed text");
         assert_eq!(
             pending.take_pending(|bytes| bytes == b"the fixed text"),
@@ -852,7 +861,7 @@ mod tests {
     #[test]
     fn a_capture_after_someone_else_copied_snapshots_the_new_clipboard() {
         let mut pending = Pending::default();
-        pending.prepare(Some(original()), |_| false);
+        pending.prepare(Some(original()), |_| false, no_snapshot);
         pending.commit("the fixed text");
         assert_eq!(pending.take_pending(|_| false), None);
         assert_eq!(pending.take_pending(|_| true), None);
@@ -861,7 +870,7 @@ mod tests {
     #[test]
     fn a_failed_paste_restores_nothing() {
         let mut pending = Pending::default();
-        let generation = pending.prepare(Some(original()), |_| false);
+        let generation = pending.prepare(Some(original()), |_| false, no_snapshot);
         pending.clear_pending();
         assert!(
             matches!(pending.due(generation), Due::Nothing),
@@ -872,9 +881,13 @@ mod tests {
     #[test]
     fn a_newer_paste_supersedes_the_scheduled_restore() {
         let mut pending = Pending::default();
-        let first = pending.prepare(Some(original()), |_| false);
+        let first = pending.prepare(Some(original()), |_| false, no_snapshot);
         pending.commit("the first fix");
-        let second = pending.prepare(Some(original()), |bytes| bytes == b"the first fix");
+        let second = pending.prepare(
+            Some(original()),
+            |bytes| bytes == b"the first fix",
+            no_snapshot,
+        );
         pending.commit("the second fix");
         assert!(matches!(pending.due(first), Due::Nothing));
         assert!(matches!(pending.due(second), Due::Restore { .. }));
@@ -884,9 +897,10 @@ mod tests {
     fn a_paste_without_a_readable_clipboard_keeps_the_earlier_original() {
         let expected = original();
         let mut pending = Pending::default();
-        pending.prepare(Some(expected.clone()), |_| false);
+        pending.prepare(Some(expected.clone()), |_| false, no_snapshot);
         let first = pending.commit("the first fix");
-        let second = pending.prepare(None, |bytes| bytes == b"the first fix");
+        let second =
+            pending.prepare(None, |bytes| bytes == b"the first fix", no_snapshot);
         pending.commit("the second fix");
         assert!(matches!(pending.due(first), Due::Nothing));
         assert!(matches!(
@@ -896,9 +910,35 @@ mod tests {
     }
 
     #[test]
+    fn a_paste_whose_capture_could_not_read_the_clipboard_snapshots_afresh() {
+        let expected = original();
+        let mut pending = Pending::default();
+        let generation = pending.prepare(None, |_| false, || Some(expected.clone()));
+        pending.commit("the fixed text");
+        assert!(
+            matches!(
+                pending.due(generation),
+                Due::Restore { original, .. } if original == expected
+            ),
+            "the clipboard is read once more when the paste begins"
+        );
+    }
+
+    #[test]
+    fn a_clipboard_no_one_can_read_restores_nothing() {
+        let mut pending = Pending::default();
+        let generation = pending.prepare(None, |_| false, || None);
+        pending.commit("the fixed text");
+        assert!(
+            matches!(pending.due(generation), Due::Nothing),
+            "a second failed read leaves the fixed text on the clipboard"
+        );
+    }
+
+    #[test]
     fn a_kept_text_stands_down_the_pending_restore() {
         let mut pending = Pending::default();
-        pending.prepare(Some(original()), |_| false);
+        pending.prepare(Some(original()), |_| false, no_snapshot);
         let generation = pending.commit("the fixed text");
         pending.supersede();
         assert!(
