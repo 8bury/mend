@@ -8,7 +8,7 @@ const NEWER: &str = "launch at login needs macOS 13 or later";
 const BUNDLE: &str = "launch at login works only from Mend's app bundle";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Approval {
+enum LoginStatus {
     Enabled,
     NeedsApproval,
     Off,
@@ -26,9 +26,9 @@ pub fn enabled() -> Result<bool, String> {
         return Ok(false);
     }
     autoreleasepool(|_| match approval()? {
-        Approval::Enabled => Ok(true),
-        Approval::NeedsApproval => Err(APPROVAL.into()),
-        Approval::Off => Ok(false),
+        LoginStatus::Enabled => Ok(true),
+        LoginStatus::NeedsApproval => Err(APPROVAL.into()),
+        LoginStatus::Off => Ok(false),
     })
 }
 
@@ -42,31 +42,31 @@ pub fn set(on: bool) -> Result<(), String> {
     autoreleasepool(|_| {
         let service = unsafe { SMAppService::mainAppService() };
         match (on, approval()?) {
-            (true, Approval::Off) | (true, Approval::NeedsApproval) => {
+            (true, LoginStatus::Off) | (true, LoginStatus::NeedsApproval) => {
                 unsafe { service.registerAndReturnError() }.map_err(|error| {
                     format!("macOS refused to add Mend to the login items: {error}")
                 })?;
             }
-            (false, Approval::Enabled) | (false, Approval::NeedsApproval) => {
+            (false, LoginStatus::Enabled) | (false, LoginStatus::NeedsApproval) => {
                 unsafe { service.unregisterAndReturnError() }.map_err(|error| {
                     format!("macOS refused to remove Mend from the login items: {error}")
                 })?;
             }
             _ => {}
         }
-        if on && approval()? == Approval::NeedsApproval {
+        if on && approval()? == LoginStatus::NeedsApproval {
             return Err(APPROVAL.into());
         }
         Ok(())
     })
 }
 
-fn approval() -> Result<Approval, String> {
+fn approval() -> Result<LoginStatus, String> {
     let status = unsafe { SMAppService::mainAppService().status() };
     match status {
-        SMAppServiceStatus::Enabled => Ok(Approval::Enabled),
-        SMAppServiceStatus::RequiresApproval => Ok(Approval::NeedsApproval),
-        SMAppServiceStatus::NotRegistered | SMAppServiceStatus::NotFound => Ok(Approval::Off),
+        SMAppServiceStatus::Enabled => Ok(LoginStatus::Enabled),
+        SMAppServiceStatus::RequiresApproval => Ok(LoginStatus::NeedsApproval),
+        SMAppServiceStatus::NotRegistered | SMAppServiceStatus::NotFound => Ok(LoginStatus::Off),
         _ => Err("macOS returned an unknown login item status".into()),
     }
 }
@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn waiting_for_approval_is_not_reported_as_ready() {
-        assert_ne!(Approval::NeedsApproval, Approval::Enabled);
+        assert_ne!(LoginStatus::NeedsApproval, LoginStatus::Enabled);
         assert!(
             APPROVAL.contains("Login Items"),
             "the hint names the pane to open"
