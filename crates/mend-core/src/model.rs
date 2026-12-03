@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use harper_core::linting::LintKind;
 use ort::session::Session;
+use ort::session::SessionOutputs;
 use ort::session::builder::GraphOptimizationLevel;
-use ort::value::Tensor;
+use ort::value::{Shape, Tensor};
 use tokenizers::Tokenizer;
 
 use crate::{Issue, Kind, Tone};
@@ -263,18 +264,21 @@ where
         &mut sizes,
     );
     if let Err(error) = staged {
-        for (staged, _) in &parts {
-            let _ = std::fs::remove_file(staged);
-        }
+        remove_staged(&dir);
         return Err(error);
     }
-    for (staged, final_path) in parts {
+    for (part, final_path) in parts {
         if final_path.exists() {
             std::fs::remove_file(&final_path)
                 .map_err(|error| format!("could not replace {}: {error}", final_path.display()))?;
         }
-        std::fs::rename(&staged, &final_path)
-            .map_err(|error| format!("could not finish {}: {error}", final_path.display()))?;
+        if let Err(error) = std::fs::rename(&part, &final_path) {
+            remove_staged(&dir);
+            return Err(format!(
+                "could not finish {}: {error}",
+                final_path.display()
+            ));
+        }
     }
     save_manifest(&dir, &sizes)?;
     Ok(dir)
@@ -345,11 +349,30 @@ where
                 file.local
             ));
         }
-        if expected > 0 {
-            sizes.push((file.local, written));
+        if written == 0 {
+            return Err(format!(
+                "couldn't download {}; the server sent no bytes ({RETRY})",
+                file.local
+            ));
         }
+        sizes.push((file.local, written));
     }
     Ok(())
+}
+
+fn remove_staged(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "part")
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 fn manifest_path(dir: &Path) -> PathBuf {
@@ -361,12 +384,27 @@ fn save_manifest(dir: &Path, sizes: &[(&'static str, u64)]) -> Result<(), String
     for (name, bytes) in sizes {
         text.push_str(&format!("{name} {bytes}\n"));
     }
-    std::fs::write(manifest_path(dir), text).map_err(|error| {
-        format!(
+    let final_path = manifest_path(dir);
+    let staged = dir.join(format!("{MANIFEST}.part"));
+    let written = std::fs::File::create(&staged).and_then(|mut file| {
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.sync_all())
+    });
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&staged);
+        return Err(format!(
             "could not record the download in {}: {error}",
             dir.display()
-        )
-    })
+        ));
+    }
+    if let Err(error) = std::fs::rename(&staged, &final_path) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(format!(
+            "could not record the download in {}: {error}",
+            dir.display()
+        ));
+    }
+    Ok(())
 }
 
 fn recorded_sizes(dir: &Path) -> Option<Vec<(String, u64)>> {
@@ -378,11 +416,15 @@ fn recorded_sizes(dir: &Path) -> Option<Vec<(String, u64)>> {
         let bytes = parts.next()?.parse::<u64>().ok()?;
         out.push((name.to_string(), bytes));
     }
-    (!out.is_empty()).then_some(out)
+    let complete = [ENCODER, DECODER, TOKENIZER]
+        .iter()
+        .all(|name| out.iter().any(|(recorded, _)| recorded == name));
+    complete.then_some(out)
 }
 
 fn file_size(path: &Path) -> Option<u64> {
-    std::fs::metadata(path).ok().map(|meta| meta.len())
+    let meta = std::fs::metadata(path).ok()?;
+    meta.is_file().then_some(meta.len())
 }
 
 struct Cached {
@@ -400,7 +442,7 @@ static LOAD_ERROR: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new
 fn installed(dir: &Path) -> bool {
     let present = [ENCODER, DECODER, TOKENIZER]
         .iter()
-        .all(|name| dir.join(name).is_file());
+        .all(|name| file_size(&dir.join(name)).is_some_and(|bytes| bytes > 0));
     if !present {
         return false;
     }
@@ -574,9 +616,9 @@ impl GecModel {
             Ok(outputs) => outputs,
             Err(_) => return chunk.to_string(),
         };
-        let hidden = match outputs["last_hidden_state"].try_extract_tensor::<f32>() {
-            Ok((_, hidden)) => hidden.to_vec(),
-            Err(_) => return chunk.to_string(),
+        let hidden = match tensor(&outputs, "last_hidden_state") {
+            Some((_, hidden)) => hidden.to_vec(),
+            None => return chunk.to_string(),
         };
         let mut decoded: Vec<i64> = vec![START];
         let max_new = ((seq as f32 * 1.6) as usize + 8).clamp(MIN_NEW_TOKENS, MAX_NEW_TOKENS);
@@ -603,16 +645,19 @@ impl GecModel {
                 Ok(outputs) => outputs,
                 Err(_) => break,
             };
-            let next = match outputs["logits"].try_extract_tensor::<f32>() {
-                Ok((shape, logits)) => {
-                    let width = shape[2] as usize;
+            let next = match tensor(&outputs, "logits") {
+                Some((shape, logits)) => {
+                    let Some(width) = shape.get(2).and_then(|dim| usize::try_from(*dim).ok())
+                    else {
+                        break;
+                    };
                     let offset = (length as usize - 1) * width;
                     match logits.get(offset..offset + width).and_then(argmax) {
                         Some(next) => next as i64,
                         None => break,
                     }
                 }
-                Err(_) => break,
+                None => break,
             };
             if next == EOS {
                 break;
@@ -630,6 +675,10 @@ impl GecModel {
             text.to_string()
         }
     }
+}
+
+fn tensor<'a, 'r>(outputs: &'a SessionOutputs<'r>, name: &str) -> Option<(&'a Shape, &'a [f32])> {
+    outputs.get(name)?.try_extract_tensor::<f32>().ok()
 }
 
 fn session(environment: &ort::environment::Environment, path: &Path) -> Result<Session, String> {
@@ -1542,6 +1591,82 @@ mod tests {
         );
         std::fs::remove_file(dir.join(DECODER)).expect("a missing file");
         assert!(!installed(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_model_files_are_not_installed() {
+        let dir = scratch("empty");
+        write_model_files(&dir, 0);
+        assert!(
+            !installed(&dir),
+            "a file the download left empty is not an install"
+        );
+        save_manifest(&dir, &[(ENCODER, 0), (DECODER, 0), (TOKENIZER, 0)]).expect("a manifest");
+        assert!(
+            !installed(&dir),
+            "a recorded zero is still a failed download"
+        );
+        write_model_files(&dir, 16);
+        save_manifest(&dir, &[(ENCODER, 16), (DECODER, 16), (TOKENIZER, 16)]).expect("a manifest");
+        assert!(installed(&dir));
+        std::fs::remove_file(dir.join(TOKENIZER)).expect("a missing file");
+        std::fs::create_dir(dir.join(TOKENIZER)).expect("a directory in its place");
+        assert!(
+            !installed(&dir),
+            "a directory named like a model file is not a file"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_manifest_that_names_only_some_files_is_not_trusted() {
+        let dir = scratch("partial-manifest");
+        write_model_files(&dir, 16);
+        save_manifest(&dir, &[(ENCODER, 16), (DECODER, 16)]).expect("a partial manifest");
+        assert_eq!(
+            recorded_sizes(&dir),
+            None,
+            "the sizes of a partial manifest are not read"
+        );
+        std::fs::write(dir.join(TOKENIZER), vec![7u8; 5]).expect("a short file");
+        assert!(
+            installed(&dir),
+            "a partial manifest cannot judge the file it does not name"
+        );
+        save_manifest(&dir, &[(ENCODER, 16), (DECODER, 16), (TOKENIZER, 16)])
+            .expect("a complete manifest");
+        assert!(
+            !installed(&dir),
+            "a complete manifest catches the short file"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_manifest_is_written_in_one_step() {
+        let dir = scratch("manifest");
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        save_manifest(&dir, &[(ENCODER, 10), (DECODER, 20), (TOKENIZER, 30)]).expect("a manifest");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .expect("reads the scratch directory")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, vec![MANIFEST.to_string()], "{names:?}");
+        assert_eq!(
+            recorded_sizes(&dir),
+            Some(vec![
+                (ENCODER.to_string(), 10),
+                (DECODER.to_string(), 20),
+                (TOKENIZER.to_string(), 30),
+            ])
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -180,8 +180,8 @@ pub fn load(path: &Path) -> io::Result<Settings> {
 }
 
 pub fn load_report(path: &Path) -> io::Result<Loaded> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(Loaded {
                 settings: Settings::default(),
@@ -190,6 +190,16 @@ pub fn load_report(path: &Path) -> io::Result<Loaded> {
             });
         }
         Err(error) => return Err(error),
+    };
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => {
+            return Ok(Loaded {
+                settings: Settings::default(),
+                warnings: Vec::new(),
+                error: Some("the file is not valid UTF-8".to_string()),
+            });
+        }
     };
     Ok(parse_report(&text))
 }
@@ -636,6 +646,28 @@ mod tests {
         assert!(
             !backup_path(&path).exists(),
             "loading never writes a backup"
+        );
+        fs::remove_dir_all(&dir).expect("cleans up the temp directory");
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_loads_the_defaults_and_keeps_the_file() {
+        let dir = temp_dir("not-utf8");
+        let path = dir.join("settings.toml");
+        let broken = b"\xff\xfe tone = \"formal\"\n".to_vec();
+        fs::write(&path, &broken).expect("writes latin-1 bytes");
+        let loaded = load_report(&path).expect("a file it cannot decode is not an io error");
+        assert_eq!(loaded.settings, Settings::default());
+        assert!(loaded.error.is_some(), "the reason is exposed");
+        assert!(loaded.notes().iter().any(|note| note.contains("defaults")));
+        assert_eq!(
+            load(&path).expect("the plain loader stays lenient"),
+            Settings::default()
+        );
+        assert_eq!(
+            fs::read(&path).expect("reads the file back"),
+            broken,
+            "loading never rewrites it"
         );
         fs::remove_dir_all(&dir).expect("cleans up the temp directory");
     }
