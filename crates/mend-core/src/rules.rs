@@ -214,6 +214,35 @@ mod tests {
     }
 
     #[test]
+    fn odd_inputs_keep_their_ranges_inside_the_text() {
+        let long = "is not that hard, the people is here ".repeat(120);
+        for text in [
+            String::new(),
+            " ".to_owned(),
+            "\n\n".to_owned(),
+            "...".to_owned(),
+            "\u{1f642}".to_owned(),
+            "\u{1f642} is not that hard".to_owned(),
+            "lol\r\nis not that hard\r\n".to_owned(),
+            "the people is happy\r\nand everybody are here\r\n".to_owned(),
+            "não é util assim".to_owned(),
+            long,
+        ] {
+            let mut checker = Checker::new();
+            for issue in checker.check(&text, Format::Plain) {
+                assert!(
+                    issue.range.start <= issue.range.end && issue.range.end <= text.len(),
+                    "{:?} in {text:?}",
+                    issue.range
+                );
+                assert!(text.is_char_boundary(issue.range.start), "{text:?}");
+                assert!(text.is_char_boundary(issue.range.end), "{text:?}");
+            }
+            checker.fix(&text, Format::Plain, FixMode::Safe);
+        }
+    }
+
+    #[test]
     fn keeps_at_when_a_verb_governs_the_phrase() {
         left_alone("I'm looking at the last 6 months of data.");
         left_alone("Let's look at the first 3 months of the report.");
