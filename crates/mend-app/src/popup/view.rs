@@ -608,6 +608,8 @@ fn chip(k: &Kit, key: String, legend: String, label: String, selected: bool) -> 
         .continuous_corners()
         .fill(fill)
         .border(1.0, border)
+        .shrink()
+        .min_w(0.0)
         .child(
             text(legend)
                 .font(TextStyle::new(10.0, 560.0).lh(13.0))
@@ -622,7 +624,8 @@ fn chip(k: &Kit, key: String, legend: String, label: String, selected: bool) -> 
         .child(
             text(label)
                 .font(TextStyle::new(11.5, 480.0).lh(15.0))
-                .color(label_ink),
+                .color(label_ink)
+                .truncate(),
         )
 }
 
@@ -1027,6 +1030,50 @@ mod tests {
             rt.find("hint-Tab").is_some(),
             "the tab hint is a keycap row"
         );
+    }
+
+    fn one_suggestion(text: &str, word: &str, suggestion: &str) -> State {
+        let at = text.find(word).expect("the word is in the text");
+        let kind = Checker::new().check("This is an test.", Format::Plain)[0].kind;
+        State::checked(
+            text,
+            vec![mend_core::Issue {
+                range: at..at + word.len(),
+                original: word.to_string(),
+                replacements: vec![suggestion.to_string()],
+                kind,
+                message: "Did you mean this one?".to_string(),
+                rule: "SpellCheck".to_string(),
+                proper: false,
+                not_english: false,
+                suggested_only: false,
+            }],
+        )
+    }
+
+    #[test]
+    fn a_very_long_suggestion_is_cut_instead_of_running_out_of_the_card() {
+        let text = "I have a doubt about the API.";
+        let mut state = one_suggestion(
+            text,
+            "doubt",
+            "a suggestion so long that it would never fit on one chip inside the card, because the model likes to rewrite whole sentences and this one keeps going and going and going without a single break in sight",
+        );
+        state.review_mut().expect("a review").focus_change(0);
+        let mut rt = Runtime::new(
+            App { state, dark: true },
+            view,
+            (620.0, 420.0),
+            Env::new(true, 2.0),
+        );
+        rt.frame(0.0);
+        let ([card_x, _, card_w, _], _) = rt.presented("mend-popup").expect("the card draws");
+        let ([x, _, w, h], _) = rt.presented("chip-0").expect("the chip draws");
+        assert!(
+            x >= card_x && x + w <= card_x + card_w,
+            "the chip stays inside the card: {x}+{w} in {card_x}+{card_w}"
+        );
+        assert!(w > 40.0 && h > 12.0, "the chip holds its keycap: {w}x{h}");
     }
 
     #[test]

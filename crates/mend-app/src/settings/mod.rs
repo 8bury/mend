@@ -330,10 +330,17 @@ impl Ui {
                 "Mend keeps a shortcut".to_string(),
             ));
         };
+        let previous = self.keys.shortcut();
         self.keys.change(next).map_err(ShortcutError::Backend)?;
         self.shortcut_error = None;
-        self.saved.shortcut = Some(next.to_string());
+        let wanted = next.to_string();
+        self.saved.shortcut = Some(wanted.clone());
         self.commit();
+        if self.saved.shortcut.as_deref() != Some(wanted.as_str()) {
+            self.keys
+                .change(&previous)
+                .map_err(ShortcutError::Backend)?;
+        }
         Ok(())
     }
 
@@ -2003,6 +2010,42 @@ mod tests {
             rt.state.store().settings().shortcut.as_deref(),
             Some("ctrl+alt+m")
         );
+    }
+
+    #[test]
+    fn a_chord_the_file_cannot_keep_is_given_back_to_the_desktop() {
+        let keys = Arc::new(RefusingKeys::new());
+        let store = Memory::default().failing_save("the disk is full");
+        let state = Ui::new(
+            Box::new(store),
+            keys.clone(),
+            TryLink::detached(),
+            Vec::new(),
+            Owner::App,
+        );
+        let mut rt = frame(state);
+        let before = rt
+            .state
+            .recorder
+            .shortcut()
+            .cloned()
+            .expect("a chord is set");
+        let saved_before = rt.state.saved.shortcut.clone();
+        let next = shortcut::parse("ctrl+alt+shift+j");
+        rt.update(|ui, _| {
+            let _ = ui.change_shortcut(Some(&next));
+        });
+        assert_eq!(
+            keys.shortcut(),
+            before,
+            "the desktop is left with the chord the file still holds"
+        );
+        assert_eq!(
+            rt.state.saved.shortcut, saved_before,
+            "the file keeps the chord it had"
+        );
+        let note = rt.state.note.clone().expect("the row says the save failed");
+        assert!(note.contains("Could not save"), "{note}");
     }
 
     #[test]

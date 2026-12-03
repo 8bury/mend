@@ -44,7 +44,7 @@ pub fn view(card: &Card, cx: &mut Cx<Card>) -> El {
         .items_center()
         .justify_end()
         .padding(MARGIN)
-        .child(popup::<Card>(&card.state, dark).hit())
+        .child(popup::<Card>(&card.state, dark).shrink().min_h(0.0).hit())
 }
 
 pub fn key(card: &mut Card, event: &KeyEvent, _: &mut Tx) -> bool {
@@ -284,6 +284,35 @@ Thanks for the help, I apreciate your patience with me.";
             height <= card + 2.0 * MARGIN + 1.0,
             "and nothing more: {height} {card}"
         );
+    }
+
+    #[test]
+    fn a_long_review_on_a_short_surface_scrolls_instead_of_running_off_the_top() {
+        for height in [300.0_f32, 240.0, 200.0] {
+            let (card, _events) = carded(LONG);
+            let mut rt = Runtime::new(card, view, (WIDTH, height), Env::new(true, 2.0));
+            rt.frame(0.0);
+            let ([_, top, _, card_h], _) = rt.presented("mend-popup").expect("the card lays out");
+            assert!(top >= 0.0, "the header stays on screen at {height}: {top}");
+            assert!(
+                top + card_h <= height,
+                "the card ends inside the surface at {height}: {}",
+                top + card_h
+            );
+            let ([_, _, _, body], _) = rt.presented("mend-body").expect("the body draws");
+            let ([_, _, _, text], _) = rt.presented("mend-text").expect("the text draws");
+            assert!(
+                body <= text,
+                "the body scrolls its text instead of growing the card at {height}: {body} {text}"
+            );
+            let ([_, chip_y, _, chip_h], _) = rt.presented("chip-keep").expect("the chips draw");
+            assert!(
+                chip_y + chip_h <= top + card_h,
+                "the chips stay inside the card at {height}: {} in {}",
+                chip_y + chip_h,
+                top + card_h
+            );
+        }
     }
 
     #[test]

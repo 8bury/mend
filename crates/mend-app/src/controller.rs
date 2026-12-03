@@ -87,6 +87,7 @@ pub struct Controller {
     text: String,
     issues: Vec<Issue>,
     added: Vec<Issue>,
+    held: Vec<Effect>,
     broken: Option<String>,
     recorded: bool,
 }
@@ -106,6 +107,10 @@ impl Controller {
 
     pub fn reviewing(&self) -> bool {
         matches!(self.phase, Phase::Reviewing)
+    }
+
+    fn refreshing(&self) -> bool {
+        matches!(self.phase, Phase::Refreshing { .. })
     }
 
     pub fn problem(&self) -> Option<&str> {
@@ -156,6 +161,7 @@ impl Controller {
         self.text.clear();
         self.issues.clear();
         self.added.clear();
+        self.held.clear();
         self.recorded = false;
         self.phase = Phase::Reading {
             since: self.clock,
@@ -174,10 +180,10 @@ impl Controller {
 
     fn outcome(&mut self, outcome: Outcome) -> Vec<Effect> {
         if !self.reviewing() {
-            return if outcome == Outcome::Cancel {
-                self.interrupt()
-            } else {
-                Vec::new()
+            return match outcome {
+                Outcome::AddWord(word) if self.refreshing() => self.add_word(word),
+                Outcome::Cancel => self.interrupt(),
+                _ => Vec::new(),
             };
         }
         match outcome {
@@ -230,8 +236,13 @@ impl Controller {
             !matches
         });
         self.added.extend(added);
+        let effect = Effect::AddWord(self.session, word);
+        if self.refreshing() {
+            self.held.push(effect);
+            return Vec::new();
+        }
         self.phase = Phase::Refreshing { since: self.clock };
-        vec![Effect::AddWord(self.session, word)]
+        vec![effect]
     }
 
     fn captured(&mut self, session: u64, result: Result<String, String>) -> Vec<Effect> {
@@ -261,11 +272,15 @@ impl Controller {
     }
 
     fn rechecked(&mut self, session: u64, result: Result<Vec<Issue>, String>) -> Vec<Effect> {
-        if session != self.session || !matches!(self.phase, Phase::Refreshing { .. }) {
+        if session != self.session || !self.refreshing() {
             return Vec::new();
         }
         match result {
-            Err(message) => self.error(message),
+            Err(message) => {
+                self.held.clear();
+                self.error(message)
+            }
+            Ok(_) if !self.held.is_empty() => vec![self.next_word()],
             Ok(issues) if issues.is_empty() => self.clean(),
             Ok(issues) if self.known(&issues) => {
                 self.phase = Phase::Reviewing;
@@ -273,6 +288,11 @@ impl Controller {
             }
             Ok(issues) => self.review(issues),
         }
+    }
+
+    fn next_word(&mut self) -> Effect {
+        self.phase = Phase::Refreshing { since: self.clock };
+        self.held.remove(0)
     }
 
     fn known(&self, issues: &[Issue]) -> bool {
@@ -366,6 +386,7 @@ impl Controller {
     }
 
     fn stop(&mut self, step: Step) -> Vec<Effect> {
+        self.held.clear();
         self.phase = Phase::Hiding {
             since: self.clock,
             step,
@@ -374,6 +395,7 @@ impl Controller {
     }
 
     fn idle(&mut self) -> Vec<Effect> {
+        self.held.clear();
         self.phase = Phase::Idle;
         self.issues.clear();
         vec![Effect::Release]
@@ -648,6 +670,80 @@ mod tests {
             "a late capture is let go"
         );
         assert!(wire.overlay.is_none(), "no review is left behind");
+    }
+
+    #[test]
+    fn a_word_added_while_the_recheck_runs_is_still_saved() {
+        let text = "i love radiohead and blackpink";
+        let mut wire = Wire::new()
+            .capturing(vec![Ok(text.to_string())])
+            .checking(text);
+        wire.send(Event::Trigger);
+        wire.settle();
+        assert_eq!(
+            open_review(&wire).changes().len(),
+            2,
+            "{:#?}",
+            open_review(&wire).changes()
+        );
+        wire.press(Key::AddWord);
+        wire.press(Key::AddWord);
+        assert!(
+            open_review(&wire).changes().is_empty(),
+            "the card takes both rows out at once"
+        );
+        wire.run();
+        assert_eq!(
+            wire.worker.rules().added,
+            ["radiohead".to_string(), "blackpink".to_string()],
+            "the second word is not lost while the first recheck runs"
+        );
+        assert_eq!(
+            wire.ui(),
+            [Effect::Show {
+                state: State::NoIssues,
+                keys: false
+            }]
+        );
+        let entries = recorded(&mut wire);
+        assert_eq!(entries.len(), 1, "{entries:#?}");
+        let added: Vec<&str> = entries[0]
+            .issues
+            .iter()
+            .map(|issue| issue.choice.as_str())
+            .collect();
+        assert_eq!(added, ["added_word", "added_word"], "{:#?}", entries[0]);
+    }
+
+    #[test]
+    fn a_word_added_while_the_recheck_runs_leaves_the_other_rows_alone() {
+        let text = "i love radiohead and blackpink. This is an test.";
+        let mut wire = Wire::new()
+            .capturing(vec![Ok(text.to_string())])
+            .checking(text);
+        wire.send(Event::Trigger);
+        wire.settle();
+        assert_eq!(
+            open_review(&wire).changes().len(),
+            3,
+            "{:#?}",
+            open_review(&wire).changes()
+        );
+        wire.press(Key::AddWord);
+        wire.press(Key::AddWord);
+        wire.run();
+        assert_eq!(
+            wire.worker.rules().added,
+            ["radiohead".to_string(), "blackpink".to_string()]
+        );
+        assert!(
+            wire.ui().is_empty(),
+            "the review is not rebuilt under the user"
+        );
+        let review = open_review(&wire);
+        assert_eq!(review.changes().len(), 1, "{:#?}", review.changes());
+        assert_eq!(review.changes()[0].original, "an");
+        assert!(wire.keys, "enter and tab keep working after the rechecks");
     }
 
     #[test]
