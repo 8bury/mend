@@ -60,11 +60,97 @@ pub(super) fn capture() -> Result<(String, Held), Error> {
 }
 
 pub(super) fn replace(original: String, held: Held, text: &str) -> Result<(), Error> {
-    let mut job = Job::for_selection(held.selection)?;
-    replace_job(&mut job, &original, text, held.snapshot, crate::job::TIMING)
+    let selection = held.selection;
+    let mut snapshot = held.snapshot;
+    let mut job = reopen(selection, &mut snapshot, || Job::for_selection(selection))?;
+    replace_job(&mut job, &original, text, snapshot, crate::job::TIMING)
 }
 
 pub(super) fn cancel(held: Held) -> Result<(), Error> {
-    let mut job = Job::for_selection(held.selection)?;
-    cancel_job(&mut job, held.snapshot)
+    let selection = held.selection;
+    let mut snapshot = held.snapshot;
+    let mut job = reopen(selection, &mut snapshot, || Job::for_selection(selection))?;
+    cancel_job(&mut job, snapshot)
+}
+
+trait Restorable {
+    fn restore(self, snapshot: Snapshot) -> Result<(), Error>;
+}
+
+impl Restorable for clipboard::Selection {
+    fn restore(self, snapshot: Snapshot) -> Result<(), Error> {
+        clipboard::Selection::restore(self, snapshot)
+    }
+}
+
+fn reopen<T>(
+    selection: impl Restorable,
+    snapshot: &mut Option<Snapshot>,
+    open: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    match open() {
+        Ok(job) => Ok(job),
+        Err(error) => {
+            if let Some(snapshot) = snapshot.take() {
+                let _ = selection.restore(snapshot);
+            }
+            Err(error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Clipboard {
+        restored: RefCell<Vec<Snapshot>>,
+    }
+
+    impl Restorable for &Clipboard {
+        fn restore(self, snapshot: Snapshot) -> Result<(), Error> {
+            self.restored.borrow_mut().push(snapshot);
+            Ok(())
+        }
+    }
+
+    fn unopened() -> Error {
+        Error::Failed("the clipboard could not be opened".into())
+    }
+
+    #[test]
+    fn a_job_that_cannot_open_puts_the_clipboard_back_before_failing() {
+        let clipboard = Clipboard::default();
+        let mut snapshot = Some(Snapshot::Empty);
+
+        let error = reopen(&clipboard, &mut snapshot, || Err::<(), Error>(unopened())).unwrap_err();
+
+        assert_eq!(error.to_string(), unopened().to_string());
+        assert_eq!(clipboard.restored.borrow().as_slice(), [Snapshot::Empty]);
+        assert_eq!(snapshot, None, "the snapshot is put back once");
+    }
+
+    #[test]
+    fn a_job_that_opens_keeps_the_snapshot_for_the_paste() {
+        let clipboard = Clipboard::default();
+        let mut snapshot = Some(Snapshot::Empty);
+
+        let opened = reopen(&clipboard, &mut snapshot, || Ok::<_, Error>(7));
+
+        assert_eq!(opened.unwrap(), 7);
+        assert_eq!(snapshot, Some(Snapshot::Empty));
+        assert!(clipboard.restored.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_clipboard_with_nothing_saved_is_left_alone() {
+        let clipboard = Clipboard::default();
+        let mut snapshot = None;
+
+        assert!(reopen(&clipboard, &mut snapshot, || Err::<(), Error>(unopened())).is_err());
+
+        assert!(clipboard.restored.borrow().is_empty());
+    }
 }
