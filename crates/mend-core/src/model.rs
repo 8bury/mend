@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use harper_core::linting::LintKind;
 use ort::session::Session;
@@ -427,12 +427,68 @@ fn file_size(path: &Path) -> Option<u64> {
     meta.is_file().then_some(meta.len())
 }
 
+fn file_stamp(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+fn fingerprint(dir: &Path) -> Fingerprint {
+    Fingerprint {
+        dir: dir.to_path_buf(),
+        files: [ENCODER, DECODER, TOKENIZER]
+            .iter()
+            .map(|name| file_stamp(&dir.join(name)))
+            .collect(),
+    }
+}
+
+fn remembered(at: &Fingerprint) -> Option<String> {
+    let failures = FAILURE.lock().unwrap_or_else(|poison| poison.into_inner());
+    failures
+        .iter()
+        .find(|failure| failure.at == *at)
+        .map(|failure| failure.message.clone())
+}
+
+fn remember(at: Fingerprint, message: &str) {
+    let mut failures = FAILURE.lock().unwrap_or_else(|poison| poison.into_inner());
+    failures.retain(|failure| failure.at.dir != at.dir);
+    failures.push(Failure {
+        at,
+        message: message.to_string(),
+    });
+}
+
+fn forget(dir: &Path) {
+    let mut failures = FAILURE.lock().unwrap_or_else(|poison| poison.into_inner());
+    failures.retain(|failure| failure.at.dir != dir);
+}
+
 struct Cached {
     dir: PathBuf,
     model: Arc<Mutex<GecModel>>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct Fingerprint {
+    dir: PathBuf,
+    files: Vec<Option<(u64, SystemTime)>>,
+}
+
+struct Failure {
+    at: Fingerprint,
+    message: String,
+}
+
 static CACHE: LazyLock<Mutex<Option<Cached>>> = LazyLock::new(|| Mutex::new(None));
+
+static FAILURE: LazyLock<Mutex<Vec<Failure>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+#[cfg(test)]
+static ATTEMPTS: LazyLock<Mutex<Vec<PathBuf>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 static ENVIRONMENT: LazyLock<Option<ort::environment::Environment>> =
     LazyLock::new(|| ort::init().with_name("mend").build().ok());
@@ -503,6 +559,16 @@ fn cached(dir: &Path) -> Result<Arc<Mutex<GecModel>>, String> {
     {
         return Ok(loaded.model.clone());
     }
+    let at = fingerprint(dir);
+    if let Some(message) = remembered(&at) {
+        note_load_error(Some(message.clone()));
+        return Err(message);
+    }
+    #[cfg(test)]
+    ATTEMPTS
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .push(dir.to_path_buf());
     match GecModel::load(dir) {
         Ok(model) => {
             let model = Arc::new(Mutex::new(model));
@@ -510,6 +576,7 @@ fn cached(dir: &Path) -> Result<Arc<Mutex<GecModel>>, String> {
                 dir: dir.to_path_buf(),
                 model: model.clone(),
             });
+            forget(dir);
             note_load_error(None);
             Ok(model)
         }
@@ -520,6 +587,7 @@ fn cached(dir: &Path) -> Result<Arc<Mutex<GecModel>>, String> {
             );
             *cache = None;
             note_load_error(Some(message.clone()));
+            remember(at, &message);
             Err(message)
         }
     }
@@ -1164,6 +1232,15 @@ mod tests {
             .collect()
     }
 
+    fn attempts(dir: &Path) -> usize {
+        ATTEMPTS
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .iter()
+            .filter(|attempted| attempted.as_path() == dir)
+            .count()
+    }
+
     fn write_model_files(dir: &Path, bytes: usize) {
         std::fs::create_dir_all(dir).expect("a scratch directory");
         for name in [ENCODER, DECODER, TOKENIZER] {
@@ -1725,6 +1802,31 @@ mod tests {
         assert!(error.contains("encoder_model.onnx"), "{error}");
         assert!(error.contains("could not be found"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_load_is_remembered_until_the_files_change() {
+        let dir = scratch("failed-once");
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        std::fs::write(dir.join(TOKENIZER), b"not a tokenizer").expect("a tokenizer file");
+        let first = cached(&dir).err().expect("the failure reaches the caller");
+        assert!(first.contains("encoder_model.onnx"), "{first}");
+        assert_eq!(attempts(&dir), 1);
+        let second = cached(&dir).err().expect("the failure is remembered");
+        assert_eq!(second, first);
+        assert_eq!(
+            attempts(&dir),
+            1,
+            "a broken model is not parsed again for every segment"
+        );
+        std::fs::write(dir.join(ENCODER), b"not a model").expect("an encoder file");
+        let third = cached(&dir).err().expect("the changed files are tried");
+        assert_ne!(third, first, "the new failure describes the new files");
+        assert_eq!(attempts(&dir), 2);
+        assert_eq!(cached(&dir).err().as_deref(), Some(third.as_str()));
+        assert_eq!(attempts(&dir), 2, "the second failure is remembered");
+        let _ = std::fs::remove_dir_all(&dir);
+        forget(&dir);
     }
 
     #[test]
