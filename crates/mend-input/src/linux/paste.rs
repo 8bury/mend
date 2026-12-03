@@ -40,6 +40,8 @@ const EVDEV_KEY_A: usize = 30;
 const EVDEV_KEY_C: usize = 46;
 const EVDEV_KEY_V: usize = 47;
 
+const EVDEV_OFFSET: u8 = 8;
+
 const HELPER_TIMEOUT: Duration = Duration::from_secs(3);
 const PORTAL_FOCUS_SETTLE: Duration = Duration::from_millis(250);
 const PORTAL_CLIPBOARD_SETTLE: Duration = Duration::from_millis(150);
@@ -527,7 +529,7 @@ impl X11Paster {
             root,
             control: keymap.keycode(XK_CONTROL_L)?,
             shift: keymap.keycode(XK_SHIFT_L)?,
-            v: keymap.keycode(XK_V)?,
+            v: keymap.physical(XK_V, EVDEV_KEY_V),
             keymap,
         })
     }
@@ -544,8 +546,8 @@ impl X11Paster {
     fn chord(&mut self, chord: Chord, shift: bool) -> Result<(), Error> {
         self.wait_for_modifier_release()?;
         let key = match chord {
-            Chord::SelectAll => self.keymap.keycode(XK_A)?,
-            Chord::Copy => self.keymap.keycode(XK_C)?,
+            Chord::SelectAll => self.keymap.physical(XK_A, EVDEV_KEY_A),
+            Chord::Copy => self.keymap.physical(XK_C, EVDEV_KEY_C),
             Chord::Paste => self.v,
         };
         let shift = shift.then_some(self.shift);
@@ -610,10 +612,19 @@ impl Keymap {
         let min = setup.min_keycode;
         let count = setup.max_keycode - min + 1;
         let mapping = connection.get_keyboard_mapping(min, count)?.reply()?;
+        Self::from_mapping(min, mapping.keysyms_per_keycode, mapping.keysyms)
+    }
+
+    fn from_mapping(min: u8, per_keycode: u8, symbols: Vec<u32>) -> Result<Self, Error> {
+        if per_keycode == 0 {
+            return Err(Error::Failed(
+                "the X11 server sent an empty keyboard map".into(),
+            ));
+        }
         Ok(Self {
             min,
-            symbols_per_keycode: usize::from(mapping.keysyms_per_keycode),
-            symbols: mapping.keysyms,
+            symbols_per_keycode: usize::from(per_keycode),
+            symbols,
         })
     }
 
@@ -625,6 +636,11 @@ impl Keymap {
             .ok_or_else(|| {
                 Error::Failed(format!("the X11 keymap has no key for keysym {keysym:#x}"))
             })
+    }
+
+    fn physical(&self, keysym: u32, evdev: usize) -> u8 {
+        self.keycode(keysym)
+            .unwrap_or_else(|_| (evdev as u8).saturating_add(EVDEV_OFFSET))
     }
 }
 
@@ -680,6 +696,52 @@ mod tests {
             chord_keys(Chord::Paste, false)[padding..],
             ["-M", "ctrl", "-k", "v", "-m", "ctrl", "-p", "VoidSymbol"]
         );
+    }
+
+    fn keymap(keys: &[(u8, u32)]) -> Keymap {
+        let min = 8;
+        let last = keys.iter().map(|(code, _)| *code).max().unwrap_or(min);
+        let mut symbols = vec![0; (usize::from(last) - usize::from(min) + 1) * 2];
+        for &(code, keysym) in keys {
+            symbols[(usize::from(code) - usize::from(min)) * 2] = keysym;
+        }
+        Keymap::from_mapping(min, 2, symbols).unwrap()
+    }
+
+    #[test]
+    fn a_letter_the_layout_lacks_goes_out_on_its_physical_key() {
+        let cyrillic = keymap(&[(38, 0x6c6), (54, 0x6d3), (55, 0x6cd)]);
+        for (keysym, evdev) in [
+            (XK_A, EVDEV_KEY_A),
+            (XK_C, EVDEV_KEY_C),
+            (XK_V, EVDEV_KEY_V),
+        ] {
+            assert_eq!(
+                cyrillic.physical(keysym, evdev),
+                (evdev as u8) + EVDEV_OFFSET,
+                "{keysym:#x}"
+            );
+        }
+        assert!(cyrillic.keycode(XK_V).is_err(), "the keysym is absent");
+    }
+
+    #[test]
+    fn a_letter_the_layout_moves_keeps_the_key_the_layout_gives_it() {
+        let dvorak = keymap(&[(38, XK_A), (52, XK_V), (55, 0x6b)]);
+        assert_eq!(dvorak.physical(XK_V, EVDEV_KEY_V), 52);
+        assert_eq!(dvorak.physical(XK_A, EVDEV_KEY_A), 38);
+        assert_eq!(
+            dvorak.physical(XK_C, EVDEV_KEY_C),
+            (EVDEV_KEY_C as u8) + EVDEV_OFFSET
+        );
+    }
+
+    #[test]
+    fn an_x11_keyboard_map_with_no_symbols_per_key_is_refused() {
+        assert!(matches!(
+            Keymap::from_mapping(8, 0, Vec::new()),
+            Err(Error::Failed(_))
+        ));
     }
 
     #[test]
