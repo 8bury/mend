@@ -364,6 +364,12 @@ impl PortalBus {
     }
 }
 
+impl Drop for PortalBus {
+    fn drop(&mut self) {
+        let _ = self.connection.clone().close();
+    }
+}
+
 fn session_handle(results: &Results) -> Option<OwnedObjectPath> {
     let handle = results.get("session_handle")?;
     match <&str>::try_from(handle) {
