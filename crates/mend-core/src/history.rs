@@ -1,5 +1,5 @@
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -123,8 +123,26 @@ pub fn append_to(path: &Path, entry: &Entry) -> io::Result<()> {
     let mut line = serde_json::to_string(entry)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     line.push('\n');
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(path)?;
+    if !ends_with_newline(&mut file)? {
+        file.write_all(b"\n")?;
+    }
     file.write_all(line.as_bytes())
+}
+
+fn ends_with_newline(file: &mut fs::File) -> io::Result<bool> {
+    let length = file.metadata()?.len();
+    if length == 0 {
+        return Ok(true);
+    }
+    file.seek(SeekFrom::Start(length - 1))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)?;
+    Ok(last[0] == b'\n')
 }
 
 pub fn now() -> String {
@@ -282,6 +300,39 @@ mod tests {
         assert_eq!(second["issues"][0]["suggestions"][0], "doesn't");
         assert_eq!(second["issues"][0]["rule"], "BrHeDont");
         assert_eq!(second["issues"][0]["kind"], "Grammar");
+        fs::remove_dir_all(&dir).expect("cleans up the temp directory");
+    }
+
+    #[test]
+    fn a_torn_line_does_not_swallow_the_next_entry() {
+        let dir = temp_dir("torn");
+        let path = dir.join("history.jsonl");
+        fs::write(&path, "{\"input\":\"half").expect("writes a torn last line");
+        append_to(&path, &sample()).expect("appends after a torn line");
+        append_to(&path, &sample()).expect("appends a second entry");
+        let text = fs::read_to_string(&path).expect("reads the history file");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert!(
+            serde_json::from_str::<serde_json::Value>(lines[0]).is_err(),
+            "the torn line stays as it was: {text}"
+        );
+        let first: serde_json::Value =
+            serde_json::from_str(lines[1]).expect("the entry after it is readable");
+        assert_eq!(first["input"], "I apreciate it");
+        serde_json::from_str::<serde_json::Value>(lines[2]).expect("and so is the next one");
+        fs::remove_dir_all(&dir).expect("cleans up the temp directory");
+    }
+
+    #[test]
+    fn a_whole_file_gains_no_blank_line() {
+        let dir = temp_dir("whole");
+        let path = dir.join("history.jsonl");
+        append_to(&path, &sample()).expect("appends to a new file");
+        append_to(&path, &sample()).expect("appends to a whole file");
+        let text = fs::read_to_string(&path).expect("reads the history file");
+        assert_eq!(text.lines().count(), 2, "{text}");
+        assert!(!text.contains("\n\n"), "{text}");
         fs::remove_dir_all(&dir).expect("cleans up the temp directory");
     }
 
