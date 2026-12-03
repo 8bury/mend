@@ -222,7 +222,8 @@ fn still_ours(selection: Selection, bytes: &[u8]) -> bool {
 fn schedule_restore(selection: Selection, generation: u64) {
     thread::spawn(move || {
         thread::sleep(CLIPBOARD_RESTORE_DELAY);
-        let Due::Restore { original, pasted } = pending_state().due(generation) else {
+        let mut pending = pending_state();
+        let Due::Restore { original, pasted } = pending.due(generation) else {
             return;
         };
         let holds = selection.holds(TEXT_MIME, &pasted);
@@ -275,8 +276,8 @@ impl Job {
     pub(crate) fn begin(&mut self) -> Result<Option<Snapshot>, Error> {
         wait_for_settle();
         let selection = self.selection;
-        let adopted = pending_state().take_pending(|bytes| still_ours(selection, bytes));
-        if let Some(original) = adopted {
+        let mut pending = pending_state();
+        if let Some(original) = pending.take_pending(|bytes| still_ours(selection, bytes)) {
             return Ok(Some(original));
         }
         Ok(selection.snapshot().ok())
