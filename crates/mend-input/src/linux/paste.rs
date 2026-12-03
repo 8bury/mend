@@ -47,6 +47,7 @@ const PORTAL_FOCUS_SETTLE: Duration = Duration::from_millis(250);
 const PORTAL_CLIPBOARD_SETTLE: Duration = Duration::from_millis(150);
 const PORTAL_IDLE: Duration = Duration::from_secs(15);
 const X11_CLIPBOARD_SETTLE: Duration = Duration::from_millis(60);
+const PASTE_SETTLE: Duration = Duration::from_millis(100);
 
 pub(crate) const TEXT_MIME: &str = "text/plain;charset=utf-8";
 
@@ -120,6 +121,116 @@ fn close_when_idle(shared: Weak<Mutex<PortalSession>>) {
     }
 }
 
+#[derive(Default)]
+struct Pending {
+    generation: u64,
+    original: Option<Snapshot>,
+    pasted: Option<Vec<u8>>,
+    posted_at: Option<Instant>,
+}
+
+enum Due {
+    Restore { original: Snapshot, pasted: Vec<u8> },
+    Nothing,
+}
+
+static PENDING: OnceLock<Mutex<Pending>> = OnceLock::new();
+
+fn pending_state() -> std::sync::MutexGuard<'static, Pending> {
+    PENDING
+        .get_or_init(|| Mutex::new(Pending::default()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Pending {
+    fn remaining(&self, now: Instant) -> Duration {
+        self.posted_at.map_or(Duration::ZERO, |at| {
+            (at + PASTE_SETTLE).saturating_duration_since(now)
+        })
+    }
+
+    fn posted(&mut self, at: Instant) {
+        self.posted_at = Some(at);
+    }
+
+    fn prepare(
+        &mut self,
+        original: Option<Snapshot>,
+        still_holds: impl FnOnce(&[u8]) -> bool,
+    ) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        let pending_before = self.pasted.take().is_some_and(|bytes| still_holds(&bytes));
+        if let Some(original) = original {
+            self.original = Some(original);
+        } else if !pending_before {
+            self.original = None;
+        }
+        self.generation
+    }
+
+    fn commit(&mut self, text: &str) -> u64 {
+        self.pasted = Some(text.as_bytes().to_vec());
+        self.generation
+    }
+
+    fn clear_pending(&mut self) {
+        self.pasted = None;
+        self.original = None;
+    }
+
+    fn take_pending(&mut self, still_holds: impl FnOnce(&[u8]) -> bool) -> Option<Snapshot> {
+        self.generation = self.generation.wrapping_add(1);
+        let held = self.pasted.take().is_some_and(|bytes| still_holds(&bytes));
+        if held {
+            self.original.take()
+        } else {
+            self.original = None;
+            None
+        }
+    }
+
+    fn supersede(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.pasted = None;
+        self.original = None;
+    }
+
+    fn due(&mut self, generation: u64) -> Due {
+        if self.generation != generation {
+            return Due::Nothing;
+        }
+        match (self.pasted.take(), self.original.take()) {
+            (Some(pasted), Some(original)) => Due::Restore { original, pasted },
+            _ => Due::Nothing,
+        }
+    }
+}
+
+fn wait_for_settle() {
+    let remaining = pending_state().remaining(Instant::now());
+    if !remaining.is_zero() {
+        thread::sleep(remaining);
+    }
+}
+
+fn still_ours(selection: Selection, bytes: &[u8]) -> bool {
+    selection.holds(TEXT_MIME, bytes).unwrap_or(true)
+}
+
+fn schedule_restore(selection: Selection, generation: u64) {
+    thread::spawn(move || {
+        thread::sleep(CLIPBOARD_RESTORE_DELAY);
+        let Due::Restore { original, pasted } = pending_state().due(generation) else {
+            return;
+        };
+        let holds = selection.holds(TEXT_MIME, &pasted);
+        if let Some(problem) = put_back_after_paste(holds, || selection.restore(original)) {
+            warn(problem);
+        }
+    });
+}
+
 impl Job {
     pub(crate) fn new() -> Result<Self, Error> {
         let mut job = Self::for_selection(selection())?;
@@ -161,10 +272,17 @@ impl Job {
     }
 
     pub(crate) fn begin(&mut self) -> Result<Option<Snapshot>, Error> {
-        Ok(self.selection.snapshot().ok())
+        wait_for_settle();
+        let selection = self.selection;
+        let adopted = pending_state().take_pending(|bytes| still_ours(selection, bytes));
+        if let Some(original) = adopted {
+            return Ok(Some(original));
+        }
+        Ok(selection.snapshot().ok())
     }
 
     pub(crate) fn clear(&mut self) -> Result<(), Error> {
+        wait_for_settle();
         if self.selection == Selection::Wayland && clipboard::wayland_without_data_control() {
             self.selection.ensure_restorable()?;
             require_wl_copy()?;
@@ -212,25 +330,32 @@ impl Job {
                 "refusing to paste an empty replacement".into(),
             ));
         }
-        self.copy_text(text)?;
-        self.send_chord(Chord::Paste)?;
-        let Some(original) = original else {
-            return Ok(());
-        };
-        thread::sleep(CLIPBOARD_RESTORE_DELAY);
         let selection = self.selection;
-        let holds = selection.holds(TEXT_MIME, text.as_bytes());
-        if let Some(problem) = put_back_after_paste(holds, || selection.restore(original)) {
-            warn(problem);
+        wait_for_settle();
+        let generation = pending_state().prepare(original, |bytes| still_ours(selection, bytes));
+        let result = self
+            .copy_text(text)
+            .and_then(|()| self.send_chord(Chord::Paste));
+        let mut pending = pending_state();
+        pending.posted(Instant::now());
+        if let Err(error) = result {
+            pending.clear_pending();
+            return Err(error);
         }
+        pending.commit(text);
+        drop(pending);
+        schedule_restore(selection, generation);
         Ok(())
     }
 
     pub(crate) fn restore(&mut self, snapshot: Snapshot) -> Result<(), Error> {
+        wait_for_settle();
+        pending_state().supersede();
         self.selection.restore(snapshot)
     }
 
     fn copy_text(&mut self, text: &str) -> Result<(), Error> {
+        wait_for_settle();
         match &mut self.backend {
             Backend::X11(paster) => paster.copy(text),
             Backend::Wayland(_) => wayland_copy(text),
@@ -238,6 +363,7 @@ impl Job {
     }
 
     fn send_chord(&mut self, chord: Chord) -> Result<(), Error> {
+        wait_for_settle();
         let shift = self.plan().shifted && matches!(chord, Chord::Copy | Chord::Paste);
         match &mut self.backend {
             Backend::X11(paster) => paster.chord(chord, shift),
@@ -252,6 +378,8 @@ impl Job {
 }
 
 pub(super) fn keep(text: &str) -> Result<(), Error> {
+    wait_for_settle();
+    pending_state().supersede();
     let selection = selection();
     if prefers_wl_copy(selection, std::env::var_os("PATH").as_deref()) && wayland_copy(text).is_ok()
     {
@@ -660,6 +788,123 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", script]);
         command
+    }
+
+    fn original() -> Snapshot {
+        Snapshot::Wayland {
+            formats: vec![(TEXT_MIME.to_owned(), b"before the edit".to_vec())],
+            skipped: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_lone_paste_never_waits() {
+        let pending = Pending::default();
+        assert_eq!(pending.remaining(Instant::now()), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_back_to_back_paste_waits_only_for_what_is_left_of_the_window() {
+        let mut pending = Pending::default();
+        let posted = Instant::now();
+        pending.posted(posted);
+        assert_eq!(
+            pending.remaining(posted + Duration::from_millis(30)),
+            PASTE_SETTLE - Duration::from_millis(30)
+        );
+        assert_eq!(pending.remaining(posted + PASTE_SETTLE), Duration::ZERO);
+    }
+
+    #[test]
+    fn the_newest_paste_sets_the_window() {
+        let mut pending = Pending::default();
+        let first = Instant::now();
+        pending.posted(first);
+        pending.posted(first + Duration::from_millis(90));
+        assert_eq!(
+            pending.remaining(first + Duration::from_millis(100)),
+            PASTE_SETTLE - Duration::from_millis(10)
+        );
+    }
+
+    #[test]
+    fn the_settle_window_ends_long_before_the_clipboard_comes_back() {
+        assert!(PASTE_SETTLE < CLIPBOARD_RESTORE_DELAY);
+    }
+
+    #[test]
+    fn a_capture_that_starts_before_the_restore_adopts_its_original() {
+        let expected = original();
+        let mut pending = Pending::default();
+        pending.prepare(Some(expected.clone()), |_| false);
+        let generation = pending.commit("the fixed text");
+        assert_eq!(
+            pending.take_pending(|bytes| bytes == b"the fixed text"),
+            Some(expected),
+            "the clipboard from before the paste comes back, not the paste"
+        );
+        assert!(
+            matches!(pending.due(generation), Due::Nothing),
+            "the adopted restore stands down"
+        );
+    }
+
+    #[test]
+    fn a_capture_after_someone_else_copied_snapshots_the_new_clipboard() {
+        let mut pending = Pending::default();
+        pending.prepare(Some(original()), |_| false);
+        pending.commit("the fixed text");
+        assert_eq!(pending.take_pending(|_| false), None);
+        assert_eq!(pending.take_pending(|_| true), None);
+    }
+
+    #[test]
+    fn a_failed_paste_restores_nothing() {
+        let mut pending = Pending::default();
+        let generation = pending.prepare(Some(original()), |_| false);
+        pending.clear_pending();
+        assert!(
+            matches!(pending.due(generation), Due::Nothing),
+            "whatever reached the clipboard stays there"
+        );
+    }
+
+    #[test]
+    fn a_newer_paste_supersedes_the_scheduled_restore() {
+        let mut pending = Pending::default();
+        let first = pending.prepare(Some(original()), |_| false);
+        pending.commit("the first fix");
+        let second = pending.prepare(Some(original()), |bytes| bytes == b"the first fix");
+        pending.commit("the second fix");
+        assert!(matches!(pending.due(first), Due::Nothing));
+        assert!(matches!(pending.due(second), Due::Restore { .. }));
+    }
+
+    #[test]
+    fn a_paste_without_a_readable_clipboard_keeps_the_earlier_original() {
+        let expected = original();
+        let mut pending = Pending::default();
+        pending.prepare(Some(expected.clone()), |_| false);
+        let first = pending.commit("the first fix");
+        let second = pending.prepare(None, |bytes| bytes == b"the first fix");
+        pending.commit("the second fix");
+        assert!(matches!(pending.due(first), Due::Nothing));
+        assert!(matches!(
+            pending.due(second),
+            Due::Restore { original, .. } if original == expected
+        ));
+    }
+
+    #[test]
+    fn a_kept_text_stands_down_the_pending_restore() {
+        let mut pending = Pending::default();
+        pending.prepare(Some(original()), |_| false);
+        let generation = pending.commit("the fixed text");
+        pending.supersede();
+        assert!(
+            matches!(pending.due(generation), Due::Nothing),
+            "the kept text is not replaced by the clipboard from before the paste"
+        );
     }
 
     #[test]
