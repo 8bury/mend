@@ -267,7 +267,10 @@ fn replace_selection<J: ClipboardJob>(
 
 fn clear<J: ClipboardJob>(job: &mut J, when: &str) -> Result<(), Error> {
     job.clear()?;
-    if job.clipboard_text()?.is_some_and(|text| !text.is_empty()) {
+    if job
+        .clipboard_text()?
+        .is_some_and(|text| !text.trim().is_empty())
+    {
         return Err(Error::Failed(format!(
             "the clipboard still held text {when}"
         )));
@@ -591,6 +594,20 @@ mod tests {
         assert_eq!(fake.selects, 0);
         assert_eq!(fake.copy_calls, 0);
         assert_eq!(fake.restored, [original()]);
+    }
+
+    #[test]
+    fn a_clear_that_leaves_only_whitespace_counts_as_cleared() {
+        let mut fake = Fake::new().copies(&[Some("teh cat")]);
+        fake.clear_leaves_text = true;
+        fake.clipboard = Some("  \n ".to_owned());
+
+        let (text, snapshot) = capture_job(&mut fake, timing()).unwrap();
+
+        assert_eq!(text, "teh cat");
+        assert_eq!(snapshot, Some(original()));
+        assert_eq!(fake.copy_calls, 1);
+        assert_eq!(fake.clears, 1);
     }
 
     #[test]

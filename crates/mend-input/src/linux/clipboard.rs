@@ -128,12 +128,17 @@ impl Selection {
     pub(crate) fn restore(self, snapshot: Snapshot) -> Result<()> {
         match snapshot {
             Snapshot::Empty => self.clear(),
-            Snapshot::Wayland { formats, skipped } => {
-                restore_formats(formats, skipped, wayland::serve)
+            Snapshot::Wayland { formats, skipped } => restore_formats(
+                formats,
+                skipped,
+                !wayland::offers_data_control(),
+                wayland::serve,
+            ),
+            Snapshot::X11 { formats, skipped } => {
+                restore_formats(formats, skipped, false, |formats| {
+                    x11::serve(formats.into_iter().map(|(_, format)| format).collect())
+                })
             }
-            Snapshot::X11 { formats, skipped } => restore_formats(formats, skipped, |formats| {
-                x11::serve(formats.into_iter().map(|(_, format)| format).collect())
-            }),
         }
     }
 
@@ -176,9 +181,10 @@ enum Restore<T> {
 fn restore_formats<T>(
     formats: Vec<(String, T)>,
     skipped: Vec<String>,
+    one_format: bool,
     serve: impl FnOnce(Vec<(String, T)>) -> Result<()>,
 ) -> Result<()> {
-    match restore_plan(formats, skipped) {
+    match restore_plan(formats, skipped, one_format) {
         Restore::Whole(formats) => serve(formats),
         Restore::Partial(formats, why) => {
             serve(formats)?;
@@ -187,9 +193,20 @@ fn restore_formats<T>(
     }
 }
 
-fn restore_plan<T>(formats: Vec<(String, T)>, skipped: Vec<String>) -> Restore<T> {
+fn restore_plan<T>(
+    formats: Vec<(String, T)>,
+    skipped: Vec<String>,
+    one_format: bool,
+) -> Restore<T> {
     if skipped.is_empty() {
         return Restore::Whole(formats);
+    }
+    let unread = names(&skipped);
+    if !one_format {
+        return Restore::Partial(
+            formats,
+            format!("the clipboard was only partly restored: {unread} could not be read"),
+        );
     }
     let mut dropped = skipped;
     let mut text = Vec::new();
@@ -204,10 +221,7 @@ fn restore_plan<T>(formats: Vec<(String, T)>, skipped: Vec<String>) -> Restore<T
     if text.is_empty() {
         return Restore::Partial(
             other,
-            format!(
-                "the clipboard was only partly restored: {} could not be read",
-                names(&dropped)
-            ),
+            format!("the clipboard was only partly restored: {unread} could not be read"),
         );
     }
     dropped.extend(other.into_iter().map(|(name, _)| name));
@@ -290,11 +304,14 @@ fn failed(why: impl Into<String>) -> Error {
     Error::Failed(why.into())
 }
 
-fn too_large() -> Error {
-    failed(format!(
-        "the clipboard holds more than {} MiB",
-        CAP / (1024 * 1024)
-    ))
+fn too_large(budget: usize) -> Error {
+    let mib = budget / (1024 * 1024);
+    let limit = if mib > 0 {
+        format!("{mib} MiB")
+    } else {
+        format!("{} KiB", (budget / 1024).max(1))
+    };
+    failed(format!("the clipboard holds more than {limit}"))
 }
 
 fn preferred(mime: &str) -> Option<usize> {
@@ -499,7 +516,7 @@ fn read_bounded(fd: OwnedFd, budget: usize, deadline: Instant) -> Result<Vec<u8>
             Ok(0) => return Ok(data),
             Ok(read) => {
                 if data.len() + read > budget {
-                    return Err(too_large());
+                    return Err(too_large(budget));
                 }
                 data.extend_from_slice(&buffer[..read]);
             }
@@ -664,7 +681,7 @@ macro_rules! data_control {
             session.connection.flush().map_err(|error| {
                 failed(format!("could not read the clipboard: {error}"))
             })?;
-            let data = read_bounded(read, TEXT_CAP, Instant::now() + READ_DEADLINE)
+            let data = read_bounded(read, CAP, Instant::now() + READ_DEADLINE)
                 .map_err(|_| failed(format!("could not read the clipboard's {mime}")))?;
             Ok(data == bytes)
         }
@@ -1071,7 +1088,7 @@ mod wayland {
             if !listed.lines().map(str::trim).any(|offered| offered == mime) {
                 return Ok(false);
             }
-            let data = wl_paste(&["--no-newline", "--type", mime], TEXT_CAP, deadline)?
+            let data = wl_paste(&["--no-newline", "--type", mime], CAP, deadline)?
                 .ok_or_else(|| failed(format!("wl-paste could not read the clipboard's {mime}")))?;
             Ok(data == bytes)
         }
@@ -1212,7 +1229,7 @@ mod x11 {
             .reply()?
             .atom;
         let window = window(&connection, screen)?;
-        let format = convert(&connection, &atoms, window, target, bytes.len(), deadline);
+        let format = convert(&connection, &atoms, window, target, CAP, deadline);
         let _ = connection.destroy_window(window);
         let _ = connection.flush();
         Ok(format?.is_some_and(|format| format.data == bytes))
@@ -1459,7 +1476,7 @@ mod x11 {
             .reply()?;
         if reply.type_ != atoms.INCR {
             if reply.value.len() > budget {
-                return Err(too_large());
+                return Err(too_large(budget));
             }
             return Ok(Some(X11Format {
                 target,
@@ -1490,7 +1507,7 @@ mod x11 {
                         return Ok(Some(format));
                     }
                     if format.data.len() + chunk.value.len() > budget {
-                        return Err(too_large());
+                        return Err(too_large(budget));
                     }
                     format.type_ = chunk.type_;
                     format.format = chunk.format;
@@ -1702,6 +1719,17 @@ mod tests {
     }
 
     #[test]
+    fn the_over_the_limit_message_names_the_limit_that_was_hit() {
+        let clipboard = too_large(CAP).to_string();
+        let text = too_large(TEXT_CAP).to_string();
+        let small = too_large(2048).to_string();
+
+        assert!(clipboard.contains("32 MiB"), "{clipboard}");
+        assert!(text.contains("1 MiB"), "{text}");
+        assert!(small.contains("2 KiB"), "{small}");
+    }
+
+    #[test]
     fn reading_returns_everything_within_the_cap() {
         let (read, write) = pipe().unwrap();
         let writer = thread::spawn(move || {
@@ -1899,7 +1927,8 @@ mod tests {
         assert_eq!(
             restore_plan(
                 vec![("text/plain".to_owned(), 1), ("image/png".to_owned(), 2)],
-                Vec::new()
+                Vec::new(),
+                true
             ),
             Restore::Whole(vec![
                 ("text/plain".to_owned(), 1),
@@ -1907,16 +1936,17 @@ mod tests {
             ])
         );
         assert_eq!(
-            restore_plan::<u8>(Vec::new(), Vec::new()),
+            restore_plan::<u8>(Vec::new(), Vec::new(), true),
             Restore::Whole(Vec::new())
         );
     }
 
     #[test]
-    fn a_partial_snapshot_puts_the_text_back_and_says_what_was_lost() {
+    fn a_partial_snapshot_on_a_single_format_backend_puts_the_text_back() {
         let plan = restore_plan(
             vec![("text/plain".to_owned(), 1u8), ("image/png".to_owned(), 2)],
             vec!["image/heic".to_owned()],
+            true,
         );
         match plan {
             Restore::Partial(formats, why) => {
@@ -1929,10 +1959,32 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_snapshot_keeps_every_format_that_could_be_read() {
+        let plan = restore_plan(
+            vec![("text/plain".to_owned(), 1u8), ("image/png".to_owned(), 2)],
+            vec!["image/heic".to_owned()],
+            false,
+        );
+        match plan {
+            Restore::Partial(formats, why) => {
+                assert_eq!(
+                    formats,
+                    vec![("text/plain".to_owned(), 1), ("image/png".to_owned(), 2)],
+                    "the image that was read must go back with the text"
+                );
+                assert!(why.contains("image/heic"), "{why}");
+                assert!(!why.contains("image/png"), "{why}");
+            }
+            other => panic!("a readable image must still go back: {other:?}"),
+        }
+    }
+
+    #[test]
     fn a_partial_snapshot_with_no_text_puts_the_readable_formats_back() {
         let plan = restore_plan(
             vec![("image/png".to_owned(), 1u8), ("image/bmp".to_owned(), 2)],
             vec!["image/heic".to_owned()],
+            true,
         );
         match plan {
             Restore::Partial(formats, why) => {
@@ -1948,11 +2000,12 @@ mod tests {
     }
 
     #[test]
-    fn a_partial_restore_serves_the_text_and_reports_the_rest() {
+    fn a_partial_restore_on_a_single_format_backend_serves_the_text() {
         let mut served = Vec::new();
         let result = restore_formats(
             vec![("text/plain".to_owned(), 1u8), ("image/png".to_owned(), 2)],
             vec!["image/heic".to_owned()],
+            true,
             |formats| {
                 served = formats;
                 Ok(())
@@ -1964,11 +2017,34 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_restore_serves_every_format_it_could_read() {
+        let mut served = Vec::new();
+        let result = restore_formats(
+            vec![("text/plain".to_owned(), 1u8), ("image/png".to_owned(), 2)],
+            vec!["image/heic".to_owned()],
+            false,
+            |formats| {
+                served = formats;
+                Ok(())
+            },
+        );
+        assert_eq!(
+            served,
+            vec![("text/plain".to_owned(), 1), ("image/png".to_owned(), 2)]
+        );
+        let error = result.unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("partly restored"), "{message}");
+        assert!(message.contains("image/heic"), "{message}");
+    }
+
+    #[test]
     fn a_partial_restore_with_no_text_still_takes_the_clipboard_back() {
         let mut served = Vec::new();
         let result = restore_formats(
             vec![("image/png".to_owned(), 1u8)],
             vec!["image/heic".to_owned()],
+            false,
             |formats| {
                 served = formats;
                 Ok(())

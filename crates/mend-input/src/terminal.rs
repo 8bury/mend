@@ -44,6 +44,15 @@ const TERMINALS: &[&str] = &[
     "terminator",
     "xfce4-terminal",
     "lxterminal",
+    "qterminal",
+    "roxterm",
+    "eterm",
+    "guake",
+    "tilda",
+    "terminology",
+    "deepin-terminal",
+    "tabby",
+    "hyper",
     "warp",
     "dev.warp.warp-stable",
     "rio",
@@ -54,6 +63,8 @@ const TERMINALS: &[&str] = &[
     "com.apple.terminal",
     "com.googlecode.iterm2",
     "windowsterminal",
+    "wt",
+    "openconsole",
     "conhost",
     "cmd",
     "powershell",
@@ -155,6 +166,26 @@ mod tests {
         assert_eq!(classify(Some("org.gnome.Terminal.desktop")), TERMINAL);
         assert_eq!(classify(Some(" kitty ")), TERMINAL);
         assert_eq!(classify(Some("KITTY")), TERMINAL);
+    }
+
+    #[test]
+    fn smaller_terminals_still_get_the_shifted_chords() {
+        for app in [
+            "qterminal",
+            "roxterm",
+            "eterm",
+            "guake",
+            "tilda",
+            "terminology",
+            "deepin-terminal",
+            "tabby",
+            "hyper",
+            "wt",
+            r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.0.0.0_x64__8wekyb3d8bbwe\wt.exe",
+            "OpenConsole.exe",
+        ] {
+            assert_eq!(classify(Some(app)), TERMINAL, "{app}");
+        }
     }
 
     #[test]
