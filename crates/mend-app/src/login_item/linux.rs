@@ -15,9 +15,29 @@ pub fn enabled() -> Result<bool, String> {
 
 pub fn set(on: bool) -> Result<(), String> {
     let directory = autostart_dir().ok_or_else(config_dir_unavailable)?;
+    set_in(&directory, on, &launcher()?)
+}
+
+pub fn tidy() -> Result<(), String> {
+    let directory = autostart_dir().ok_or_else(config_dir_unavailable)?;
+    let executable = launcher()?;
+    refresh_in(&directory, &executable)
+}
+
+fn launcher() -> Result<PathBuf, String> {
     let executable = std::env::current_exe()
         .map_err(|error| format!("could not locate the Mend executable: {error}"))?;
-    set_in(&directory, on, &executable)
+    Ok(replaced(&executable))
+}
+
+fn replaced(executable: &Path) -> PathBuf {
+    match executable
+        .to_str()
+        .and_then(|path| path.strip_suffix(" (deleted)"))
+    {
+        Some(path) if !executable.is_file() => PathBuf::from(path),
+        _ => executable.to_path_buf(),
+    }
 }
 
 fn config_dir_unavailable() -> String {
@@ -73,6 +93,40 @@ fn read(path: &Path) -> Result<Option<String>, String> {
         Ok(entry) => Ok(Some(entry)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("could not read {}: {error}", path.display())),
+    }
+}
+
+fn refresh_in(directory: &Path, executable: &Path) -> Result<(), String> {
+    let path = entry_path(directory);
+    let Some(current) = read(&path)? else {
+        return Ok(());
+    };
+    if !ours(&current) || !starts(&current) || !executable.is_file() {
+        return Ok(());
+    }
+    let stale = program(&current).is_none_or(|program| program != executable && !program.is_file());
+    if !stale {
+        return Ok(());
+    }
+    write_atomically(&path, &entry(executable))
+}
+
+fn program(entry: &str) -> Option<PathBuf> {
+    let exec = entry
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Exec="))?;
+    let mut characters = exec.strip_prefix('"')?.chars();
+    let mut program = String::new();
+    loop {
+        match characters.next()? {
+            '"' => return Some(PathBuf::from(program)),
+            '\\' => program.push(characters.next()?),
+            '%' => {
+                characters.next()?;
+                program.push('%');
+            }
+            character => program.push(character),
+        }
     }
 }
 
@@ -263,5 +317,97 @@ mod tests {
             "\"/a b/\\$me/\\`x\\`/\\\"y\\\"/100%%\""
         );
         assert_eq!(exec_argument("/a\\b"), "\"/a\\\\b\"");
+    }
+
+    #[test]
+    fn the_program_reads_back_through_the_exec_quoting() {
+        for path in [
+            "/opt/mend",
+            "/a b/$me/`x`/\"y\"/100%",
+            "/a\\b",
+            "/nowhere/mend",
+        ] {
+            assert_eq!(
+                program(&entry(Path::new(path))),
+                Some(PathBuf::from(path)),
+                "{path}"
+            );
+        }
+        assert_eq!(program("[Desktop Entry]\nType=Application\n"), None);
+        assert_eq!(program("[Desktop Entry]\nExec=mend-app\n"), None);
+        assert_eq!(program("[Desktop Entry]\nExec=\"/unterminated\n"), None);
+    }
+
+    #[test]
+    fn an_entry_whose_program_is_gone_points_at_this_mend() {
+        let dir = temp_dir("refresh");
+        let launcher = dir.join("mend");
+        fs::write(&launcher, "").expect("writes the launcher");
+        let path = entry_path(&dir);
+        fs::write(&path, entry(Path::new("/tmp/downloads/mend"))).expect("writes a moved entry");
+        refresh_in(&dir, &launcher).expect("refreshes the entry");
+        assert_eq!(
+            fs::read_to_string(&path).expect("reads the entry"),
+            entry(&launcher)
+        );
+        fs::write(&path, entry(&launcher)).expect("writes a current entry");
+        refresh_in(&dir, &launcher).expect("refreshes a current entry");
+        assert_eq!(
+            fs::read_to_string(&path).expect("reads the entry"),
+            entry(&launcher)
+        );
+        assert_eq!(
+            listing(&dir),
+            vec!["app.mend.desktop".to_string(), "mend".to_string()]
+        );
+        fs::remove_dir_all(&dir).expect("cleans up the temp directory");
+    }
+
+    #[test]
+    fn a_disabled_entry_keeps_starting_a_gone_program() {
+        let dir = temp_dir("disabled");
+        let launcher = dir.join("mend");
+        fs::write(&launcher, "").expect("writes the launcher");
+        let path = entry_path(&dir);
+        let off = format!("{}Hidden=true\n", entry(Path::new("/tmp/gone")));
+        fs::write(&path, &off).expect("writes a hidden entry");
+        refresh_in(&dir, &launcher).expect("refreshes the entry");
+        assert_eq!(fs::read_to_string(&path).expect("reads the entry"), off);
+        fs::remove_dir_all(&dir).expect("cleans up the temp directory");
+    }
+
+    #[test]
+    fn a_refresh_leaves_a_foreign_entry_and_an_absent_one_alone() {
+        let dir = temp_dir("refresh-foreign");
+        let launcher = dir.join("mend");
+        fs::write(&launcher, "").expect("writes the launcher");
+        refresh_in(&dir, &launcher).expect("refreshing nothing is fine");
+        assert!(listing(&dir) == vec!["mend".to_string()]);
+        let theirs = "[Desktop Entry]\nExec=\"/tmp/gone\"\n";
+        fs::write(entry_path(&dir), theirs).expect("writes someone else's entry");
+        refresh_in(&dir, &launcher).expect("refreshes the entry");
+        assert_eq!(
+            fs::read_to_string(entry_path(&dir)).expect("reads the entry"),
+            theirs
+        );
+        fs::remove_dir_all(&dir).expect("cleans up the temp directory");
+    }
+
+    #[test]
+    fn a_replaced_binary_is_named_without_the_deleted_marker() {
+        assert_eq!(
+            replaced(Path::new("/usr/bin/mend-app (deleted)")),
+            PathBuf::from("/usr/bin/mend-app")
+        );
+        assert_eq!(
+            replaced(Path::new("/usr/bin/mend-app")),
+            PathBuf::from("/usr/bin/mend-app")
+        );
+        let existing = std::env::current_exe().expect("locates the test binary");
+        assert_eq!(
+            replaced(&existing),
+            existing,
+            "a live binary keeps its path"
+        );
     }
 }

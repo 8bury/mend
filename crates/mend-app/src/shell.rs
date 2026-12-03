@@ -40,6 +40,7 @@ pub struct Shell {
     quitting: Option<Instant>,
     released: bool,
     errors: Vec<String>,
+    popup_problem: Option<String>,
 }
 
 impl Shell {
@@ -71,6 +72,7 @@ impl Shell {
             quitting: None,
             released: false,
             errors: Vec::new(),
+            popup_problem: None,
         }
     }
 
@@ -105,9 +107,28 @@ impl Shell {
     }
 
     fn stop(&self) {
-        if let Some(app) = &self.app {
-            app.quit();
+        let Some(app) = &self.app else {
+            return;
+        };
+        #[cfg(target_os = "linux")]
+        self.close_settings();
+        app.quit();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn close_settings(&self) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        if !settings.is_visible() {
+            return;
         }
+        settings.close();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while settings.is_visible() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 
     fn deliver(&mut self, event: Event) -> bool {
@@ -183,6 +204,10 @@ impl Shell {
     fn tick(&mut self) -> bool {
         self.install();
         self.refresh_tooltip();
+        #[cfg(target_os = "linux")]
+        if self.note_popup() {
+            self.refresh_menu();
+        }
         let mut events: Vec<Event> = Vec::new();
         while let Ok(event) = self.inbox.try_recv() {
             events.push(event);
@@ -204,6 +229,28 @@ impl Shell {
         changed
     }
 
+    #[cfg(target_os = "linux")]
+    fn note_popup(&mut self) -> bool {
+        let wanted = self
+            .overlay
+            .as_ref()
+            .and_then(|overlay| popup_problem(overlay.availability(), overlay.failure()));
+        if wanted == self.popup_problem {
+            return false;
+        }
+        self.popup_problem = wanted;
+        true
+    }
+
+    fn refresh_menu(&self) {
+        let Some(tray) = &self.tray else {
+            return;
+        };
+        let mut problems = self.problems.clone();
+        problems.extend(self.popup_problem.clone());
+        tray.set_menu(menu(&problems, &self.errors));
+    }
+
     fn install(&mut self) {
         let errors = match self.registry.install() {
             Ok(()) => Vec::new(),
@@ -213,9 +260,7 @@ impl Shell {
             return;
         }
         self.errors = errors;
-        if let Some(tray) = &self.tray {
-            tray.set_menu(menu(&self.problems, &self.errors));
-        }
+        self.refresh_menu();
     }
 
     fn refresh_tooltip(&mut self) {
@@ -295,6 +340,17 @@ fn tooltip(shortcut: &Shortcut) -> String {
     )
 }
 
+#[cfg(target_os = "linux")]
+fn popup_problem(availability: rune::Availability, failure: Option<String>) -> Option<String> {
+    if availability != rune::Availability::Unavailable {
+        return None;
+    }
+    Some(match failure {
+        Some(reason) => format!("the review popup could not open: {reason}"),
+        None => "the review popup could not open: Mend cannot reach your display".to_string(),
+    })
+}
+
 fn reopened(shell: &mut Shell, _visible: bool, _tx: &mut Tx) -> bool {
     shell.open_settings(Pane::General);
     true
@@ -356,6 +412,10 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
     match tray(handle.clone(), press, window, &problems, tip) {
         Ok(tray) => shell.tray = Some(tray),
         Err(error) => eprintln!("mend: the tray icon is unavailable: {error}"),
+    }
+    #[cfg(target_os = "linux")]
+    if let Err(error) = crate::login_item::tidy() {
+        eprintln!("mend: {error}");
     }
     let card = app.overlay(overlay::spec(), Card::new(shell.press()));
     handle.update(move |shell, _| shell.overlay = Some(card));
@@ -708,6 +768,22 @@ mod tests {
         assert!(matches!(&items[4], TrayItem::Action { id, .. } if id == "shortcut-0"));
         assert!(matches!(items[5], TrayItem::Separator));
         assert!(matches!(&items[6], TrayItem::Action { id, .. } if id == "quit"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_popup_that_could_not_open_says_why() {
+        use rune::Availability;
+        assert_eq!(popup_problem(Availability::Available, None), None);
+        assert_eq!(popup_problem(Availability::Unknown, None), None);
+        let refused = popup_problem(
+            Availability::Unavailable,
+            Some("no layer-shell".to_string()),
+        )
+        .expect("an unavailable popup is a problem");
+        assert!(refused.contains("no layer-shell"), "{refused}");
+        let silent = popup_problem(Availability::Unavailable, None).expect("a problem");
+        assert!(silent.contains("display"), "{silent}");
     }
 
     #[test]

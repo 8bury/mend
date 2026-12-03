@@ -64,7 +64,25 @@ fn x11_app() -> Option<String> {
         .reply()
         .ok()?
         .value;
-    wm_class(&raw)
+    wm_class(&raw).or_else(|| process_app(&connection, window))
+}
+
+fn process_app(connection: &impl x11rb::connection::Connection, window: Window) -> Option<String> {
+    let pid = intern(connection, b"_NET_WM_PID")?;
+    let pid = property(connection, window, pid, AtomEnum::CARDINAL.into())?;
+    process_name(pid)
+}
+
+fn process_name(pid: u32) -> Option<String> {
+    std::fs::read_link(format!("/proc/{pid}/exe"))
+        .ok()
+        .as_deref()
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str())
+        .map(str::to_owned)
+        .or_else(|| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok())
+        .map(|name| name.trim().to_ascii_lowercase())
+        .filter(|name| !name.is_empty())
 }
 
 fn wm_class(raw: &[u8]) -> Option<String> {
@@ -209,5 +227,13 @@ mod tests {
     fn an_x11_window_class_without_a_class_falls_back_to_the_instance() {
         assert_eq!(wm_class(b"Alacritty\0").as_deref(), Some("Alacritty"));
         assert_eq!(wm_class(b""), None);
+    }
+
+    #[test]
+    fn a_window_without_a_class_names_its_process() {
+        let name = process_name(std::process::id()).expect("the test process has a name");
+        assert!(!name.is_empty(), "{name}");
+        assert_eq!(name, name.to_ascii_lowercase(), "{name}");
+        assert_eq!(process_name(0), None, "pid 0 has no process");
     }
 }
