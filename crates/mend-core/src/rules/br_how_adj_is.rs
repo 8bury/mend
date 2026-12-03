@@ -4,35 +4,77 @@ use harper_core::{Document, Span, Token, TokenKind, TokenStringExt};
 pub struct HowAdjIs;
 
 const REPORTING: &[&str] = &[
+    "ask",
+    "asks",
+    "asked",
+    "asking",
     "show",
     "shows",
     "showed",
     "shown",
+    "showing",
     "know",
     "knows",
     "knew",
+    "known",
+    "knowing",
     "see",
     "sees",
     "saw",
     "seen",
     "realize",
+    "realizes",
     "realized",
+    "realizing",
     "understand",
+    "understands",
     "understood",
+    "understanding",
     "imagine",
+    "imagines",
+    "imagined",
     "explain",
+    "explains",
     "explained",
+    "explaining",
     "tell",
+    "tells",
     "told",
+    "telling",
+    "say",
+    "says",
+    "said",
+    "saying",
     "notice",
+    "notices",
     "noticed",
+    "noticing",
     "believe",
+    "believes",
+    "believed",
+    "believing",
     "wonder",
+    "wonders",
+    "wondered",
+    "wondering",
     "remember",
+    "remembers",
+    "remembered",
+    "remembering",
     "forget",
+    "forgets",
+    "forgot",
+    "forgotten",
+    "forgetting",
     "learn",
+    "learns",
     "learned",
+    "learnt",
+    "learning",
     "check",
+    "checks",
+    "checked",
+    "checking",
 ];
 const DETERMINERS: &[&str] = &[
     "our", "the", "my", "your", "this", "his", "her", "their", "its", "these", "those",
@@ -190,11 +232,12 @@ impl Linter for HowAdjIs {
                         [sentence[subject].span.start..sentence[subject].span.end]
                         .iter()
                         .collect();
+                    let agreed = in_cases_of(sentence[verb].get_ch(source), &verb_word);
                     lints.push(Lint {
                         span: Span::new(sentence[verb].span.start, sentence[subject].span.end),
                         lint_kind: LintKind::WordOrder,
                         suggestions: vec![Suggestion::ReplaceWith(
-                            format!("{pronoun} {verb_word}").chars().collect(),
+                            format!("{pronoun} {agreed}").chars().collect(),
                         )],
                         message: "An indirect question keeps the subject first: `how old she is`."
                             .to_owned(),
@@ -311,6 +354,35 @@ mod tests {
         assert_eq!(
             fixes("she explained how cold were they"),
             ["she explained how cold they were"]
+        );
+    }
+
+    #[test]
+    fn a_reporting_verb_counts_in_any_of_its_forms() {
+        assert_eq!(fixes("i asked how old is she"), ["i asked how old she is"]);
+        assert_eq!(
+            fixes("she asks how long is the trip"),
+            ["she asks how long the trip is"]
+        );
+        assert_eq!(
+            fixes("he said how good is the food"),
+            ["he said how good the food is"]
+        );
+        assert_eq!(
+            fixes("i wondered how far is the airport"),
+            ["i wondered how far the airport is"]
+        );
+        assert_eq!(
+            fixes("they noticed how slow is the build"),
+            ["they noticed how slow the build is"]
+        );
+    }
+
+    #[test]
+    fn a_shouted_pronoun_keeps_the_case_of_the_verb() {
+        assert_eq!(
+            fixes("i wonder how good IS IT"),
+            ["i wonder how good IT IS"]
         );
     }
 

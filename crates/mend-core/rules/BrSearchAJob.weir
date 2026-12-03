@@ -1,12 +1,12 @@
 expr verbs [search, searches, searched, searching, look, looks, looked, looking]
 expr dets [a, an, the, my, our, your, new, this, that]
 expr nouns [job, jobs, work, position, positions, internship, internships, role, roles]
-expr particles [up, out, for]
+expr blockers [up, out, for, board, boards, queue, queues, market, markets, search, searches, posting, postings, listing, listings, portal, portals, log, logs, database, databases, file, files]
 
-expr main [<(@verbs @dets @nouns[., ?, ,]), ( )>, <(@verbs @dets @nouns !@particles), ( )>, <(@verbs @dets ADJ @nouns[., ?, ,]), ( )>, <(@verbs @dets ADJ @nouns !@particles), ( )>]
+expr main [<(@verbs @dets @nouns[., ?, ,]), ( )>, <(@verbs @dets @nouns !@blockers), ( )>, <(@verbs @dets ADJ @nouns[., ?, ,]), ( )>, <(@verbs @dets ADJ @nouns !@blockers), ( )>]
 
 let message "English looks `for` something: `I am looking for a job`."
-let description "Adds the missing `for` after `look` or `search` when a job, role or position follows, and leaves phrasal verbs like `look up` alone."
+let description "Adds the missing `for` after `look` or `search` when a job, role or position follows, and leaves phrasal verbs like `look up` and compound nouns like `job board` alone."
 let kind "Usage"
 let becomes " for "
 
@@ -31,3 +31,8 @@ allows "Search the index for the term."
 allows "He searched a database dump."
 allows "I look forward to the review."
 allows "The team is looking into it."
+allows "I searched the job queue for stuck tasks."
+allows "I searched the job queue."
+allows "I searched a job board for openings."
+allows "We looked the job market up last week."
+allows "She searched the work log for the error."

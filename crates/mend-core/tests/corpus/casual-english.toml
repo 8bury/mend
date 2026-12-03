@@ -57,3 +57,23 @@ note = "third person s already there"
 input = "I am used to it now."
 expected = "I am used to it now."
 note = "the corrected form of I am use to it"
+
+[[case]]
+input = "I searched the job queue for stuck tasks."
+expected = "I searched the job queue for stuck tasks."
+note = "a job queue is a thing you search, not a job you look for"
+
+[[case]]
+input = "I searched a job board for openings."
+expected = "I searched a job board for openings."
+note = "a job board is a compound noun"
+
+[[case]]
+input = "is that a problem for you"
+expected = "is that a problem for you"
+note = "a casual question without a question mark keeps its order"
+
+[[case]]
+input = "is the deploy done"
+expected = "is the deploy done"
+note = "a determiner after a leading is starts a question, not a dropped subject"
