@@ -178,8 +178,15 @@ impl Linter for GoToHome {
                 let Some(verb) = next_word_backwards(sentence, index) else {
                     continue;
                 };
-                if !VERBS.contains(&text(&sentence[verb], source).as_str())
-                    && !an_object_after_a_verb(sentence, source, verb)
+                let mut leader = verb;
+                if text(&sentence[leader], source) == "back" {
+                    let Some(before) = next_word_backwards(sentence, leader) else {
+                        continue;
+                    };
+                    leader = before;
+                }
+                if !VERBS.contains(&text(&sentence[leader], source).as_str())
+                    && !an_object_after_a_verb(sentence, source, leader)
                 {
                     continue;
                 }
@@ -305,6 +312,15 @@ mod tests {
         allows("He drove to home town on sunday.");
         allows("The plan is very close to home for me.");
         allows("We want to home in on the bug.");
+    }
+
+    #[test]
+    fn drops_the_preposition_after_back() {
+        assert_eq!(fixes("We went back to home."), ["We went back home."]);
+        assert_eq!(fixes("Let's go back to home."), ["Let's go back home."]);
+        assert_eq!(fixes("Take me back to home."), ["Take me back home."]);
+        allows("The road back to home is long.");
+        allows("We got back to home base at six.");
     }
 
     #[test]

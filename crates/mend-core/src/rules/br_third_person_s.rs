@@ -21,6 +21,13 @@ const COORDINATORS: &[&str] = &["and", "but", "nor", "or", "plus", "vs", "yet"];
 const CLAUSE_OPENERS: &[&str] = &[
     "because", "how", "if", "that", "what", "when", "where", "whether", "which", "who", "why",
 ];
+const INVARIANT_PAST: &[&str] = &[
+    "bet", "burst", "cast", "rid", "shed", "split", "thrust", "upset",
+];
+const SUBJECT_DETERMINERS: &[&str] = &[
+    "all", "any", "both", "each", "every", "her", "his", "its", "my", "no", "our", "some", "the",
+    "their", "these", "those", "your",
+];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -64,11 +71,18 @@ fn blocked_before(tokens: &[Token], source: &[char], index: usize) -> bool {
     false
 }
 
-fn is_base_verb(token: &Token) -> bool {
-    token.kind.is_verb()
-        && token.kind.is_verb_lemma()
-        && !token.kind.is_auxiliary_verb()
-        && !token.kind.is_adverb()
+fn is_base_verb(token: &Token, source: &[char]) -> bool {
+    if !token.kind.is_verb()
+        || !token.kind.is_verb_lemma()
+        || token.kind.is_auxiliary_verb()
+        || token.kind.is_adverb()
+    {
+        return false;
+    }
+    if token.kind.is_verb_simple_past_form() {
+        return false;
+    }
+    !INVARIANT_PAST.contains(&text(token, source).as_str())
 }
 
 fn ends_with_consonant_y(word: &str) -> bool {
@@ -150,7 +164,10 @@ fn this_reads_as_a_subject(tokens: &[Token], source: &[char], subject: usize, ve
     if kind.is_verb() || follows_a_finite_verb(tokens, subject) {
         return false;
     }
-    CLAUSE_OPENERS.contains(&word.as_str()) || kind.is_conjunction() || kind.is_adjective()
+    CLAUSE_OPENERS.contains(&word.as_str())
+        || SUBJECT_DETERMINERS.contains(&word.as_str())
+        || kind.is_conjunction()
+        || kind.is_adjective()
 }
 
 impl Linter for ThirdPersonS {
@@ -172,7 +189,7 @@ impl Linter for ThirdPersonS {
                 let Some(verb) = next_word(sentence, index) else {
                     continue;
                 };
-                if !is_base_verb(&sentence[verb]) {
+                if !is_base_verb(&sentence[verb], source) {
                     continue;
                 }
                 if subject == "this"
@@ -288,6 +305,48 @@ mod tests {
         allows("it works");
         allows("if it rains");
         allows("this gives me hope");
+    }
+
+    #[test]
+    fn a_past_tense_that_looks_like_the_base_form_stays_alone() {
+        allows("he cut it in half");
+        allows("he put it there");
+        allows("she set the table");
+        allows("it cost me 20 bucks");
+        allows("it hurt a lot");
+        allows("he hit the gym");
+        allows("she shut the door");
+        allows("he read the docs");
+        allows("it spread fast");
+        allows("he bet on it");
+        allows("he cast the vote");
+        allows("she burst out laughing");
+        allows("he split the bill");
+        allows("she shed a tear");
+        allows("it upset the whole team");
+    }
+
+    #[test]
+    fn a_determiner_after_the_verb_names_it() {
+        assert_eq!(fixes("this make no sense"), ["this makes no sense"]);
+        assert_eq!(
+            fixes("this make the difference"),
+            ["this makes the difference"]
+        );
+        assert_eq!(fixes("this make my day"), ["this makes my day"]);
+        allows("i really liked this post a lot");
+        allows("i loved the photos and this post a lot");
+    }
+
+    #[test]
+    fn a_bare_base_form_verb_still_takes_the_s() {
+        assert_eq!(fixes("he go to work"), ["he goes to work"]);
+        assert_eq!(fixes("she make a cake"), ["she makes a cake"]);
+        assert_eq!(fixes("it work fine"), ["it works fine"]);
+        assert_eq!(fixes("he want more"), ["he wants more"]);
+        assert_eq!(fixes("he finish the report"), ["he finishes the report"]);
+        assert_eq!(fixes("it break the build"), ["it breaks the build"]);
+        assert_eq!(fixes("she love it"), ["she loves it"]);
     }
 
     #[test]
