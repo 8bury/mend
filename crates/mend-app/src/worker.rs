@@ -67,9 +67,7 @@ impl<I: Input, R: Rules> Worker<I, R> {
                 None
             }
             Effect::Release => {
-                if let Some((_, held)) = self.selection.take() {
-                    self.input.cancel(held);
-                }
+                self.release();
                 Some(Event::Released)
             }
             Effect::Show { .. } | Effect::Hide => None,
@@ -77,9 +75,16 @@ impl<I: Input, R: Rules> Worker<I, R> {
     }
 
     fn capture(&mut self) -> Result<String, String> {
+        self.release();
         let (text, held) = self.input.capture()?;
         self.selection = Some((text.clone(), held));
         Ok(text)
+    }
+
+    fn release(&mut self) {
+        if let Some((_, held)) = self.selection.take() {
+            self.input.cancel(held);
+        }
     }
 
     fn check(&mut self) -> Vec<Issue> {
@@ -214,6 +219,30 @@ mod tests {
         let mut worker = Worker::new(FakeInput::default(), FakeRules::default());
         assert_eq!(worker.perform(Effect::Release), Some(Event::Released));
         assert!(worker.input.cancelled.is_empty());
+    }
+
+    #[test]
+    fn a_new_capture_hands_back_the_selection_it_replaces() {
+        let mut worker = Worker::new(
+            FakeInput {
+                captures: vec![Ok("teh cat".to_string()), Ok("teh dog".to_string())],
+                ..FakeInput::default()
+            },
+            FakeRules::default(),
+        );
+        worker.perform(Effect::Capture(1));
+        worker.perform(Effect::Capture(2));
+        assert_eq!(
+            worker.input.cancelled,
+            vec!["teh cat".to_string()],
+            "the abandoned selection is put back before the new capture"
+        );
+        assert_eq!(worker.perform(Effect::Release), Some(Event::Released));
+        assert_eq!(
+            worker.input.cancelled,
+            vec!["teh cat".to_string(), "teh dog".to_string()],
+            "the selection in use is released once"
+        );
     }
 
     #[test]
