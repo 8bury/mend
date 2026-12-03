@@ -51,21 +51,10 @@ fn set(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| !value.is_empty())
 }
 
-fn desktop_assigns() -> bool {
-    owner() == Owner::Hyprland
-}
-
-fn portal_id(shortcut: &Shortcut, desktop_assigns: bool) -> String {
-    if desktop_assigns {
-        return NAME.to_string();
-    }
-    format!("{NAME}-{}", shortcut.to_string().replace('+', "-"))
-}
-
 fn retryable(error: &ShortcutError) -> bool {
     matches!(
         error,
-        ShortcutError::Unsupported | ShortcutError::Backend(_)
+        ShortcutError::Unsupported | ShortcutError::Backend(_) | ShortcutError::NotRunning
     )
 }
 
@@ -193,7 +182,7 @@ impl State {
     }
 
     fn resolved(&self) -> bool {
-        !self.running && (self.registered.is_some() || self.refused.is_some())
+        !self.running && (self.registered.is_some() || self.refused.is_some() || self.due.is_some())
     }
 }
 
@@ -228,7 +217,7 @@ fn register(
     let wake = handle.clone();
     handle.register_shortcut_named(
         shortcut.clone(),
-        portal_id(shortcut, desktop_assigns()),
+        NAME,
         DESCRIPTION,
         move |_: &mut Shell, _: &mut Tx| {
             let _ = press.send(Event::Trigger);
@@ -440,6 +429,10 @@ mod tests {
             "the probe runs once the first retry is due"
         );
         state.failed(&ShortcutError::Backend("portal disconnected".into()), now);
+        assert!(
+            state.resolved(),
+            "a wait for a retry is settled, so a view watching it stops polling"
+        );
         assert_eq!(
             start_of(&mut state, now + RETRY_FIRST),
             Start::Waiting(Some("shortcut backend: portal disconnected".to_string())),
@@ -486,6 +479,10 @@ mod tests {
         )));
         assert!(retryable(&ShortcutError::Unsupported));
         assert!(retryable(&ShortcutError::Backend("niri".to_string())));
+        assert!(
+            retryable(&ShortcutError::NotRunning),
+            "an app that is still starting answers later"
+        );
     }
 
     #[test]
@@ -511,38 +508,6 @@ mod tests {
     #[test]
     fn the_default_chord_is_the_one_the_settings_file_names() {
         assert_eq!(DEFAULT, mend_core::settings::DEFAULT_SHORTCUT);
-    }
-
-    #[test]
-    fn a_changed_chord_becomes_a_new_portal_id() {
-        assert_eq!(
-            portal_id(&parse("ctrl+alt+m"), false),
-            "check-selection-ctrl-alt-m"
-        );
-        assert_eq!(
-            portal_id(&parse("ctrl+alt+k"), false),
-            "check-selection-ctrl-alt-k"
-        );
-        assert_eq!(
-            portal_id(&parse("ctrl+shift+f9"), false),
-            "check-selection-ctrl-shift-f9"
-        );
-    }
-
-    #[test]
-    fn the_same_chord_written_differently_keeps_its_portal_id() {
-        assert_eq!(
-            portal_id(&parse("ALT+CTRL+M"), false),
-            portal_id(&parse("ctrl+alt+m"), false),
-            "the desktop keeps the trigger it stores for an id, so a spelling is not a change"
-        );
-    }
-
-    #[test]
-    fn a_desktop_that_assigns_keys_keeps_the_bare_portal_id() {
-        for chord in ["ctrl+alt+m", "ctrl+shift+f9", "ctrl+alt+space"] {
-            assert_eq!(portal_id(&parse(chord), true), NAME, "{chord}");
-        }
     }
 
     #[test]
