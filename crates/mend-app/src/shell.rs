@@ -105,9 +105,28 @@ impl Shell {
     }
 
     fn stop(&self) {
-        if let Some(app) = &self.app {
-            app.quit();
+        let Some(app) = &self.app else {
+            return;
+        };
+        #[cfg(target_os = "linux")]
+        self.close_settings();
+        app.quit();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn close_settings(&self) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        if !settings.is_visible() {
+            return;
         }
+        settings.close();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while settings.is_visible() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 
     fn deliver(&mut self, event: Event) -> bool {
