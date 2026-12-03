@@ -1,5 +1,8 @@
 use std::collections::HashMap;
-use std::process::Command;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use wayland_client::backend::ObjectId;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -15,6 +18,9 @@ use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, Window};
 
 use crate::linux::clipboard::Selection;
+
+const HYPRCTL_TIMEOUT: Duration = Duration::from_millis(500);
+const HYPRCTL_POLL: Duration = Duration::from_millis(10);
 
 pub(crate) fn focused_app(selection: Selection) -> Option<String> {
     match selection {
@@ -32,14 +38,37 @@ fn hyprland_app() -> Option<String> {
 }
 
 fn hyprctl_active_window() -> Option<String> {
-    let output = Command::new("hyprctl")
-        .args(["activewindow", "-j"])
-        .output()
+    let mut command = Command::new("hyprctl");
+    command.args(["activewindow", "-j"]);
+    run_json(command, HYPRCTL_TIMEOUT)
+}
+
+fn run_json(mut command: Command, timeout: Duration) -> Option<String> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
         .ok()?;
-    if !output.status.success() {
-        return None;
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut stdout = Vec::new();
+                child.stdout.take()?.read_to_end(&mut stdout).ok()?;
+                return String::from_utf8(stdout).ok();
+            }
+            Ok(None) if Instant::now() < deadline => thread::sleep(HYPRCTL_POLL),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
     }
-    String::from_utf8(output.stdout).ok()
 }
 
 fn hyprland_class(json: &str) -> Option<String> {
@@ -286,6 +315,12 @@ fn wayland_app() -> Option<String> {
 mod tests {
     use super::*;
 
+    fn shell(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        command
+    }
+
     #[test]
     fn hyprland_names_the_active_window_class() {
         let json = r#"{"address": "0x55d", "mapped": true, "class": "kitty", "title": "vim", "workspace": {"id": 1}}"#;
@@ -318,6 +353,31 @@ mod tests {
         assert_eq!(
             hyprland_class(r#"{"class": "kitty\u002dapp"}"#).as_deref(),
             Some("kitty\u{2d}app")
+        );
+    }
+
+    #[test]
+    fn a_hyprctl_that_never_answers_is_given_up_on() {
+        let started = Instant::now();
+        let output = run_json(shell("sleep 10"), Duration::from_millis(100));
+        assert_eq!(output, None);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "the capture waits for the timeout, not for the compositor"
+        );
+    }
+
+    #[test]
+    fn a_hyprctl_that_answers_reads_its_window() {
+        let output = run_json(
+            shell(r#"printf '%s' '{"class": "kitty"}'"#),
+            HYPRCTL_TIMEOUT,
+        );
+        assert_eq!(output.as_deref(), Some(r#"{"class": "kitty"}"#));
+        assert_eq!(
+            run_json(shell("echo out; echo oops >&2; exit 3"), HYPRCTL_TIMEOUT),
+            None,
+            "a hyprctl that fails names no window"
         );
     }
 
