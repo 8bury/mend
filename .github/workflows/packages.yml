@@ -195,6 +195,7 @@ jobs:
     env:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
       CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
@@ -206,7 +207,11 @@ jobs:
           shared-key: release-macos-${{ matrix.arch }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build release
-        run: cargo build --release --locked -p mend-app -p mend-cli --target "${{ matrix.target }}"
+        run: |
+          builtins="$(clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a"
+          test -f "$builtins"
+          export RUSTFLAGS="-C link-arg=$builtins"
+          cargo build --release --locked -p mend-app -p mend-cli --target "${{ matrix.target }}"
       - name: Package .app and .dmg
         run: bash scripts/package-macos.sh "${{ matrix.arch }}" "${{ matrix.target }}"
       - uses: actions/upload-artifact@v7
