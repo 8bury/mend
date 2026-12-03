@@ -686,7 +686,10 @@ mod tests {
             None,
             "nothing can be held by a worker that is gone, so nothing failed"
         );
-        assert!(shell.released, "the quit does not wait for an answer that cannot come");
+        assert!(
+            shell.released,
+            "the quit does not wait for an answer that cannot come"
+        );
     }
 
     #[test]
