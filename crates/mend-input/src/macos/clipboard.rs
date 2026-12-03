@@ -113,6 +113,9 @@ pub(crate) fn restore(snapshot: &Snapshot) -> Result<(), Error> {
                 items.push(item);
             }
         }
+        if items.is_empty() {
+            return Ok(());
+        }
         let objects = items
             .iter()
             .map(|item| ProtocolObject::from_ref(&**item))

@@ -82,6 +82,12 @@ impl ClipboardJob for Job {
             thread::sleep(REMOTE_DESKTOP_PASTE_DELAY);
         }
         keys::chord(keys::PASTE, self.plan.shifted)?;
+        if original.is_none() {
+            warn(Error::Failed(
+                "the clipboard could not be saved before the paste, so it now holds the replacement text"
+                    .into(),
+            ));
+        }
         let generation = restores().register(original, written);
         let delay = restore_delay(remote_desktop);
         thread::spawn(move || {
