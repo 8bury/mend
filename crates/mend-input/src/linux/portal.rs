@@ -16,6 +16,7 @@ const DESKTOP_PATH: &str = "/org/freedesktop/portal/desktop";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const SESSION: &str = "org.freedesktop.portal.Session";
 
+const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 const KEYBOARD: u32 = 1;
 const PERSIST_UNTIL_REVOKED: u32 = 2;
@@ -100,8 +101,14 @@ fn unknown(error: &zbus::Error) -> bool {
     }
 }
 
+fn connect() -> zbus::Result<Connection> {
+    zbus::blocking::connection::Builder::session()?
+        .method_timeout(CALL_TIMEOUT)
+        .build()
+}
+
 pub(crate) fn offers(interface: &str) -> bool {
-    let Ok(connection) = Connection::session() else {
+    let Ok(connection) = connect() else {
         return false;
     };
     let property = (interface, "version");
@@ -128,7 +135,7 @@ pub(crate) struct PortalBus {
 
 impl PortalBus {
     pub(crate) fn open(interface: &'static str) -> Result<Option<Self>, Error> {
-        let Ok(connection) = Connection::session() else {
+        let Ok(connection) = connect() else {
             return Ok(None);
         };
         let Some(sender) = connection
