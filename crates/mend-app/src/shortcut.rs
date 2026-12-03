@@ -123,6 +123,42 @@ impl Live {
     fn register(&self, shortcut: &Shortcut) -> Result<ShortcutId, String> {
         register(&self.handle, &self.press, shortcut)
     }
+
+    fn unregister(&self, id: ShortcutId) {
+        let _ = self.handle.unregister_shortcut(id);
+    }
+
+    #[cfg(target_os = "windows")]
+    fn replace(&self, state: &mut State, next: &Shortcut) -> Result<(), String> {
+        let before = self.shortcut();
+        if let Some(previous) = state.registered.take() {
+            self.unregister(previous);
+        }
+        match self.register(next) {
+            Ok(id) => {
+                state.registered = Some(id);
+                state.refused = None;
+                Ok(())
+            }
+            Err(message) => {
+                state.registered = self.register(&before).ok();
+                if state.registered.is_none() {
+                    state.refused = Some(message.clone());
+                }
+                Err(message)
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn replace(&self, state: &mut State, next: &Shortcut) -> Result<(), String> {
+        let id = self.register(next)?;
+        state.refused = None;
+        if let Some(previous) = state.registered.replace(id) {
+            self.unregister(previous);
+        }
+        Ok(())
+    }
 }
 
 fn register(
@@ -196,14 +232,9 @@ impl Keys for Live {
     }
 
     fn change(&self, next: &Shortcut) -> Result<(), String> {
-        let id = self.register(next)?;
-        let previous = {
+        {
             let mut state = self.state.lock().map_err(|_| POISONED.to_string())?;
-            state.refused = None;
-            state.registered.replace(id)
-        };
-        if let Some(previous) = previous {
-            let _ = self.handle.unregister_shortcut(previous);
+            self.replace(&mut state, next)?;
         }
         if let Ok(mut current) = self.current.lock() {
             *current = next.clone();
