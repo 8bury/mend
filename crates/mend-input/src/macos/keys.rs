@@ -115,7 +115,7 @@ unsafe extern "C" {
 
 #[link(name = "System")]
 unsafe extern "C" {
-    fn dispatch_get_main_queue() -> *mut c_void;
+    static mut _dispatch_main_q: c_void;
     fn dispatch_async_f(
         queue: *mut c_void,
         context: *mut c_void,
@@ -188,7 +188,7 @@ struct LayoutQuery {
 fn on_main_queue(character: char) -> Option<Option<u16>> {
     let (reply, answers) = mpsc::channel();
     let query = Box::into_raw(Box::new(LayoutQuery { character, reply }));
-    unsafe { dispatch_async_f(dispatch_get_main_queue(), query.cast(), answer_layout_query) };
+    unsafe { dispatch_async_f(&raw mut _dispatch_main_q, query.cast(), answer_layout_query) };
     answers.recv_timeout(LAYOUT_QUERY_LIMIT).ok()
 }
 
