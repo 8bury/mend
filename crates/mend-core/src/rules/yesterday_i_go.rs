@@ -5,7 +5,20 @@ pub struct YesterdayIGo;
 
 const PRONOUNS: &[&str] = &["i", "you", "he", "she", "we", "they", "it"];
 const LAST_PARTS: &[&str] = &[
-    "night", "week", "month", "year", "weekend", "summer", "sprint",
+    "night",
+    "week",
+    "month",
+    "year",
+    "weekend",
+    "summer",
+    "sprint",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
 ];
 const ADVERBS: &[&str] = &["also", "still", "then", "just"];
 const VERBS: &[(&str, &str)] = &[
@@ -220,6 +233,39 @@ mod tests {
         assert_eq!(
             fixes("the notes are here\nLast week I see the bug."),
             ["the notes are here\nLast week I saw the bug."]
+        );
+    }
+
+    #[test]
+    fn a_weekday_after_last_marks_a_finished_time_too() {
+        assert_eq!(
+            fixes("Last friday I go to the gym."),
+            ["Last friday I went to the gym."]
+        );
+        assert_eq!(
+            fixes("Last Friday I see the bug."),
+            ["Last Friday I saw the bug."]
+        );
+        allows("Last friday I went to the gym.");
+        allows("The last friday of the month is busy.");
+        allows("I will go on the last friday of the month.");
+    }
+
+    #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("Yesterday I went to the gym.");
+        allows("Last week I saw the bug.");
+        allows("Yesterday it rained all day.");
+        allows("Last week the team shipped it.");
+        allows("Yesterday, my friend and I went out.");
+        allows("The last week was busy.");
+        allows("Last night's game was great.");
+        allows("Yesterday I am tired.");
+        allows("Last year I worked at Google.");
+        allows("Yesterday I was thinking in changing jobs.");
+        assert_eq!(
+            fixes("Yesterday I go to the gym."),
+            ["Yesterday I went to the gym."]
         );
     }
 

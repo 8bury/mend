@@ -368,6 +368,25 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("I am 25 years old.");
+        allows("I'm 25.");
+        allows("I have five years of experience.");
+        allows("I have 5 years of experience.");
+        allows("We have 3 years left.");
+        allows("It has 4 years of history.");
+        allows("I have 2 years' worth of data.");
+        allows("I had 3 years at Google.");
+        allows("She has 30 years with the company.");
+        allows("He has 20 years experience.");
+        allows("We have 3 years to go.");
+        allows("I have 25 years under my belt.");
+        allows("They have 20 years together.");
+        assert_eq!(fixes("I have 25 years."), ["I am 25 years old."]);
+        assert_eq!(fixes("Do you have 25 years?"), ["Are you 25 years old?"]);
+    }
+
+    #[test]
     fn turns_a_have_question_into_a_be_question() {
         assert_eq!(fixes("Do you have 25 years?"), ["Are you 25 years old?"]);
         assert_eq!(fixes("Does she have 30 years?"), ["Is she 30 years old?"]);

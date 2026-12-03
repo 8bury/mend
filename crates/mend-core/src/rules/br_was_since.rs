@@ -79,6 +79,13 @@ const ADVERBS: &[&str] = &[
     "not", "never", "always", "often", "usually", "still", "already", "just", "also", "both",
     "ever",
 ];
+const RANKINGS: &[&str] = &[
+    "best", "biggest", "fifth", "first", "fourth", "greatest", "hardest", "last", "latest",
+    "longest", "only", "second", "third", "worst",
+];
+const DETERMINERS: &[&str] = &[
+    "a", "an", "her", "his", "its", "my", "our", "the", "their", "your",
+];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -279,8 +286,24 @@ fn subject_before(tokens: &[Token], source: &[char], index: usize) -> Option<usi
         .then_some(subject)
 }
 
+fn reads_as_a_ranking(tokens: &[Token], source: &[char], aux: usize) -> bool {
+    let Some(first) = next_word(tokens, aux) else {
+        return false;
+    };
+    let word = text(&tokens[first], source);
+    if RANKINGS.contains(&word.as_str()) {
+        return true;
+    }
+    DETERMINERS.contains(&word.as_str())
+        && next_word(tokens, first)
+            .is_some_and(|second| RANKINGS.contains(&text(&tokens[second], source).as_str()))
+}
+
 fn been_lint(tokens: &[Token], source: &[char], aux: usize) -> Option<Lint> {
     let subject = subject_before(tokens, source, aux)?;
+    if reads_as_a_ranking(tokens, source, aux) {
+        return None;
+    }
     if !continues_to_now(tokens, source, aux) {
         return None;
     }
@@ -515,6 +538,34 @@ mod tests {
             fixes("I was tired since yesterday."),
             ["I've been tired since yesterday."]
         );
+    }
+
+    #[test]
+    fn a_ranking_before_since_compares_instead_of_lasting() {
+        allows("It was the first time since 2019.");
+        allows("It was my first time since 2019.");
+        allows("It was the best day since last year.");
+        allows("It was the only time since then.");
+        allows("It was the last time since then.");
+        allows("That was the first release since the rewrite.");
+        allows("It was the third outage since spring.");
+    }
+
+    #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("I was tired yesterday.");
+        allows("I have been here since 2019.");
+        allows("I was there when it happened.");
+        allows("It was fun.");
+        allows("Since then, I have moved on.");
+        allows("We were late because it rained.");
+        allows("Since I was a kid, I have loved it.");
+        allows("He was born in 2019.");
+        allows("It was a long time since we talked.");
+        allows("I was not ready since it was late.");
+        allows("It was the first time I had been there since 2019.");
+        allows("I was a teacher for ten years.");
+        allows("It was only then that I understood.");
     }
 
     #[test]

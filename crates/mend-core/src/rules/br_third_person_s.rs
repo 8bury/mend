@@ -21,6 +21,13 @@ const COORDINATORS: &[&str] = &["and", "but", "nor", "or", "plus", "vs", "yet"];
 const CLAUSE_OPENERS: &[&str] = &[
     "because", "how", "if", "that", "what", "when", "where", "whether", "which", "who", "why",
 ];
+const INVARIANT_PAST: &[&str] = &[
+    "bet", "burst", "cast", "rid", "shed", "split", "thrust", "upset",
+];
+const SUBJECT_DETERMINERS: &[&str] = &[
+    "all", "any", "both", "each", "every", "her", "his", "its", "my", "no", "our", "some", "the",
+    "their", "these", "those", "your",
+];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -64,11 +71,18 @@ fn blocked_before(tokens: &[Token], source: &[char], index: usize) -> bool {
     false
 }
 
-fn is_base_verb(token: &Token) -> bool {
-    token.kind.is_verb()
-        && token.kind.is_verb_lemma()
-        && !token.kind.is_auxiliary_verb()
-        && !token.kind.is_adverb()
+fn is_base_verb(token: &Token, source: &[char]) -> bool {
+    if !token.kind.is_verb()
+        || !token.kind.is_verb_lemma()
+        || token.kind.is_auxiliary_verb()
+        || token.kind.is_adverb()
+    {
+        return false;
+    }
+    if token.kind.is_verb_simple_past_form() {
+        return false;
+    }
+    !INVARIANT_PAST.contains(&text(token, source).as_str())
 }
 
 fn ends_with_consonant_y(word: &str) -> bool {
@@ -132,7 +146,7 @@ fn follows_a_finite_verb(tokens: &[Token], index: usize) -> bool {
     kind.is_verb() && !kind.is_verb_progressive_form()
 }
 
-fn this_reads_as_a_subject(tokens: &[Token], source: &[char], subject: usize, verb: usize) -> bool {
+fn this_reads_as_a_subject(tokens: &[Token], source: &[char], verb: usize) -> bool {
     let Some(after) = next_word(tokens, verb) else {
         return false;
     };
@@ -147,10 +161,13 @@ fn this_reads_as_a_subject(tokens: &[Token], source: &[char], subject: usize, ve
     if kind.is_adverb() && modifies_a_verb(tokens, after) {
         return false;
     }
-    if kind.is_verb() || follows_a_finite_verb(tokens, subject) {
+    if kind.is_verb() {
         return false;
     }
-    CLAUSE_OPENERS.contains(&word.as_str()) || kind.is_conjunction() || kind.is_adjective()
+    CLAUSE_OPENERS.contains(&word.as_str())
+        || SUBJECT_DETERMINERS.contains(&word.as_str())
+        || kind.is_conjunction()
+        || kind.is_adjective()
 }
 
 impl Linter for ThirdPersonS {
@@ -169,15 +186,18 @@ impl Linter for ThirdPersonS {
                 if blocked_before(sentence, source, index) {
                     continue;
                 }
+                if follows_a_finite_verb(sentence, index) {
+                    continue;
+                }
                 let Some(verb) = next_word(sentence, index) else {
                     continue;
                 };
-                if !is_base_verb(&sentence[verb]) {
+                if !is_base_verb(&sentence[verb], source) {
                     continue;
                 }
                 if subject == "this"
                     && sentence[verb].kind.is_noun()
-                    && !this_reads_as_a_subject(sentence, source, index, verb)
+                    && !this_reads_as_a_subject(sentence, source, verb)
                 {
                     continue;
                 }
@@ -288,6 +308,96 @@ mod tests {
         allows("it works");
         allows("if it rains");
         allows("this gives me hope");
+    }
+
+    #[test]
+    fn a_past_tense_that_looks_like_the_base_form_stays_alone() {
+        allows("he cut it in half");
+        allows("he put it there");
+        allows("she set the table");
+        allows("it cost me 20 bucks");
+        allows("it hurt a lot");
+        allows("he hit the gym");
+        allows("she shut the door");
+        allows("he read the docs");
+        allows("it spread fast");
+        allows("he bet on it");
+        allows("he cast the vote");
+        allows("she burst out laughing");
+        allows("he split the bill");
+        allows("she shed a tear");
+        allows("it upset the whole team");
+    }
+
+    #[test]
+    fn a_determiner_after_the_verb_names_it() {
+        assert_eq!(fixes("this make no sense"), ["this makes no sense"]);
+        assert_eq!(
+            fixes("this make the difference"),
+            ["this makes the difference"]
+        );
+        assert_eq!(fixes("this make my day"), ["this makes my day"]);
+        allows("i really liked this post a lot");
+        allows("i loved the photos and this post a lot");
+    }
+
+    #[test]
+    fn a_bare_base_form_verb_still_takes_the_s() {
+        assert_eq!(fixes("he go to work"), ["he goes to work"]);
+        assert_eq!(fixes("she make a cake"), ["she makes a cake"]);
+        assert_eq!(fixes("it work fine"), ["it works fine"]);
+        assert_eq!(fixes("he want more"), ["he wants more"]);
+        assert_eq!(fixes("he finish the report"), ["he finishes the report"]);
+        assert_eq!(fixes("it break the build"), ["it breaks the build"]);
+        assert_eq!(fixes("she love it"), ["she loves it"]);
+    }
+
+    #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("this is great");
+        allows("he has a point");
+        allows("she said it works");
+        allows("it took a while");
+        allows("she went home early");
+        allows("this thing works");
+        allows("it makes sense");
+        allows("it looks good to me");
+        allows("she runs a small team");
+        allows("he reads a lot");
+        allows("it went viral");
+        allows("this one is better");
+        allows("it just works");
+        allows("this all makes sense now");
+        allows("she thinks it is wrong");
+        allows("it depends on you");
+        allows("this bug was reported twice");
+        allows("this week i am off");
+        allows("this sound is loud");
+        allows("he kept it short");
+        allows("it hit me yesterday");
+        allows("she let it go");
+        allows("he made a mistake");
+        allows("it made my day");
+        allows("he put a lot of work into it");
+        allows("it cost a lot of money");
+        allows("she cut the meeting short");
+        allows("he read the whole doc");
+        allows("it hurt more than i expected");
+        allows("she set a new record");
+        allows("he shut the laptop");
+        allows("it spread across teams");
+        allows("he bet on himself");
+        allows("she cast a wide net");
+        allows("he quit smoking");
+        allows("he kept it short");
+        allows("he made it clear");
+        allows("he got it right");
+        allows("he got it wrong");
+        allows("she left it open");
+        allows("he took it slow");
+        allows("i will keep it clean");
+        allows("he kept it simple");
+        allows("this bug and the fix");
     }
 
     #[test]

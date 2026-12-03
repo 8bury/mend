@@ -16,6 +16,7 @@ const IN_ING_NOUNS: &[&str] = &[
     "programming",
     "writing",
 ];
+const MODIFIED_NOUNS: &[&str] = &["terms", "mode", "modes", "words", "context", "contexts"];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -57,6 +58,11 @@ fn is_gerund(token: &Token, source: &[char]) -> bool {
     word.len() >= MIN_GERUND && word.ends_with("ing") && !IN_ING_NOUNS.contains(&word.as_str())
 }
 
+fn modifies_a_noun(tokens: &[Token], source: &[char], gerund: usize) -> bool {
+    next_word(tokens, gerund)
+        .is_some_and(|after| MODIFIED_NOUNS.contains(&text(&tokens[after], source).as_str()))
+}
+
 fn keeps_case(original: &str, replacement: &str) -> String {
     if original.chars().all(|character| !character.is_lowercase()) {
         return replacement.to_uppercase();
@@ -91,6 +97,9 @@ impl Linter for ThinkingIn {
                     continue;
                 };
                 if !is_gerund(&sentence[gerund], source) {
+                    continue;
+                }
+                if modifies_a_noun(sentence, source, gerund) {
                     continue;
                 }
                 let word = sentence[index].get_str(source);
@@ -173,6 +182,35 @@ mod tests {
         allows("he thought in passing that it was fine");
         allows("thinking in keeping with the rules");
         allows("i am thinking in writing today");
+    }
+
+    #[test]
+    fn a_gerund_that_modifies_a_noun_stays_in() {
+        allows("thinking in gaming terms");
+        allows("thinking in betting terms");
+        allows("thinking in trading terms");
+        allows("thinking in dating terms");
+        allows("thinking in fishing terms");
+        allows("i was thinking in words, not images");
+    }
+
+    #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("thinking in the shower");
+        allows("thinking in terms of cost");
+        allows("i keep thinking it is fine");
+        allows("let me think in silence");
+        allows("thinking in circles");
+        allows("i was thinking in bed");
+        allows("he thinks in pictures");
+        allows("thinking in layers");
+        allows("thinking in advance");
+        allows("i am thinking in portuguese");
+        allows("thinking about switching jobs");
+        assert_eq!(
+            fixes("i am thinking in switching jobs"),
+            ["i am thinking about switching jobs"]
+        );
     }
 
     #[test]

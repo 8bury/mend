@@ -338,6 +338,28 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("the tests look fine");
+        allows("the people seem nice");
+        allows("the results were fine");
+        allows("two things seem clear");
+        allows("the odds seem fine");
+        allows("the 90s were great");
+        allows("the criteria seem clear");
+        allows("the data seems fine");
+        allows("my glasses seem dirty");
+        allows("where are my glasses");
+        allows("the news was bad");
+        allows("the series was good");
+        allows("his trousers seem new");
+        allows("the docs page seems out of date");
+        allows("the settings window looks better");
+        allows("one of my friends was there");
+        allows("the gap between the tests seems small");
+        assert_eq!(fixes("the limits seems low"), ["the limits seem low"]);
+    }
+
+    #[test]
     fn leaves_other_sentences_alone() {
         allows("the limits seem low");
         allows("the limit seems low");

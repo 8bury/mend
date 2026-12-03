@@ -110,6 +110,27 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_casual_sentences_stay_alone() {
+        allows("i will wait here");
+        allows("wait for me");
+        allows("i waited all night");
+        allows("wait until it loads");
+        allows("waiting on the deploy");
+        allows("i can't wait");
+        allows("wait, you are right");
+        allows("wait you said that");
+        allows("waiting it out");
+        allows("she waited tables for years");
+        allows("he waited his turn");
+        allows("wait it doesn't work");
+        allows("wait, me too");
+        assert_eq!(
+            fixes("i will wait you in the lobby"),
+            ["i will wait for you in the lobby"]
+        );
+    }
+
+    #[test]
     fn a_pronoun_that_starts_its_own_clause_stays_alone() {
         allows("wait it works now");
         allows("wait you know the best part");
