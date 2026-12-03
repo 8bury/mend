@@ -229,6 +229,9 @@ fn chord_keys(
         if !types(groups, EVDEV_KEY_LEFTCTRL, XK_CONTROL_L) {
             return None;
         }
+        if shift && !types(groups, EVDEV_KEY_LEFTSHIFT, XK_SHIFT_L) {
+            return None;
+        }
         let letter = u32::try_from(letter).ok()?;
         keymap::resolve(groups, letter).or_else(|| {
             let physical = u16::try_from(physical).ok()?;
@@ -565,6 +568,41 @@ mod tests {
                     (XK_CONTROL_L, PRESSED),
                     (XK_V, PRESSED),
                     (XK_V, RELEASED),
+                    (XK_CONTROL_L, RELEASED)
+                ]
+            )
+        );
+    }
+
+    #[test]
+    fn a_move_that_takes_shift_off_its_key_falls_back_to_keysyms() {
+        let moved_shift = vec![vec![
+            (29, u32::try_from(XK_CONTROL_L).unwrap()),
+            (42, 0xffe5),
+            (47, u32::try_from(XK_V).unwrap()),
+        ]];
+        assert_eq!(
+            chord_keys(Chord::Paste, false, Some(&moved_shift)),
+            (
+                Encoding::Keycode,
+                vec![
+                    (EVDEV_KEY_LEFTCTRL, PRESSED),
+                    (EVDEV_KEY_V, PRESSED),
+                    (EVDEV_KEY_V, RELEASED),
+                    (EVDEV_KEY_LEFTCTRL, RELEASED)
+                ]
+            )
+        );
+        assert_eq!(
+            chord_keys(Chord::Paste, true, Some(&moved_shift)),
+            (
+                Encoding::Keysym,
+                vec![
+                    (XK_CONTROL_L, PRESSED),
+                    (XK_SHIFT_L, PRESSED),
+                    (XK_V, PRESSED),
+                    (XK_V, RELEASED),
+                    (XK_SHIFT_L, RELEASED),
                     (XK_CONTROL_L, RELEASED)
                 ]
             )
