@@ -652,6 +652,12 @@ struct X11Paster {
     keymap: Keymap,
 }
 
+impl Drop for X11Paster {
+    fn drop(&mut self) {
+        wait_for_settle();
+    }
+}
+
 impl X11Paster {
     fn new() -> Result<Self, Error> {
         let clipboard = Clipboard::new()
