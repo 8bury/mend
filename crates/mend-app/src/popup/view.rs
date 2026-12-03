@@ -1127,6 +1127,28 @@ mod tests {
     }
 
     #[test]
+    fn a_long_error_wraps_inside_the_card_instead_of_running_out_of_it() {
+        let message = "Could not read the selected text because the clipboard is still owned by another application that is not answering the request for its contents";
+        let app = App {
+            state: State::Error(message.to_string()),
+            dark: true,
+        };
+        let mut rt = Runtime::new(app, view, (620.0, 420.0), Env::new(true, 2.0));
+        rt.frame(0.0);
+        let ([card_x, _, card_w, _], _) = rt.presented("mend-popup").expect("the card draws");
+        assert!(
+            card_x >= 0.0 && card_x + card_w <= 620.0,
+            "the card overflows the window: {card_x} + {card_w}"
+        );
+        let ([x, _, w, h], _) = rt.presented("mend-error").expect("the message draws");
+        assert!(h > 20.0, "the message takes more than one line: {h}");
+        assert!(
+            x >= card_x && x + w <= card_x + card_w,
+            "the message stays inside the card: {x} + {w}"
+        );
+    }
+
+    #[test]
     fn the_compact_states_render_without_a_review() {
         for state in [
             State::NoIssues,

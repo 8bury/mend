@@ -151,6 +151,39 @@ mod tests {
     }
 
     #[test]
+    fn a_very_long_word_is_cut_instead_of_running_over_the_row() {
+        let word = "kubernetes-operator-controller-manager-webhook-configuration".repeat(4);
+        let rt = frame(true, vec![word]);
+        let label = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.path.ends_with("word-0/copy/label"))
+            .expect("the word itself paints");
+        let [text_w, _] = label.text_size.expect("the word has its own size");
+        assert!(label.truncate, "the word is cut, not drawn past its row");
+        assert!(
+            text_w <= label.rect[2] + 1.0,
+            "the word fits inside its box: {text_w} in {}",
+            label.rect[2]
+        );
+        let remove = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("remove-"))
+            })
+            .expect("the remove button paints");
+        assert!(
+            label.rect[0] + text_w <= remove.rect[0],
+            "the word stops before the remove button: {} in {}",
+            label.rect[0] + text_w,
+            remove.rect[0]
+        );
+    }
+
+    #[test]
     fn a_failed_add_is_announced_to_a_screen_reader() {
         let message = "add one word at a time, without spaces";
         let mut rt = frame(true, vec!["Gazebo".to_string()]);
