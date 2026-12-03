@@ -3,7 +3,25 @@ name: ci
 on:
   push:
     branches: [main]
+    paths:
+      - "crates/**"
+      - "**/*.rs"
+      - "**/*.toml"
+      - "**/*.yml"
+      - "**/*.yaml"
+      - "**/*.weir"
+      - Cargo.lock
+      - scripts/check.sh
   pull_request:
+    paths:
+      - "crates/**"
+      - "**/*.rs"
+      - "**/*.toml"
+      - "**/*.yml"
+      - "**/*.yaml"
+      - "**/*.weir"
+      - Cargo.lock
+      - scripts/check.sh
   workflow_dispatch:
 
 permissions:
