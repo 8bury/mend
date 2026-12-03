@@ -128,6 +128,12 @@ impl Shell {
         match effect {
             Effect::Show { state, keys } => self.show(state, keys),
             Effect::Hide => self.hide(),
+            Effect::Release => {
+                if self.jobs.send(Effect::Release).is_err() {
+                    self.released = true;
+                }
+                false
+            }
             work => match self.jobs.send(work) {
                 Ok(()) => false,
                 Err(_) => self.deliver(Event::Unavailable(STOPPED.to_string())),
@@ -244,8 +250,7 @@ impl Shell {
     }
 
     fn restore(&mut self) {
-        self.released = false;
-        let _ = self.jobs.send(Effect::Release);
+        self.released = self.jobs.send(Effect::Release).is_err();
     }
 
     fn restore_and_wait(&mut self) {
@@ -658,5 +663,52 @@ mod tests {
         let mut shell = Shell::detached();
         assert!(!shell.tick(), "an unwired shell has nothing to show");
         assert_eq!(shell.interval(), IDLE_TICK);
+    }
+
+    #[test]
+    fn a_release_for_a_worker_that_is_gone_is_not_a_new_failure() {
+        let (press, inbox) = channel::<Event>();
+        let (jobs, effects) = channel::<Effect>();
+        drop(effects);
+        let mut shell = Shell::build(
+            None,
+            press,
+            jobs,
+            inbox,
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::detached(),
+            Vec::new(),
+        );
+        assert!(!shell.apply(Effect::Release));
+        assert_eq!(
+            shell.controller.problem(),
+            None,
+            "nothing can be held by a worker that is gone, so nothing failed"
+        );
+        assert!(shell.released, "the quit does not wait for an answer that cannot come");
+    }
+
+    #[test]
+    fn a_gone_worker_shows_the_error_card_once() {
+        let (press, inbox) = channel::<Event>();
+        let (jobs, effects) = channel::<Effect>();
+        drop(effects);
+        let mut shell = Shell::build(
+            None,
+            press,
+            jobs,
+            inbox,
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::detached(),
+            Vec::new(),
+        );
+        shell.deliver(Event::Trigger);
+        assert_eq!(shell.controller.problem(), Some(STOPPED));
+        shell.deliver(Event::Tick(ERROR_CARD_MS));
+        shell.deliver(Event::Hidden);
+        assert!(
+            shell.controller.problem().is_some() && !shell.controller.busy(),
+            "the card ends instead of being shown again"
+        );
     }
 }
