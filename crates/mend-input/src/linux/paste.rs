@@ -55,6 +55,7 @@ const WL_COPY: &str = "wl-copy";
 const WL_COPY_MISSING: &str = "wl-copy is not installed. Install the wl-clipboard package.";
 const WTYPE_MISSING: &str = "wtype is not installed, so Mend cannot send the clipboard shortcut. Install the wtype package.";
 const NO_KEY_PATH: &str = "no way to send keys on this desktop: install wtype, or use a desktop with the RemoteDesktop portal";
+const NO_DISPLAY: &str = "DISPLAY is unset, so Mend cannot send the copy and paste shortcuts: start Mend from your desktop session, not from a bare shell or a service";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Chord {
@@ -493,12 +494,16 @@ pub(crate) fn problems() -> Vec<String> {
             }
         }
         Session::X11 => {
-            if std::env::var_os("DISPLAY").is_none() {
-                found.push(NO_KEY_PATH.to_owned());
+            if let Some(problem) = x11_problem(std::env::var_os("DISPLAY").as_deref()) {
+                found.push(problem.to_owned());
             }
         }
     }
     found
+}
+
+fn x11_problem(display: Option<&OsStr>) -> Option<&'static str> {
+    display.is_none().then_some(NO_DISPLAY)
 }
 
 fn key_problem(path: Option<&OsStr>) -> Option<&'static str> {
@@ -906,8 +911,7 @@ mod tests {
         let mut pending = Pending::default();
         pending.prepare(Some(expected.clone()), |_| false, no_snapshot);
         let first = pending.commit("the first fix");
-        let second =
-            pending.prepare(None, |bytes| bytes == b"the first fix", no_snapshot);
+        let second = pending.prepare(None, |bytes| bytes == b"the first fix", no_snapshot);
         pending.commit("the second fix");
         assert!(matches!(pending.due(first), Due::Nothing));
         assert!(matches!(
@@ -1101,6 +1105,17 @@ mod tests {
             assert_eq!(position, evdev, "{chord:?}");
             assert_eq!(keymap.last(), Some(&"VoidSymbol"));
         }
+    }
+
+    #[test]
+    fn an_x11_session_without_a_display_names_the_display() {
+        assert_eq!(x11_problem(None), Some(NO_DISPLAY));
+        assert_eq!(x11_problem(Some(OsStr::new(":0"))), None);
+        assert_eq!(x11_problem(Some(OsStr::new(""))), None);
+        assert_ne!(
+            NO_DISPLAY, NO_KEY_PATH,
+            "a missing DISPLAY is not a missing way to send keys"
+        );
     }
 
     #[test]
