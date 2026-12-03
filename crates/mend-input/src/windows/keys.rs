@@ -20,12 +20,14 @@ const CONFLICTING_MODIFIERS: [u16; 4] = [VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN];
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Held {
     control: bool,
+    shift: bool,
 }
 
 impl Held {
     fn read(key_down: impl Fn(u16) -> bool) -> Self {
         Held {
-            control: control_held(key_down),
+            control: control_held(&key_down),
+            shift: key_down(VK_SHIFT),
         }
     }
 }
@@ -85,12 +87,12 @@ fn chord_specs(key: u16, shift: bool, held: Held) -> Vec<(u16, u32)> {
     if !held.control {
         specs.push((VK_CONTROL, 0));
     }
-    if shift {
+    if shift && !held.shift {
         specs.push((VK_SHIFT, 0));
     }
     specs.push((key, 0));
     specs.push((key, KEYEVENTF_KEYUP));
-    if shift {
+    if shift && !held.shift {
         specs.push((VK_SHIFT, KEYEVENTF_KEYUP));
     }
     if !held.control {
@@ -135,7 +137,26 @@ fn foreground_scan_code(key: u16) -> u16 {
 mod tests {
     use super::*;
 
-    const NOTHING_HELD: Held = Held { control: false };
+    const NOTHING_HELD: Held = Held {
+        control: false,
+        shift: false,
+    };
+
+    const HELD_STATES: [Held; 4] = [
+        NOTHING_HELD,
+        Held {
+            control: true,
+            shift: false,
+        },
+        Held {
+            control: false,
+            shift: true,
+        },
+        Held {
+            control: true,
+            shift: true,
+        },
+    ];
 
     #[test]
     fn a_plain_chord_presses_control_once_around_its_key() {
@@ -167,7 +188,10 @@ mod tests {
 
     #[test]
     fn a_control_the_user_holds_is_neither_pressed_nor_released() {
-        let held = Held { control: true };
+        let held = Held {
+            control: true,
+            shift: false,
+        };
         assert_eq!(
             chord_specs(COPY, false, held),
             [(COPY, 0), (COPY, KEYEVENTF_KEYUP)]
@@ -184,8 +208,40 @@ mod tests {
     }
 
     #[test]
+    fn a_shift_the_user_holds_is_neither_pressed_nor_released() {
+        let held = Held {
+            control: false,
+            shift: true,
+        };
+        assert_eq!(
+            chord_specs(COPY, true, held),
+            [
+                (VK_CONTROL, 0),
+                (COPY, 0),
+                (COPY, KEYEVENTF_KEYUP),
+                (VK_CONTROL, KEYEVENTF_KEYUP)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_keys_read_as_held_are_the_ones_that_are_down() {
+        assert_eq!(
+            Held::read(|key| matches!(key, VK_CONTROL | VK_SHIFT)),
+            Held {
+                control: true,
+                shift: true
+            }
+        );
+        assert_eq!(
+            Held::read(|key| matches!(key, VK_CONTROL | VK_RMENU)),
+            NOTHING_HELD
+        );
+    }
+
+    #[test]
     fn a_chord_that_fails_releases_only_the_keys_it_pressed() {
-        for held in [NOTHING_HELD, Held { control: true }] {
+        for held in HELD_STATES {
             for shift in [false, true] {
                 let pressed = chord_specs(COPY, shift, held)
                     .into_iter()
@@ -210,7 +266,7 @@ mod tests {
 
     #[test]
     fn every_key_pressed_by_a_chord_is_released_afterwards() {
-        for held in [NOTHING_HELD, Held { control: true }] {
+        for held in HELD_STATES {
             for (key, shift) in [
                 (PASTE, false),
                 (PASTE, true),
