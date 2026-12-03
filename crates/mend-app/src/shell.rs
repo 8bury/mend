@@ -302,9 +302,13 @@ fn reopened(shell: &mut Shell, _visible: bool, _tx: &mut Tx) -> bool {
 
 fn quit_hook(shell: &mut Shell, _tx: &mut Tx) {
     shell.restore_and_wait();
+    #[cfg(target_os = "windows")]
+    gpu::disarm();
 }
 
 pub fn window(problems: Vec<String>) -> AnyWindowSpec {
+    #[cfg(target_os = "windows")]
+    gpu::watch();
     let mut app = App::new(AppSpec {
         poll: Some(poll),
         ..AppSpec::new("Mend", (360.0, 200.0), Shell::detached, view)
@@ -379,6 +383,8 @@ fn settings_window(ui: Ui) -> WindowSpec<Ui> {
 }
 
 pub fn run(problems: Vec<String>) {
+    #[cfg(target_os = "windows")]
+    gpu::choose();
     run_windows_with(RunOptions { accessory: true }, move |_| {
         vec![window(problems.clone())]
     });
@@ -446,10 +452,14 @@ fn menu(problems: &[String], errors: &[String]) -> Vec<TrayItem> {
 }
 
 fn icon() -> TrayIcon {
-    TrayIcon::rgba(ICON, ICON, icon_pixels(ICON)).template(true)
+    #[cfg(target_os = "windows")]
+    let ink = if taskbar::is_light() { 0 } else { 255 };
+    #[cfg(not(target_os = "windows"))]
+    let ink = 255;
+    TrayIcon::rgba(ICON, ICON, icon_pixels(ICON, ink)).template(true)
 }
 
-pub fn icon_pixels(size: u32) -> Vec<u8> {
+pub fn icon_pixels(size: u32, ink: u8) -> Vec<u8> {
     const THICK: f32 = 2.1;
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
     let centre = (size as f32 - 1.0) / 2.0;
@@ -461,10 +471,57 @@ pub fn icon_pixels(size: u32) -> Vec<u8> {
             let disc = (radius + 1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
             let tick = tick_distance(px, py, size as f32).min(THICK);
             let alpha = disc * (tick / THICK);
-            rgba.extend_from_slice(&[255, 255, 255, (alpha * 255.0) as u8]);
+            rgba.extend_from_slice(&[ink, ink, ink, (alpha * 255.0) as u8]);
         }
     }
     rgba
+}
+
+#[cfg(target_os = "windows")]
+mod taskbar {
+    use std::ptr;
+
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_READ, REG_VALUE_TYPE, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    };
+
+    const PERSONALIZE: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    const THEME: &str = "SystemUsesLightTheme";
+
+    pub fn is_light() -> bool {
+        read(PERSONALIZE, THEME).is_some_and(|light| light != 0)
+    }
+
+    fn read(subkey: &str, name: &str) -> Option<u32> {
+        let subkey = wide(subkey);
+        let mut key = ptr::null_mut();
+        let status =
+            unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut key) };
+        if status != ERROR_SUCCESS {
+            return None;
+        }
+        let name = wide(name);
+        let mut kind: REG_VALUE_TYPE = 0;
+        let mut value = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let status = unsafe {
+            RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                ptr::null(),
+                &mut kind,
+                (&raw mut value).cast::<u8>(),
+                &mut size,
+            )
+        };
+        unsafe { RegCloseKey(key) };
+        (status == ERROR_SUCCESS && size as usize == std::mem::size_of::<u32>()).then_some(value)
+    }
+
+    fn wide(value: &str) -> Vec<u16> {
+        value.encode_utf16().chain(std::iter::once(0)).collect()
+    }
 }
 
 fn tick_distance(x: f32, y: f32, size: f32) -> f32 {
@@ -484,6 +541,118 @@ fn segment(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
     };
     let (px, py) = (a.0 + t * dx, a.1 + t * dy);
     ((x - px).powi(2) + (y - py).powi(2)).sqrt()
+}
+
+#[cfg(target_os = "windows")]
+mod gpu {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const BUILD: &str = env!("CARGO_PKG_VERSION");
+    const POWER_PREF: &str = "WGPU_POWER_PREF";
+    const ADAPTER: &str = "WGPU_ADAPTER_NAME";
+    const MARKER: &str = "gpu-draw.pending";
+
+    static FALLBACK: AtomicBool = AtomicBool::new(false);
+    static SETTLED: AtomicBool = AtomicBool::new(false);
+    static ARMED: AtomicBool = AtomicBool::new(false);
+
+    fn marker() -> Option<PathBuf> {
+        Some(mend_core::settings::default_path()?.parent()?.join(MARKER))
+    }
+
+    pub fn choose() {
+        let Some(path) = marker() else {
+            return;
+        };
+        let last = std::fs::read_to_string(&path).ok();
+        if outdated(last.as_deref()) {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+        if !falls_back(last.as_deref(), adapter_chosen()) {
+            return;
+        }
+        unsafe { std::env::set_var(POWER_PREF, "high") };
+        FALLBACK.store(true, Ordering::Relaxed);
+    }
+
+    fn adapter_chosen() -> bool {
+        std::env::var_os(POWER_PREF).is_some() || std::env::var_os(ADAPTER).is_some()
+    }
+
+    fn outdated(last: Option<&str>) -> bool {
+        last.is_some_and(|last| last != BUILD)
+    }
+
+    fn falls_back(last: Option<&str>, adapter_chosen: bool) -> bool {
+        last == Some(BUILD) && !adapter_chosen
+    }
+
+    pub fn watch() {
+        if FALLBACK.load(Ordering::Relaxed) {
+            SETTLED.store(true, Ordering::Relaxed);
+            eprintln!(
+                "mend: a previous launch stopped before it drew, so this one draws on the high-performance GPU"
+            );
+            return;
+        }
+        rune::on_gpu(|event| match event {
+            rune::GpuEvent::Starting => arm(),
+            rune::GpuEvent::Drew => disarm(),
+        });
+    }
+
+    fn arm() {
+        if ARMED.swap(true, Ordering::Relaxed) || SETTLED.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(path) = marker() else {
+            SETTLED.store(true, Ordering::Relaxed);
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if std::fs::write(&path, BUILD).is_err() {
+            SETTLED.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn disarm() {
+        if SETTLED.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        if let Some(path) = marker() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_marker_of_this_build_asks_for_the_other_gpu() {
+            assert!(falls_back(Some(BUILD), false));
+            assert!(
+                !falls_back(Some(BUILD), true),
+                "the person's own choice wins"
+            );
+            assert!(!falls_back(None, false), "a launch that never drew");
+            assert!(
+                !falls_back(Some("0.0.9"), false),
+                "another build's marker is not ours"
+            );
+        }
+
+        #[test]
+        fn a_marker_of_another_build_is_cleared_and_tried_again() {
+            assert!(outdated(Some("0.0.9")));
+            assert!(!outdated(Some(BUILD)));
+            assert!(!outdated(None));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -542,7 +711,7 @@ mod tests {
 
     #[test]
     fn the_tray_icon_draws_a_check_inside_a_disc() {
-        let pixels = icon_pixels(ICON);
+        let pixels = icon_pixels(ICON, 255);
         assert_eq!(pixels.len() as u32, ICON * ICON * 4);
         let alpha = |x: u32, y: u32| pixels[((y * ICON + x) * 4 + 3) as usize];
         assert!(alpha(16, 2) > 200, "the disc is solid at the top");
@@ -551,6 +720,17 @@ mod tests {
             alpha(16, 19) < alpha(16, 12),
             "the check is cut out of the disc"
         );
+    }
+
+    #[test]
+    fn a_light_taskbar_gets_the_same_mark_in_black() {
+        let dark = icon_pixels(ICON, 255);
+        let light = icon_pixels(ICON, 0);
+        assert_eq!(light.len(), dark.len());
+        for (shown, mark) in light.as_chunks::<4>().0.iter().zip(dark.as_chunks::<4>().0) {
+            assert_eq!(&shown[..3], &[0, 0, 0], "white would vanish on it");
+            assert_eq!(shown[3], mark[3], "the shape is the same");
+        }
     }
 
     #[test]
