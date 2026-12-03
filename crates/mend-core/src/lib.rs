@@ -179,7 +179,8 @@ impl Issue {
             },
             _ => return None,
         };
-        if letters(&self.original) >= MIN_SPELLING_LETTERS || is_adjacent_swap(&self.original, with) {
+        if letters(&self.original) >= MIN_SPELLING_LETTERS || is_adjacent_swap(&self.original, with)
+        {
             return Some(with);
         }
         None
@@ -1605,9 +1606,15 @@ mod tests {
         let mut checker = Checker::new();
         for (text, format) in [
             ("Olá, não sei. This sentense has a typo.", Format::Plain),
-            ("emoji 😀 family 👨\u{200d}👩\u{200d}👧 wrold", Format::Plain),
+            (
+                "emoji 😀 family 👨\u{200d}👩\u{200d}👧 wrold",
+                Format::Plain,
+            ),
             ("café\u{301} sentense\r\nand wrold\r\n", Format::Plain),
-            ("## Não é tão simples\n\nwrold `inline` sentense\n", Format::Markdown),
+            (
+                "## Não é tão simples\n\nwrold `inline` sentense\n",
+                Format::Markdown,
+            ),
         ] {
             for issue in checker.check(text, format) {
                 assert!(text.is_char_boundary(issue.range.start), "{issue:#?}");
