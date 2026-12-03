@@ -11,13 +11,13 @@ this project was born of my own needs:
 
  - english is not my first language
  - sometimes i want to speak english on the internet (X, linkedin, etc...)
- - i don't want to make silly mistakes
+ - i don't want to make grammar mistakes
  - i want to learn more and improve my english
  - i don't want to lose my personality or talk like an AI just like everyone else
 
 that's why i built mend.
 
-select text, press a shortcut and voila!! silly errors caught, people will understand you, you will learn from your mistakes!
+select text, press a shortcut and voila!! grammar errors caught, people will understand you, you will learn!
 
 the text **never** leaves your machine.
 
