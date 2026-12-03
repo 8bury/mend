@@ -4,7 +4,7 @@ use std::ptr;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
     KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyExW, SendInput, VK_CONTROL, VK_LWIN, VK_MENU,
-    VK_RWIN, VK_SHIFT,
+    VK_RCONTROL, VK_RMENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -17,13 +17,35 @@ pub(crate) const PASTE: u16 = 0x56;
 
 const CONFLICTING_MODIFIERS: [u16; 4] = [VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Held {
+    control: bool,
+}
+
+impl Held {
+    fn read(key_down: impl Fn(u16) -> bool) -> Self {
+        Held {
+            control: control_held(key_down),
+        }
+    }
+}
+
+fn control_held(key_down: impl Fn(u16) -> bool) -> bool {
+    key_down(VK_CONTROL) && !altgr_only(&key_down)
+}
+
+fn altgr_only(key_down: &impl Fn(u16) -> bool) -> bool {
+    key_down(VK_RMENU) && key_down(VK_CONTROL) && !key_down(VK_RCONTROL)
+}
+
 pub(crate) fn chord(key: u16, shift: bool) -> Result<(), Error> {
-    let inputs = key_inputs(key, shift);
+    let held = Held::read(key_down);
+    let inputs = key_inputs(key, shift, held);
     let sent = send(&inputs);
     if sent == inputs.len() as u32 {
         return Ok(());
     }
-    send(&release_inputs(key, shift));
+    send(&release_inputs(key, shift, held));
     Err(Error::Failed(format!(
         "Windows blocked Mend's keyboard shortcut: only {sent} of {} key events were sent",
         inputs.len()
@@ -35,20 +57,22 @@ pub(crate) fn wait_for_modifier_release() -> Result<(), Error> {
 }
 
 fn modifier_held() -> bool {
-    CONFLICTING_MODIFIERS
-        .into_iter()
-        .any(|key| unsafe { GetAsyncKeyState(i32::from(key)) < 0 })
+    CONFLICTING_MODIFIERS.into_iter().any(key_down)
 }
 
-fn key_inputs(key: u16, shift: bool) -> Vec<INPUT> {
-    chord_specs(key, shift)
+fn key_down(key: u16) -> bool {
+    unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
+}
+
+fn key_inputs(key: u16, shift: bool, held: Held) -> Vec<INPUT> {
+    chord_specs(key, shift, held)
         .into_iter()
         .map(|(key, flags)| keyboard_input(key, foreground_scan_code(key), flags))
         .collect()
 }
 
-fn release_inputs(key: u16, shift: bool) -> Vec<INPUT> {
-    chord_specs(key, shift)
+fn release_inputs(key: u16, shift: bool, held: Held) -> Vec<INPUT> {
+    chord_specs(key, shift, held)
         .into_iter()
         .rev()
         .filter(|(_, flags)| *flags == 0)
@@ -56,8 +80,11 @@ fn release_inputs(key: u16, shift: bool) -> Vec<INPUT> {
         .collect()
 }
 
-fn chord_specs(key: u16, shift: bool) -> Vec<(u16, u32)> {
-    let mut specs = vec![(VK_CONTROL, 0)];
+fn chord_specs(key: u16, shift: bool, held: Held) -> Vec<(u16, u32)> {
+    let mut specs = Vec::with_capacity(6);
+    if !held.control {
+        specs.push((VK_CONTROL, 0));
+    }
     if shift {
         specs.push((VK_SHIFT, 0));
     }
@@ -66,7 +93,9 @@ fn chord_specs(key: u16, shift: bool) -> Vec<(u16, u32)> {
     if shift {
         specs.push((VK_SHIFT, KEYEVENTF_KEYUP));
     }
-    specs.push((VK_CONTROL, KEYEVENTF_KEYUP));
+    if !held.control {
+        specs.push((VK_CONTROL, KEYEVENTF_KEYUP));
+    }
     specs
 }
 
@@ -106,10 +135,12 @@ fn foreground_scan_code(key: u16) -> u16 {
 mod tests {
     use super::*;
 
+    const NOTHING_HELD: Held = Held { control: false };
+
     #[test]
     fn a_plain_chord_presses_control_once_around_its_key() {
         assert_eq!(
-            chord_specs(PASTE, false),
+            chord_specs(PASTE, false, NOTHING_HELD),
             [
                 (VK_CONTROL, 0),
                 (PASTE, 0),
@@ -122,7 +153,7 @@ mod tests {
     #[test]
     fn a_terminal_chord_shifts_its_key_and_balances_every_modifier() {
         assert_eq!(
-            chord_specs(COPY, true),
+            chord_specs(COPY, true, NOTHING_HELD),
             [
                 (VK_CONTROL, 0),
                 (VK_SHIFT, 0),
@@ -135,22 +166,67 @@ mod tests {
     }
 
     #[test]
-    fn every_key_pressed_by_a_chord_is_released_afterwards() {
-        for (key, shift) in [
-            (PASTE, false),
-            (PASTE, true),
-            (COPY, true),
-            (SELECT_ALL, false),
-        ] {
-            let mut pressed: Vec<u16> = Vec::new();
-            for (key, flags) in chord_specs(key, shift) {
-                if flags == 0 {
-                    pressed.push(key);
-                } else if let Some(index) = pressed.iter().rposition(|held| *held == key) {
-                    pressed.remove(index);
-                }
+    fn a_control_the_user_holds_is_neither_pressed_nor_released() {
+        let held = Held { control: true };
+        assert_eq!(
+            chord_specs(COPY, false, held),
+            [(COPY, 0), (COPY, KEYEVENTF_KEYUP)]
+        );
+        assert_eq!(
+            chord_specs(COPY, true, held),
+            [
+                (VK_SHIFT, 0),
+                (COPY, 0),
+                (COPY, KEYEVENTF_KEYUP),
+                (VK_SHIFT, KEYEVENTF_KEYUP)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_chord_that_fails_releases_only_the_keys_it_pressed() {
+        for held in [NOTHING_HELD, Held { control: true }] {
+            for shift in [false, true] {
+                let pressed = chord_specs(COPY, shift, held)
+                    .into_iter()
+                    .filter(|(_, flags)| *flags == 0)
+                    .count();
+                assert_eq!(release_inputs(COPY, shift, held).len(), pressed);
             }
-            assert!(pressed.is_empty(), "{key} {shift} left {pressed:?} down");
+        }
+    }
+
+    #[test]
+    fn altgr_is_not_a_control_the_user_holds() {
+        let altgr = |key: u16| matches!(key, VK_CONTROL | VK_RMENU);
+        assert!(!control_held(altgr));
+        let control = |key: u16| key == VK_CONTROL;
+        assert!(control_held(control));
+        let both = |key: u16| matches!(key, VK_CONTROL | VK_RMENU | VK_RCONTROL);
+        assert!(control_held(both));
+        assert!(!control_held(|key| key == VK_RMENU));
+        assert!(!control_held(|_| false));
+    }
+
+    #[test]
+    fn every_key_pressed_by_a_chord_is_released_afterwards() {
+        for held in [NOTHING_HELD, Held { control: true }] {
+            for (key, shift) in [
+                (PASTE, false),
+                (PASTE, true),
+                (COPY, true),
+                (SELECT_ALL, false),
+            ] {
+                let mut pressed: Vec<u16> = Vec::new();
+                for (key, flags) in chord_specs(key, shift, held) {
+                    if flags == 0 {
+                        pressed.push(key);
+                    } else if let Some(index) = pressed.iter().rposition(|down| *down == key) {
+                        pressed.remove(index);
+                    }
+                }
+                assert!(pressed.is_empty(), "{key} {shift} left {pressed:?} down");
+            }
         }
     }
 
