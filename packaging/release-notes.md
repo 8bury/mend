@@ -13,10 +13,10 @@ tool ships in every package.
 > The executable is not signed yet. If **Windows SmartScreen** shows a warning, click **More info ->
 > Run anyway**.
 
-### macOS (Apple Silicon and Intel)
+### macOS (Apple Silicon)
 
-- **Apple Silicon (M1/M2/M3/M4):** download `@MAC_ARM64@`.
-- **Intel (x86_64):** download `@MAC_X86_64@`.
+Download `@MAC_ARM64@`. Intel Macs are not supported yet: the local model's ONNX Runtime has no
+Intel macOS build.
 
 Open the `.dmg` and drag **Mend.app** to **Applications**. Requires macOS 15 or newer.
 
@@ -48,6 +48,6 @@ sha256sum --ignore-missing -c SHA256SUMS
 ```
 
 Packages built by GitHub Actions (Arch Linux, Ubuntu 24.04, Windows x86_64 and macOS Apple
-Silicon/Intel).
+Silicon).
 
 ## Changes

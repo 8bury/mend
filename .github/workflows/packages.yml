@@ -190,10 +190,6 @@ jobs:
             runner: macos-15
             target: aarch64-apple-darwin
             lto: thin
-          - arch: x86_64
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-            lto: "false"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     env:
@@ -245,24 +241,22 @@ jobs:
           win_zip="mend-${VERSION}-windows-x86_64.zip"
           win_setup="mend-${VERSION}-windows-x86_64-setup.exe"
           mac_arm64="mend-${VERSION}-macos-arm64.dmg"
-          mac_x86_64="mend-${VERSION}-macos-x86_64.dmg"
-          for f in "$pkg" "$deb" "$win_zip" "$win_setup" "$mac_arm64" "$mac_x86_64"; do
+          for f in "$pkg" "$deb" "$win_zip" "$win_setup" "$mac_arm64"; do
             test -f "$f"
           done
-          sha256sum "$pkg" "$deb" "$win_zip" "$win_setup" "$mac_arm64" "$mac_x86_64" > SHA256SUMS
+          sha256sum "$pkg" "$deb" "$win_zip" "$win_setup" "$mac_arm64" > SHA256SUMS
           sed \
             -e "s|@PKG@|$pkg|g" \
             -e "s|@DEB@|$deb|g" \
             -e "s|@WIN_ZIP@|$win_zip|g" \
             -e "s|@WIN_SETUP@|$win_setup|g" \
             -e "s|@MAC_ARM64@|$mac_arm64|g" \
-            -e "s|@MAC_X86_64@|$mac_x86_64|g" \
             ../packaging/release-notes.md > notes.md
           flags=()
           if [ "$MODE" = draft ]; then flags+=(--draft); fi
           if [[ "$VERSION" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "v$VERSION" \
-            "$pkg" "$deb" "$win_zip" "$win_setup" "$mac_arm64" "$mac_x86_64" SHA256SUMS \
+            "$pkg" "$deb" "$win_zip" "$win_setup" "$mac_arm64" SHA256SUMS \
             -R "$GITHUB_REPOSITORY" "${flags[@]}" --target "$GITHUB_SHA" \
             --title "Mend $VERSION" --notes-file notes.md --generate-notes
           echo "Release v$VERSION created ($MODE)." >> "$GITHUB_STEP_SUMMARY"
