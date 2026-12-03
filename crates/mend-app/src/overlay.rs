@@ -105,7 +105,11 @@ pub fn spec() -> ConfiguredOverlay<Card> {
             prewarm: true,
             xwayland_input: false,
         })
-        .sizing(ContentSizing::FitHeight);
+        .sizing(if cfg!(target_os = "linux") {
+            ContentSizing::Fixed
+        } else {
+            ContentSizing::FitHeight
+        });
     #[cfg(target_os = "windows")]
     let overlay = overlay.release_gpu_when_hidden();
     overlay.on_key(key).on_availability(available)

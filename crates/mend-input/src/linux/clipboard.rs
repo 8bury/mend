@@ -689,11 +689,20 @@ macro_rules! data_control {
         pub(super) fn serve(formats: Vec<(String, Vec<u8>)>) -> Result<()> {
             let mut session = connect()?;
             if formats.is_empty() {
+                let source = session
+                    .manager
+                    .create_data_source(&session.queue.handle(), ());
+                session.device.set_selection(Some(&source));
+                session
+                    .queue
+                    .roundtrip(&mut session.state)
+                    .map_err(|error| failed(format!("could not clear the clipboard: {error}")))?;
                 session.device.set_selection(None);
                 session
                     .queue
                     .roundtrip(&mut session.state)
                     .map_err(|error| failed(format!("could not clear the clipboard: {error}")))?;
+                source.destroy();
                 session.device.destroy();
                 return Ok(());
             }

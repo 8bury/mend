@@ -58,7 +58,11 @@ enum Step {
 enum Phase {
     #[default]
     Idle,
-    Reading {
+    Capturing {
+        since: u64,
+        card: bool,
+    },
+    Checking {
         since: u64,
         card: bool,
     },
@@ -163,7 +167,7 @@ impl Controller {
         self.added.clear();
         self.held.clear();
         self.recorded = false;
-        self.phase = Phase::Reading {
+        self.phase = Phase::Capturing {
             since: self.clock,
             card,
         };
@@ -171,7 +175,7 @@ impl Controller {
         if card {
             effects.push(Effect::Show {
                 state: State::Checking,
-                keys: true,
+                keys: false,
             });
         }
         effects.push(Effect::Capture(self.session));
@@ -210,12 +214,16 @@ impl Controller {
     }
 
     fn interrupt(&mut self) -> Vec<Effect> {
-        if matches!(self.phase, Phase::Reading { card: false, .. }) {
+        if matches!(
+            self.phase,
+            Phase::Capturing { card: false, .. } | Phase::Checking { card: false, .. }
+        ) {
             return self.idle();
         }
         if matches!(
             self.phase,
-            Phase::Reading { .. }
+            Phase::Capturing { .. }
+                | Phase::Checking { .. }
                 | Phase::Card { .. }
                 | Phase::Reviewing
                 | Phase::Refreshing { .. }
@@ -249,13 +257,22 @@ impl Controller {
         if session != self.session {
             return Vec::new();
         }
-        if !matches!(self.phase, Phase::Reading { .. }) {
+        let Phase::Capturing { since, card } = self.phase else {
             return vec![Effect::Release];
-        }
+        };
         match result {
             Ok(text) => {
                 self.text = text;
-                vec![Effect::Check(self.session)]
+                self.phase = Phase::Checking { since, card };
+                let mut effects = Vec::new();
+                if card {
+                    effects.push(Effect::Show {
+                        state: State::Checking,
+                        keys: true,
+                    });
+                }
+                effects.push(Effect::Check(self.session));
+                effects
             }
             Err(message) => self.error(message),
         }
@@ -265,7 +282,7 @@ impl Controller {
         if session != self.session {
             return Vec::new();
         }
-        if !matches!(self.phase, Phase::Reading { .. }) {
+        if !matches!(self.phase, Phase::Checking { .. }) {
             return vec![Effect::Release];
         }
         self.review(issues)
@@ -420,12 +437,25 @@ impl Controller {
         let clock = self.clock;
         let age = move |since: u64| clock.saturating_sub(since);
         match self.phase.clone() {
-            Phase::Reading { since, card } => {
+            Phase::Capturing { since, card } => {
                 if age(since) >= CHECK_DEADLINE_MS {
                     return self.error(STALLED.to_string());
                 }
                 if !card && age(since) >= SLOW_CHECK_MS {
-                    self.phase = Phase::Reading { since, card: true };
+                    self.phase = Phase::Capturing { since, card: true };
+                    return vec![Effect::Show {
+                        state: State::Checking,
+                        keys: false,
+                    }];
+                }
+                Vec::new()
+            }
+            Phase::Checking { since, card } => {
+                if age(since) >= CHECK_DEADLINE_MS {
+                    return self.error(STALLED.to_string());
+                }
+                if !card && age(since) >= SLOW_CHECK_MS {
+                    self.phase = Phase::Checking { since, card: true };
                     return vec![Effect::Show {
                         state: State::Checking,
                         keys: true,
@@ -513,12 +543,24 @@ mod tests {
             wire.ui(),
             [Effect::Show {
                 state: State::Checking,
+                keys: false
+            }]
+        );
+        assert!(
+            !wire.keys,
+            "the capture leaves keyboard focus with the app until the copy finishes"
+        );
+        wire.tick(SLOW_CHECK_MS * 4);
+        assert!(wire.ui().is_empty(), "the card shows once");
+        wire.send(Event::Captured(wire.session(), Ok(SPELLING.to_string())));
+        assert_eq!(
+            wire.ui(),
+            [Effect::Show {
+                state: State::Checking,
                 keys: true
             }]
         );
         assert!(wire.keys, "escape has to reach the check that is running");
-        wire.tick(SLOW_CHECK_MS * 4);
-        assert!(wire.ui().is_empty(), "the card shows once");
     }
 
     #[test]
@@ -657,7 +699,10 @@ mod tests {
         let mut wire = reading();
         wire.send(Event::Trigger);
         wire.tick(SLOW_CHECK_MS);
-        assert!(wire.keys, "the checking card takes the keys");
+        assert!(
+            !wire.keys,
+            "the checking card waits for capture before taking the keys"
+        );
         wire.ui();
         wire.send(Event::Outcome(Outcome::Cancel));
         assert_eq!(wire.ui(), [Effect::Hide]);
@@ -969,18 +1014,18 @@ mod tests {
             wire.ui(),
             [Effect::Show {
                 state: State::Checking,
-                keys: true
+                keys: false
             }],
             "the press replaces the card with a fresh check"
         );
         assert_eq!(wire.work(), [Effect::Capture(wire.session())]);
         wire.run();
         assert!(matches!(
-            wire.ui().as_slice(),
-            [Effect::Show {
+            wire.ui().last(),
+            Some(Effect::Show {
                 state: State::Review(_),
                 keys: true
-            }]
+            })
         ));
         wire.tick(ERROR_CARD_MS * 4);
         assert!(
@@ -998,7 +1043,7 @@ mod tests {
             wire.ui().as_slice(),
             [Effect::Show {
                 state: State::Checking,
-                keys: true
+                keys: false
             }]
         ));
         wire.tick(CHECK_DEADLINE_MS);
@@ -1114,7 +1159,7 @@ mod tests {
             wire.ui().as_slice(),
             [Effect::Show {
                 state: State::Checking,
-                keys: true
+                keys: false
             }]
         ));
         wire.send(Event::Checked(stalled, crate::fake::issues(SPELLING)));
@@ -1142,8 +1187,9 @@ mod tests {
 
     #[test]
     fn check_ranges_that_do_not_fit_the_captured_text_never_open_a_review() {
-        let mut wire = Wire::new().capturing(vec![Ok("A short note.".to_string())]);
+        let mut wire = Wire::new().capturing(vec![Ok("Hi.".to_string())]);
         wire.send(Event::Trigger);
+        wire.send(Event::Captured(wire.session(), Ok("Hi.".to_string())));
         wire.send(Event::Checked(
             wire.session(),
             crate::fake::issues(SPELLING),
@@ -1342,18 +1388,18 @@ mod tests {
             wire.ui(),
             [Effect::Show {
                 state: State::Checking,
-                keys: true
+                keys: false
             }],
             "the press replaces the card with a fresh check"
         );
         assert_eq!(wire.work(), [Effect::Capture(wire.session())]);
         wire.run();
         assert!(matches!(
-            wire.ui().as_slice(),
-            [Effect::Show {
+            wire.ui().last(),
+            Some(Effect::Show {
                 state: State::Review(_),
                 keys: true
-            }]
+            })
         ));
     }
 
