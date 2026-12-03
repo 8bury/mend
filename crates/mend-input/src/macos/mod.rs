@@ -30,7 +30,7 @@ pub fn cancel(held: Held) -> Result<(), Error> {
 }
 
 pub fn keep(text: &str) -> Result<(), Error> {
-    clipboard::set_text(text)
+    clipboard::write_text(text, false).map(drop)
 }
 
 pub fn problems() -> Vec<String> {
