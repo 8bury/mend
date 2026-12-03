@@ -151,18 +151,14 @@ fn item_flavors(pasteboard: PasteboardRef, item: PasteboardItemId) -> Result<Vec
         "list the clipboard formats",
     )?;
     if flavors.is_null() {
-        return Err(Error::Failed(
-            "could not list the clipboard formats".into(),
-        ));
+        return Err(Error::Failed("could not list the clipboard formats".into()));
     }
     let count = unsafe { CFArrayGetCount(flavors) };
     let result = (0..count)
         .map(|index| {
             let flavor = unsafe { CFArrayGetValueAtIndex(flavors, index) };
             if flavor.is_null() {
-                return Err(Error::Failed(
-                    "a clipboard format was unavailable".into(),
-                ));
+                return Err(Error::Failed("a clipboard format was unavailable".into()));
             }
             let mut flags = 0;
             check(
@@ -187,16 +183,15 @@ fn item_flavors(pasteboard: PasteboardRef, item: PasteboardItemId) -> Result<Vec
                         return Ok(None);
                     }
                     let mut data = ptr::null();
-                    let status =
-                        unsafe { PasteboardCopyItemFlavorData(pasteboard, item, flavor, &mut data) };
+                    let status = unsafe {
+                        PasteboardCopyItemFlavorData(pasteboard, item, flavor, &mut data)
+                    };
                     if status == BAD_PASTEBOARD_FLAVOR {
                         return Ok(None);
                     }
                     check(status, "read a clipboard format")?;
                     if data.is_null() {
-                        return Err(Error::Failed(
-                            "a clipboard format had no data".into(),
-                        ));
+                        return Err(Error::Failed("a clipboard format had no data".into()));
                     }
                     let bytes = cf_data(data);
                     unsafe { CFRelease(data) };
@@ -252,9 +247,7 @@ pub(crate) fn write_text(text: &str, transient: bool) -> Result<u64, Error> {
         let text_written =
             item.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
         if !(markers_written && text_written) {
-            return Err(Error::Failed(
-                "could not prepare the clipboard text".into(),
-            ));
+            return Err(Error::Failed("could not prepare the clipboard text".into()));
         }
         pasteboard.clearContents();
         write_items(&pasteboard, &[item])?;
@@ -275,13 +268,15 @@ pub(crate) fn restore(snapshot: &Snapshot) -> Result<(), Error> {
             for flavor in flavors {
                 let data_type = cf_string(&flavor.data_type)?;
                 let data = unsafe {
-                    CFDataCreate(ptr::null(), flavor.data.as_ptr(), flavor.data.len() as isize)
+                    CFDataCreate(
+                        ptr::null(),
+                        flavor.data.as_ptr(),
+                        flavor.data.len() as isize,
+                    )
                 };
                 if data.is_null() {
                     unsafe { CFRelease(data_type) };
-                    return Err(Error::Failed(
-                        "could not encode a clipboard format".into(),
-                    ));
+                    return Err(Error::Failed("could not encode a clipboard format".into()));
                 }
                 let status = unsafe {
                     PasteboardPutItemFlavor(pasteboard.0, item, data_type, data, flavor.flags)
@@ -300,7 +295,10 @@ pub(crate) fn restore(snapshot: &Snapshot) -> Result<(), Error> {
     })
 }
 
-fn write_items(pasteboard: &NSPasteboard, items: &[Retained<NSPasteboardItem>]) -> Result<(), Error> {
+fn write_items(
+    pasteboard: &NSPasteboard,
+    items: &[Retained<NSPasteboardItem>],
+) -> Result<(), Error> {
     let objects = items
         .iter()
         .map(|item| ProtocolObject::from_ref(&**item))
@@ -333,7 +331,9 @@ fn check(status: i32, action: &str) -> Result<(), Error> {
     if status == 0 {
         return Ok(());
     }
-    Err(Error::Failed(format!("could not {action} (status {status})")))
+    Err(Error::Failed(format!(
+        "could not {action} (status {status})"
+    )))
 }
 
 fn cf_string(value: &str) -> Result<CfStringRef, Error> {
@@ -356,8 +356,8 @@ fn cf_string(value: &str) -> Result<CfStringRef, Error> {
 
 fn flavor_name(value: CfStringRef) -> Result<String, Error> {
     let length = unsafe { CFStringGetLength(value) };
-    let capacity =
-        unsafe { CFStringGetMaximumSizeForEncoding(length, CF_STRING_ENCODING_UTF8) }.saturating_add(1);
+    let capacity = unsafe { CFStringGetMaximumSizeForEncoding(length, CF_STRING_ENCODING_UTF8) }
+        .saturating_add(1);
     let mut bytes = vec![0; capacity as usize];
     if !unsafe {
         CFStringGetCString(
@@ -392,9 +392,7 @@ fn cf_data(value: CfDataRef) -> Result<Vec<u8>, Error> {
     }
     let bytes = unsafe { CFDataGetBytePtr(value) };
     if bytes.is_null() {
-        return Err(Error::Failed(
-            "a clipboard format had no data".into(),
-        ));
+        return Err(Error::Failed("a clipboard format had no data".into()));
     }
     Ok(unsafe { std::slice::from_raw_parts(bytes, length as usize) }.to_vec())
 }
