@@ -305,8 +305,7 @@ impl Ui {
             Ok(true) => {
                 self.word_edit.replace_text(String::new());
                 self.word_error = None;
-                self.words = self.store.words();
-                self.refresh();
+                self.words_changed();
             }
             Ok(false) => {
                 self.word_edit.replace_text(String::new());
@@ -320,8 +319,7 @@ impl Ui {
         match self.store.remove_word(word) {
             Ok(_) => {
                 self.word_error = None;
-                self.words = self.store.words();
-                self.refresh();
+                self.words_changed();
             }
             Err(message) => self.word_error = Some(message),
         }
@@ -457,6 +455,12 @@ impl Ui {
 
     fn refresh(&mut self) {
         self.link.reconfigure(self.options());
+    }
+
+    fn words_changed(&mut self) {
+        self.words = self.store.words();
+        self.refresh();
+        self.rerun();
     }
 
     fn adopt(&mut self, attempt: Attempt) {
@@ -1683,6 +1687,66 @@ mod tests {
         match asked.try_recv() {
             Ok(Effect::Try(text)) => assert_eq!(text, "i think we are good."),
             other => panic!("the card asks again with the new settings: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn accepting_a_word_asks_the_try_card_again() {
+        let (jobs, asked) = std::sync::mpsc::channel();
+        let link = TryLink::live(jobs);
+        let state = Ui::new(
+            Box::new(Memory::default()),
+            Arc::new(shortcut::Fixed::default()),
+            link.clone(),
+            Vec::new(),
+            Owner::App,
+        );
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (860.0, 620.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.update(|ui, _| ui.pane = Pane::Dictionary);
+        rt.update(|ui, _| ui.try_edit.replace_text("I apreciate it.".to_string()));
+        rt.frame(0.0);
+        poll(&mut rt.state, 0.0, &mut Tx::default());
+        poll(&mut rt.state, 0.4, &mut Tx::default());
+        match asked.try_recv() {
+            Ok(Effect::Try(text)) => assert_eq!(text, "I apreciate it."),
+            other => panic!("the try card asks for its text: {other:?}"),
+        }
+        link.deliver(Attempt {
+            input: "I apreciate it.".to_string(),
+            fixed: "I appreciate it.".to_string(),
+            changes: 1,
+        });
+        poll(&mut rt.state, 0.8, &mut Tx::default());
+        assert!(
+            rt.state.attempt.is_some(),
+            "the answer computed before is shown"
+        );
+        rt.update(|ui, _| {
+            ui.word_edit.replace_text("apreciate".to_string());
+            ui.add_word();
+        });
+        assert!(
+            rt.state.attempt.is_none(),
+            "the preview computed without the word goes"
+        );
+        match asked.try_recv() {
+            Ok(Effect::Reconfigure(options)) => assert!(
+                options.words.contains(&"apreciate".to_string()),
+                "the checker learns the word first: {options:?}"
+            ),
+            other => panic!("the checker is repointed first: {other:?}"),
+        }
+        match asked.try_recv() {
+            Ok(Effect::Try(text)) => assert_eq!(text, "I apreciate it."),
+            other => panic!("the card asks again with the new word: {other:?}"),
         }
     }
 

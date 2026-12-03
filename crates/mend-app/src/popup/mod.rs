@@ -158,6 +158,7 @@ fn chosen(rest: &str, issue: &Issue) -> Option<(String, usize)> {
             replacement.len(),
         )),
         _ if kept => Some((history::KEPT.to_string(), original.len())),
+        None if original.is_empty() => Some((history::KEPT.to_string(), 0)),
         Some(replacement) => Some((
             format!("{}:{replacement}", history::APPLIED),
             replacement.len(),
@@ -1158,6 +1159,32 @@ mod tests {
             choices[index].choice,
             format!("applied:{}", review.changes()[index].options[1])
         );
+    }
+
+    #[test]
+    fn a_selection_left_as_it_was_records_every_issue_as_kept() {
+        for text in [
+            SAMPLE,
+            SPELLING,
+            "Hello,world and welcome.",
+            "Hello , world and welcome.",
+            "I dont know how the deploy work.",
+        ] {
+            let issues = Checker::new().check(text, Format::Plain);
+            assert!(!issues.is_empty(), "{text}");
+            let choices = recorded(text, text, &issues);
+            assert_eq!(choices.len(), issues.len(), "{text}");
+            for (record, issue) in choices.iter().zip(&issues) {
+                assert_eq!(
+                    record.choice,
+                    "kept",
+                    "{text}: {:?} at {:?} could take {:?}",
+                    issue.original,
+                    issue.range,
+                    issue.replacements
+                );
+            }
+        }
     }
 
     #[test]
