@@ -1,9 +1,9 @@
 use std::ffi::OsStr;
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -43,6 +43,7 @@ const EVDEV_KEY_V: usize = 47;
 const EVDEV_OFFSET: u8 = 8;
 
 const HELPER_TIMEOUT: Duration = Duration::from_secs(3);
+const STDERR_LIMIT: usize = 300;
 const PORTAL_FOCUS_SETTLE: Duration = Duration::from_millis(250);
 const PORTAL_CLIPBOARD_SETTLE: Duration = Duration::from_millis(150);
 const PORTAL_IDLE: Duration = Duration::from_secs(15);
@@ -55,6 +56,7 @@ const WL_COPY: &str = "wl-copy";
 const WL_COPY_MISSING: &str = "wl-copy is not installed. Install the wl-clipboard package.";
 const WTYPE_MISSING: &str = "wtype is not installed, so Mend cannot send the clipboard shortcut. Install the wtype package.";
 const NO_KEY_PATH: &str = "no way to send keys on this desktop: install wtype, or use a desktop with the RemoteDesktop portal";
+const NO_DISPLAY: &str = "DISPLAY is unset, so Mend cannot send the copy and paste shortcuts: start Mend from your desktop session, not from a bare shell or a service";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Chord {
@@ -493,12 +495,16 @@ pub(crate) fn problems() -> Vec<String> {
             }
         }
         Session::X11 => {
-            if std::env::var_os("DISPLAY").is_none() {
-                found.push(NO_KEY_PATH.to_owned());
+            if let Some(problem) = x11_problem(std::env::var_os("DISPLAY").as_deref()) {
+                found.push(problem.to_owned());
             }
         }
     }
     found
+}
+
+fn x11_problem(display: Option<&OsStr>) -> Option<&'static str> {
+    display.is_none().then_some(NO_DISPLAY)
 }
 
 fn key_problem(path: Option<&OsStr>) -> Option<&'static str> {
@@ -581,7 +587,7 @@ fn run_helper(mut command: Command, input: &[u8], timeout: Duration) -> Result<(
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .process_group(0)
         .spawn()
         .map_err(|error| Error::Failed(format!("could not start the paste helper: {error}")))?;
@@ -591,11 +597,13 @@ fn run_helper(mut command: Command, input: &[u8], timeout: Duration) -> Result<(
             .stdin
             .take()
             .ok_or_else(|| Error::Failed("missing helper stdin".into()))?;
-        let fd = stdin.as_raw_fd();
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-            return Err(Error::Failed(std::io::Error::last_os_error().to_string()));
-        }
+        nonblocking(&stdin)?;
+        let mut stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| Error::Failed("missing helper stderr".into()))?;
+        nonblocking(&stderr)?;
+        let mut complaint = Vec::new();
         let deadline = Instant::now() + timeout;
         let mut remaining = input;
         while !remaining.is_empty() {
@@ -611,6 +619,7 @@ fn run_helper(mut command: Command, input: &[u8], timeout: Duration) -> Result<(
                 Ok(written) => remaining = &remaining[written..],
                 Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    keep_stderr(&mut stderr, &mut complaint);
                     thread::sleep(Duration::from_millis(10));
                 }
                 Err(error) => return Err(Error::Failed(error.to_string())),
@@ -625,12 +634,14 @@ fn run_helper(mut command: Command, input: &[u8], timeout: Duration) -> Result<(
                 .try_wait()
                 .map_err(|error| Error::Failed(error.to_string()))?
             {
+                keep_stderr(&mut stderr, &mut complaint);
                 return if status.success() {
                     Ok(())
                 } else {
-                    Err(Error::Failed(format!("paste helper failed with {status}")))
+                    Err(Error::Failed(helper_failure(status, &complaint)))
                 };
             }
+            keep_stderr(&mut stderr, &mut complaint);
             thread::sleep(Duration::from_millis(10));
         }
     })();
@@ -640,6 +651,40 @@ fn run_helper(mut command: Command, input: &[u8], timeout: Duration) -> Result<(
         let _ = child.wait();
     }
     result
+}
+
+fn nonblocking(file: &impl AsRawFd) -> Result<(), Error> {
+    let fd = file.as_raw_fd();
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(Error::Failed(std::io::Error::last_os_error().to_string()));
+    }
+    Ok(())
+}
+
+fn keep_stderr(stderr: &mut impl Read, complaint: &mut Vec<u8>) {
+    let mut buffer = [0u8; 256];
+    loop {
+        match stderr.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(read) => {
+                let room = STDERR_LIMIT.saturating_sub(complaint.len());
+                complaint.extend_from_slice(&buffer[..read.min(room)]);
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+fn helper_failure(status: ExitStatus, complaint: &[u8]) -> String {
+    let complaint = String::from_utf8_lossy(complaint);
+    let complaint = complaint.trim();
+    if complaint.is_empty() {
+        format!("paste helper failed with {status}")
+    } else {
+        format!("paste helper failed with {status}: {complaint}")
+    }
 }
 
 struct X11Paster {
@@ -906,8 +951,7 @@ mod tests {
         let mut pending = Pending::default();
         pending.prepare(Some(expected.clone()), |_| false, no_snapshot);
         let first = pending.commit("the first fix");
-        let second =
-            pending.prepare(None, |bytes| bytes == b"the first fix", no_snapshot);
+        let second = pending.prepare(None, |bytes| bytes == b"the first fix", no_snapshot);
         pending.commit("the second fix");
         assert!(matches!(pending.due(first), Due::Nothing));
         assert!(matches!(
@@ -957,6 +1001,44 @@ mod tests {
     #[test]
     fn helper_failure_is_not_reported_as_a_successful_paste() {
         assert!(run_helper(shell("exit 7"), &[], HELPER_TIMEOUT).is_err());
+    }
+
+    #[test]
+    fn a_failing_helper_reports_what_it_complained_about() {
+        let error = run_helper(
+            shell("echo 'wl-copy: cannot open display' >&2\nexit 1"),
+            &[],
+            HELPER_TIMEOUT,
+        )
+        .unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("wl-copy: cannot open display"),
+            "{message}"
+        );
+        assert!(message.contains("exit status"), "{message}");
+    }
+
+    #[test]
+    fn a_helper_that_says_nothing_reports_only_the_failure() {
+        let error = run_helper(shell("exit 7"), &[], HELPER_TIMEOUT).unwrap_err();
+        assert_eq!(error.to_string(), "paste helper failed with exit status: 7");
+        let blank =
+            run_helper(shell("printf '  \\n\\n' >&2\nexit 1"), &[], HELPER_TIMEOUT).unwrap_err();
+        assert_eq!(blank.to_string(), "paste helper failed with exit status: 1");
+    }
+
+    #[test]
+    fn a_helper_that_rambles_on_stderr_keeps_its_complaint_short() {
+        let script = "i=0\nwhile [ $i -lt 500 ]; do printf 'complaint %s with detail\\n' $i >&2\ni=$((i+1))\ndone\nexit 1";
+        let error = run_helper(shell(script), &[], HELPER_TIMEOUT).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.len() <= STDERR_LIMIT + 64,
+            "{} bytes of stderr in {message}",
+            message.len()
+        );
+        assert!(message.contains("complaint 0"), "{message}");
     }
 
     #[test]
@@ -1101,6 +1183,17 @@ mod tests {
             assert_eq!(position, evdev, "{chord:?}");
             assert_eq!(keymap.last(), Some(&"VoidSymbol"));
         }
+    }
+
+    #[test]
+    fn an_x11_session_without_a_display_names_the_display() {
+        assert_eq!(x11_problem(None), Some(NO_DISPLAY));
+        assert_eq!(x11_problem(Some(OsStr::new(":0"))), None);
+        assert_eq!(x11_problem(Some(OsStr::new(""))), None);
+        assert_ne!(
+            NO_DISPLAY, NO_KEY_PATH,
+            "a missing DISPLAY is not a missing way to send keys"
+        );
     }
 
     #[test]
