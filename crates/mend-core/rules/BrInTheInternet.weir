@@ -1,0 +1,31 @@
+expr compounds [age, era, economy, revolution, boom, bubble, industry, sector, infrastructure, backbone, protocol, protocols, culture, generation, company, companies, giant, giants, provider, providers, service, services, market, markets, connection, speed, traffic, access, history, edition]
+expr takesin [interest, interests, interested, invest, invests, invested, investing, investment, investments, growth, grow, grows, grew, change, changes, trust, trusts, faith, belief, believe, believes, believed, rise, increase, increases, decline, drop, boom, revolution, role, roles, part, participation, involved, expert, experts, pioneer, pioneers, advance, advances, trend, trends, innovation, innovations, shift, shifts, gap, gaps, hole, holes, flaw, flaws, bug, bugs, presence]
+
+expr main [<(!@takesin in the internet[., ?, ,]), in>, <(!@takesin in the internet !@compounds), in>]
+
+let message "Things happen `on the internet`, not `in the internet`."
+let description "Changes `in the internet` to `on the internet`."
+let kind "Usage"
+let becomes "on"
+
+test "Sometimes I want to speak English in the internet." "Sometimes I want to speak English on the internet."
+test "I saw this in the internet yesterday." "I saw this on the internet yesterday."
+test "She found the answer in the internet." "She found the answer on the internet."
+test "Everything you post in the internet stays there." "Everything you post on the internet stays there."
+test "Is it true what they say in the internet?" "Is it true what they say on the internet?"
+test "I read it in the Internet, so it must be true." "I read it on the Internet, so it must be true."
+test "There are a lot of people in the internet who agree." "There are a lot of people on the internet who agree."
+
+allows "I want to speak English on the internet."
+allows "She has a deep interest in the internet."
+allows "He was interested in the internet before it was cool."
+allows "They invested in the internet early."
+allows "There was a boom in the internet economy."
+allows "Life in the internet era moves fast."
+allows "We live in the internet age."
+allows "The growth in the internet was huge."
+allows "Trust in the internet is falling."
+allows "He played a big role in the internet revolution."
+allows "Read it on the Internet."
+allows "Prices in the internet market keep rising."
+allows "Speeds in the internet backbone doubled."

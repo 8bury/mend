@@ -32,6 +32,10 @@ const WEIR_RULES: &[(&str, &str)] = &[
     ("BrGoInEvent", include_str!("../rules/BrGoInEvent.weir")),
     ("BrHaveADoubt", include_str!("../rules/BrHaveADoubt.weir")),
     (
+        "BrInTheInternet",
+        include_str!("../rules/BrInTheInternet.weir"),
+    ),
+    (
         "BrInTheWeekend",
         include_str!("../rules/BrInTheWeekend.weir"),
     ),
