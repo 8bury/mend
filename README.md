@@ -1,15 +1,25 @@
-# Mend
+mend is a local-only english spelling and grammar checker for all platforms.
 
-Local English spelling and grammar checking for macOS, Windows and Linux. Select text, press a
-shortcut, and the fixed text replaces it. Checking runs on your machine with
-[Harper](https://github.com/Automattic/harper), and your text never leaves it.
+this project was born of my own needs:
 
-The optional grammar model is the only thing Mend downloads, and only when you ask for it in
-Settings: one fetch from huggingface.co, after which it runs offline like the rest. Until you do,
-checking is rules only and Mend makes no request at all.
+ - english is not my first language
+ - sometimes i want to speak english in the internet (X, linkedin, etc...)
+ - i don't want to make silly mistakes
+ - i want to learn more and improve my english
+ - i don't want to lose my personality or talk like an AI just like everyone else
 
-Early days: today there is the checking engine, a CLI, and a background app with a tray, a
-global shortcut, a review popup, a settings window and a grammar model picker.
+that's why i built mend.
+
+select text, press a shortcut and voila!! silly errors caught, people will understand you, you will learn from your mistakes!
+
+the text **never** leaves your machine.
+
+this project is possible because of:
+
+- [Harper](https://github.com/Automattic/harper) (amazing project, go check it out!)
+- [Hex](https://github.com/anomalyco/hex) (the biggest inspiration for this project)
+
+also, you can choose to use a optional grammar model, which can be quite useful as the harper rules sometimes don't catch some mistakes. the models are downloaded from huggingface and are completely optional.
 
 ## Layout
 
