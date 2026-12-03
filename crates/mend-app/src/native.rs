@@ -104,8 +104,9 @@ impl HarperRules {
         self.options = options;
     }
 
-    fn reconfigure_with(&mut self, options: Options, words: Vec<String>) {
+    fn reconfigure_with(&mut self, options: Options, settings: Settings, words: Vec<String>) {
         let options = Options { words, ..options };
+        self.settings = settings;
         if options != self.options {
             self.rebuild(options);
         }
@@ -175,7 +176,7 @@ impl Rules for HarperRules {
     }
 
     fn reconfigure(&mut self, options: Options) {
-        self.reconfigure_with(options, saved_words());
+        self.reconfigure_with(options, saved_settings(), saved_words());
     }
 
     fn record(&mut self, entry: &Entry) {
@@ -286,7 +287,11 @@ mod tests {
                 .iter()
                 .any(|issue| issue.kind.is_spelling())
         );
-        rules.reconfigure_with(Options::default(), vec!["Pedrinho".to_string()]);
+        rules.reconfigure_with(
+            Options::default(),
+            Settings::default(),
+            vec!["Pedrinho".to_string()],
+        );
         assert!(rules.check("Pedrinho arrived.").is_empty());
     }
 
@@ -297,13 +302,32 @@ mod tests {
             words,
             ..Options::default()
         });
-        rules.reconfigure_with(Options::default(), Vec::new());
+        rules.reconfigure_with(Options::default(), Settings::default(), Vec::new());
         assert!(
             rules
                 .check("Pedrinho arrived.")
                 .iter()
                 .any(|issue| issue.kind.is_spelling()),
             "the words file wins over the pane's startup snapshot"
+        );
+    }
+
+    #[test]
+    fn a_reconfigure_picks_up_the_history_flag_without_a_restart() {
+        let mut rules = HarperRules::with(Options::default());
+        let entry = Entry::new(history::APP, "I have 25 years.", history::APPLIED);
+        assert!(rules.recorded(&entry).is_none(), "history starts off");
+        rules.reconfigure_with(
+            Options::default(),
+            Settings {
+                keep_history: true,
+                ..Settings::default()
+            },
+            Vec::new(),
+        );
+        assert!(
+            rules.recorded(&entry).is_some(),
+            "the pane's switch takes effect on the next check"
         );
     }
 
