@@ -77,3 +77,13 @@ note = "a casual question without a question mark keeps its order"
 input = "is the deploy done"
 expected = "is the deploy done"
 note = "a determiner after a leading is starts a question, not a dropped subject"
+
+[[case]]
+input = "We met in the internet cafe downtown."
+expected = "We met in the internet cafe downtown."
+note = "an internet cafe is a place you sit inside"
+
+[[case]]
+input = "It happened at the first day of the trial."
+expected = "It happened at the first day of the trial."
+note = "a day takes on, so in the first day would be a new mistake"

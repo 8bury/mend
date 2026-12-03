@@ -1,5 +1,5 @@
 expr orders [first, last, next, past]
-expr units [days, weeks, months, years, hours, minutes, day, week, month, year]
+expr units [days, weeks, months, years, hours, minutes, week, month, year]
 expr atverbs [look, looks, looked, looking, stare, stares, stared, staring, glance, glances, glanced, glancing, point, points, pointed, pointing, aim, aims, aimed, aiming, laugh, laughs, laughed, laughing, smile, smiles, smiled, smiling, arrive, arrives, arrived, arriving, good, bad]
 
 expr main [<(!@atverbs at the @orders @units), at>, <(!@atverbs at the @orders * @units), at>]
@@ -31,3 +31,5 @@ allows "At first I did not believe it."
 allows "I got there at the first opportunity."
 allows "In the first 6 months I learned a lot."
 allows "He arrived at the last minute."
+allows "It happened at the first day of the trial."
+allows "We should look at the first day of the log."

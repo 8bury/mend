@@ -113,3 +113,13 @@ note = "in the weekends is the same mistake as in the weekend"
 input = "is just a bug in the parser"
 expected = "it's just a bug in the parser"
 note = "an adverb right after a dropped subject"
+
+[[case]]
+input = "I live here since a few years."
+expected = "I live here for a few years."
+note = "since takes an article with few or couple"
+
+[[case]]
+input = "She works in the internet of things team."
+expected = "She works in the internet of things team."
+note = "the internet of things is a compound, not a place"

@@ -226,6 +226,15 @@ mod tests {
     }
 
     #[test]
+    fn keeps_at_the_first_day_alone() {
+        left_alone("It happened at the first day of the trial.");
+        assert_eq!(
+            fixed("We shipped it at the first week of the quarter."),
+            "We shipped it in the first week of the quarter."
+        );
+    }
+
+    #[test]
     fn keeps_for_out_of_a_searched_place() {
         left_alone("Police searched a house in Manchester.");
         left_alone("We searched a flat for the missing keys.");
