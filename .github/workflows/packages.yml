@@ -74,8 +74,44 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "pkgver=$pkgver" >> "$GITHUB_OUTPUT"
 
-  package:
+
+  linux:
     needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Linux libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 libwayland-dev libxkbcommon-dev libgl1-mesa-dev
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build release
+        run: cargo build --release --locked -p mend-app -p mend-cli --bin mend-app --bin mend
+      - name: Package .deb
+        run: bash scripts/package.sh deb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mend-deb
+          path: target/dist/*.deb
+          if-no-files-found: error
+      - name: Bundle the binaries for the Arch package
+        run: tar -cf target/linux-binaries.tar -C target/release mend-app mend
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-binaries
+          path: target/linux-binaries.tar
+          if-no-files-found: error
+          compression-level: 1
+
+  linux-install:
+    needs: linux
     strategy:
       fail-fast: false
       matrix:
@@ -86,48 +122,39 @@ jobs:
             image: archlinux:base-devel
     runs-on: ubuntu-24.04
     container: ${{ matrix.image }}
-    timeout-minutes: 40
-    env:
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
-      SKIP_CHECKS: 1
+    timeout-minutes: 15
     steps:
-      - name: Checkout dependencies
-        run: |
-          if [ '${{ matrix.format }}' = arch ]; then
-            pacman -Syu --noconfirm git zstd
-          else
-            apt-get update
-            apt-get install -y --no-install-recommends -o Acquire::Retries=5 git ca-certificates zstd
-          fi
       - uses: actions/checkout@v7
-      - uses: actions/cache@v6
+      - uses: actions/download-artifact@v8
+        if: matrix.format == 'deb'
         with:
-          path: |
-            target/release-${{ matrix.format }}/release/deps
-            target/release-${{ matrix.format }}/release/build
-            target/release-${{ matrix.format }}/release/.fingerprint
-            target/cargo-${{ matrix.format }}/bin
-            target/cargo-${{ matrix.format }}/registry/index
-            target/cargo-${{ matrix.format }}/registry/cache
-            target/cargo-${{ matrix.format }}/git/db
-            target/rustup-${{ matrix.format }}
-          key: linux-release-v1-${{ matrix.format }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'scripts/release-container.sh') }}
-          restore-keys: |
-            linux-release-v1-${{ matrix.format }}-
-      - name: Build, package and test the installed package
-        run: bash scripts/release-container.sh '${{ matrix.format }}'
+          name: mend-deb
+          path: target/dist
+      - uses: actions/download-artifact@v8
+        if: matrix.format == 'arch'
+        with:
+          name: linux-binaries
+          path: target
+      - name: Package for Arch Linux
+        if: matrix.format == 'arch'
+        run: |
+          pacman -Syu --noconfirm --needed zstd
+          mkdir -p target/release
+          tar -xf target/linux-binaries.tar -C target/release
+          bash scripts/package.sh arch
+      - name: Install and smoke test
+        run: bash scripts/install-test.sh '${{ matrix.format }}'
       - uses: actions/upload-artifact@v7
+        if: matrix.format == 'arch'
         with:
-          name: mend-${{ matrix.format }}
-          path: |
-            target/dist/*.deb
-            target/dist/*.pkg.tar.zst
+          name: mend-arch
+          path: target/dist/*.pkg.tar.zst
           if-no-files-found: error
 
   package-windows:
     needs: version
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
     steps:
@@ -168,7 +195,7 @@ jobs:
         shell: pwsh
         run: Add-Content -Path $env:GITHUB_PATH -Value "$PWD\.cache\nsis\nsis-3.13"
       - name: Build release
-        run: cargo build --release --locked -p mend-app -p mend-cli
+        run: cargo build --release --locked -p mend-app -p mend-cli --bin mend-app --bin mend
       - name: Package zip and NSIS installer
         shell: pwsh
         run: pwsh -File scripts/package-windows.ps1
@@ -182,46 +209,31 @@ jobs:
 
   package-macos:
     needs: version
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-            target: aarch64-apple-darwin
-            lto: thin
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
     timeout-minutes: 40
     env:
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
-      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
       MACOSX_DEPLOYMENT_TARGET: "15.0"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.98.0
-          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release-macos-${{ matrix.arch }}
+          shared-key: release-macos-arm64
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build release
-        run: |
-          builtins="$(clang --print-resource-dir)/lib/darwin/libclang_rt.osx.a"
-          test -f "$builtins"
-          export RUSTFLAGS="-C link-arg=$builtins"
-          cargo build --release --locked -p mend-app -p mend-cli --target "${{ matrix.target }}"
+        run: cargo build --release --locked -p mend-app -p mend-cli --bin mend-app --bin mend
       - name: Package .app and .dmg
-        run: bash scripts/package-macos.sh "${{ matrix.arch }}" "${{ matrix.target }}"
+        run: bash scripts/package-macos.sh arm64
       - uses: actions/upload-artifact@v7
         with:
-          name: mend-macos-${{ matrix.arch }}
-          path: target/dist/*-macos-${{ matrix.arch }}.dmg
+          name: mend-macos-arm64
+          path: target/dist/*-macos-arm64.dmg
           if-no-files-found: error
 
   release:
-    needs: [version, package, package-windows, package-macos]
+    needs: [version, linux, linux-install, package-windows, package-macos]
     if: inputs.release != 'none'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -237,6 +249,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: mend-*
           merge-multiple: true
       - name: Create the release
         run: |
