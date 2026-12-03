@@ -25,7 +25,7 @@ pub(crate) struct Job {
 impl Job {
     pub(crate) fn new() -> Self {
         Self {
-            plan: terminal::plan(application().as_deref()),
+            plan: terminal::plan(remember_application().as_deref()),
         }
     }
 }
