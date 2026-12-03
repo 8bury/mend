@@ -1,3 +1,4 @@
+pub mod brand;
 pub mod controller;
 #[cfg(test)]
 pub mod fake;

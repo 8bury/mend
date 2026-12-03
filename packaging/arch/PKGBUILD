@@ -9,14 +9,18 @@ license=('MIT')
 depends=('glibc' 'gcc-libs' 'libxkbcommon' 'libxkbcommon-x11' 'wayland' 'mesa'
          'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr')
 options=('!debug')
-source=('mend-app' 'mend' 'app.mend.desktop')
-sha256sums=('SKIP' 'SKIP' 'SKIP')
+source=('mend-app' 'mend' 'app.mend.desktop' 'app.mend.svg' 'app.mend.png')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm755 "$srcdir/mend-app" "$pkgdir/usr/bin/mend-app"
   install -Dm755 "$srcdir/mend" "$pkgdir/usr/bin/mend"
   install -Dm644 "$srcdir/app.mend.desktop" \
     "$pkgdir/usr/share/applications/app.mend.desktop"
+  install -Dm644 "$srcdir/app.mend.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/app.mend.svg"
+  install -Dm644 "$srcdir/app.mend.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/app.mend.png"
   if [[ -f "$startdir/LICENSE" ]]; then
     install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/mend/LICENSE"
   fi

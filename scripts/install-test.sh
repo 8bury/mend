@@ -22,6 +22,8 @@ test "$(mend --version)" = "mend $version"
 mend --help > /dev/null
 test -x /usr/bin/mend-app
 test -f /usr/share/applications/app.mend.desktop
+test -f /usr/share/icons/hicolor/scalable/apps/app.mend.svg
+test -f /usr/share/icons/hicolor/512x512/apps/app.mend.png
 if ldd /usr/bin/mend-app /usr/bin/mend | grep "not found"; then
   echo "Unresolved shared libraries" >&2
   exit 1

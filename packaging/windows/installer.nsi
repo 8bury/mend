@@ -9,6 +9,8 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define MUI_ABORTWARNING
+!define MUI_ICON "..\icons\mend.ico"
+!define MUI_UNICON "..\icons\mend.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\mend-app.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start Mend"
 
@@ -26,16 +28,18 @@ Section "Mend" SecMain
   SetOutPath "$INSTDIR"
   File "${STAGE_DIR}\mend-app.exe"
   File "${STAGE_DIR}\mend.exe"
+  File "${STAGE_DIR}\mend.ico"
   File "${STAGE_DIR}\README.md"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\Mend"
-  CreateShortcut "$SMPROGRAMS\Mend\Mend.lnk" "$INSTDIR\mend-app.exe"
+  CreateShortcut "$SMPROGRAMS\Mend\Mend.lnk" "$INSTDIR\mend-app.exe" "" "$INSTDIR\mend.ico" 0
   CreateShortcut "$SMPROGRAMS\Mend\Uninstall Mend.lnk" "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "Software\Mend" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mend" "DisplayName" "Mend"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mend" "DisplayIcon" "$INSTDIR\mend.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mend" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mend" "Publisher" "8bury"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mend" "URLInfoAbout" "https://github.com/8bury/mend"
@@ -51,6 +55,7 @@ Section "Uninstall"
 
   Delete "$INSTDIR\mend-app.exe"
   Delete "$INSTDIR\mend.exe"
+  Delete "$INSTDIR\mend.ico"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

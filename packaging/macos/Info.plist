@@ -8,6 +8,8 @@
   <string>Mend</string>
   <key>CFBundleExecutable</key>
   <string>mend-app</string>
+  <key>CFBundleIconFile</key>
+  <string>Mend</string>
   <key>CFBundleIdentifier</key>
   <string>app.mend</string>
   <key>CFBundleInfoDictionaryVersion</key>

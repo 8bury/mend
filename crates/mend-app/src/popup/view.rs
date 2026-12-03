@@ -121,9 +121,9 @@ fn hairline(k: &Kit) -> El {
 }
 
 fn header(review: &Review, k: &Kit) -> El {
-    let mark = icon(&icons::CIRCLE_CHECK_BOLD, 13.0)
+    let mark = icon(&crate::brand::MARK, 16.0)
         .key("mend-mark")
-        .color(k.c.success.fg);
+        .color(k.c.text_base);
     let name = text("Mend")
         .key("mend-name")
         .font(TextStyle::new(12.0, 600.0).lh(16.0))
@@ -135,7 +135,7 @@ fn header(review: &Review, k: &Kit) -> El {
     let left = row()
         .items_center()
         .gap(8.0)
-        .child(row().items_center().gap(5.0).child(mark).child(name))
+        .child(row().items_center().gap(6.0).child(mark).child(name))
         .child(status);
     let right = row()
         .items_center()

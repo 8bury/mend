@@ -151,6 +151,7 @@ if leaked:
 print(f"Bundled {len(copied)} libraries into Contents/Frameworks.")
 PY
 
+install -m644 packaging/icons/Mend.icns "$app/Contents/Resources/Mend.icns"
 if [[ -f LICENSE ]]; then
   install -m644 LICENSE "$app/Contents/Resources/LICENSE"
 fi

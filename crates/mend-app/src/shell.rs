@@ -520,21 +520,7 @@ fn icon() -> TrayIcon {
 }
 
 pub fn icon_pixels(size: u32, ink: u8) -> Vec<u8> {
-    const THICK: f32 = 2.1;
-    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
-    let centre = (size as f32 - 1.0) / 2.0;
-    let radius = centre - 1.0;
-    for y in 0..size {
-        for x in 0..size {
-            let (px, py) = (x as f32, y as f32);
-            let (dx, dy) = (px - centre, py - centre);
-            let disc = (radius + 1.0 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
-            let tick = tick_distance(px, py, size as f32).min(THICK);
-            let alpha = disc * (tick / THICK);
-            rgba.extend_from_slice(&[ink, ink, ink, (alpha * 255.0) as u8]);
-        }
-    }
-    rgba
+    crate::brand::tray_pixels(size, ink)
 }
 
 #[cfg(target_os = "windows")]
@@ -582,25 +568,6 @@ mod taskbar {
     fn wide(value: &str) -> Vec<u16> {
         value.encode_utf16().chain(std::iter::once(0)).collect()
     }
-}
-
-fn tick_distance(x: f32, y: f32, size: f32) -> f32 {
-    let a = (size * 0.3, size * 0.52);
-    let b = (size * 0.44, size * 0.66);
-    let c = (size * 0.72, size * 0.34);
-    segment(x, y, a, b).min(segment(x, y, b, c))
-}
-
-fn segment(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let length = dx * dx + dy * dy;
-    let t = if length == 0.0 {
-        0.0
-    } else {
-        (((x - a.0) * dx + (y - a.1) * dy) / length).clamp(0.0, 1.0)
-    };
-    let (px, py) = (a.0 + t * dx, a.1 + t * dy);
-    ((x - px).powi(2) + (y - py).powi(2)).sqrt()
 }
 
 #[cfg(target_os = "windows")]
@@ -787,16 +754,19 @@ mod tests {
     }
 
     #[test]
-    fn the_tray_icon_draws_a_check_inside_a_disc() {
+    fn the_tray_icon_draws_the_highlight_and_caret_mark() {
         let pixels = icon_pixels(ICON, 255);
         assert_eq!(pixels.len() as u32, ICON * ICON * 4);
         let alpha = |x: u32, y: u32| pixels[((y * ICON + x) * 4 + 3) as usize];
-        assert!(alpha(16, 2) > 200, "the disc is solid at the top");
         assert_eq!(alpha(0, 0), 0, "the corner stays clear");
+        assert!(alpha(5, 16) > 200, "the left highlight block is solid");
+        assert_eq!(alpha(7, 16), 0, "the gap left of the caret stays clear");
         assert!(
-            alpha(16, 19) < alpha(16, 12),
-            "the check is cut out of the disc"
+            alpha(9, 5) > 200 && alpha(9, 27) > 200,
+            "the caret extends above and below the highlight block"
         );
+        assert!(alpha(11, 16) < 40, "the gap right of the caret stays clear");
+        assert!(alpha(20, 16) > 200, "the right highlight block is solid");
     }
 
     #[test]

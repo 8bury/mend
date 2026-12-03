@@ -496,12 +496,36 @@ fn sidebar(ui: &Ui, p: Paint) -> El {
         .role("navigation")
         .w(SIDEBAR_W)
         .h_full()
-        .pt(20.0)
+        .pt(14.0)
         .pb(12.0)
         .px(8.0)
+        .child(brand_row(p))
         .child(nav)
         .child(el().key("spacer").grow(1.0))
         .child(quit_row(p))
+}
+
+fn brand_row(p: Paint) -> El {
+    row()
+        .key("brand")
+        .w_full()
+        .px(6.0)
+        .pt(2.0)
+        .pb(14.0)
+        .gap(7.0)
+        .center_y()
+        .child(
+            rune::icon(&crate::brand::MARK, 18.0)
+                .key("brand-mark")
+                .color(p.text())
+                .a11y_hidden(),
+        )
+        .child(
+            text("mend")
+                .key("brand-name")
+                .font(rune::TextStyle::new(15.0, 600.0).lh(20.0))
+                .color(p.text()),
+        )
 }
 
 fn nav_row(ui: &Ui, p: Paint, pane: Pane) -> El {

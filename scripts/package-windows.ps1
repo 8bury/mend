@@ -31,6 +31,7 @@ New-Item -ItemType Directory -Force -Path $distDir, $stageDir | Out-Null
 
 Copy-Item $appBinary (Join-Path $stageDir "mend-app.exe")
 Copy-Item $cliBinary (Join-Path $stageDir "mend.exe")
+Copy-Item "packaging\icons\mend.ico" (Join-Path $stageDir "mend.ico")
 Copy-Item "README.md" (Join-Path $stageDir "README.md")
 if (Test-Path "LICENSE") {
     Copy-Item "LICENSE" (Join-Path $stageDir "LICENSE")

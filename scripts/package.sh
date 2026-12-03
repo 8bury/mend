@@ -38,6 +38,8 @@ case "$kind" in
     install -m755 "$app" "$work/mend-app"
     install -m755 "$cli" "$work/mend"
     install -m644 packaging/linux/app.mend.desktop "$work/app.mend.desktop"
+    install -m644 packaging/icons/app.mend.svg "$work/app.mend.svg"
+    install -m644 packaging/icons/app.mend.png "$work/app.mend.png"
     install -m644 packaging/arch/PKGBUILD "$work/PKGBUILD"
     if ((${#license[@]})); then install -m644 "${license[@]}" "$work/"; fi
     cp /etc/makepkg.conf "$work/makepkg.conf"
@@ -54,6 +56,10 @@ case "$kind" in
     install -Dm755 "$cli" "$root/usr/bin/mend"
     install -Dm644 packaging/linux/app.mend.desktop \
       "$root/usr/share/applications/app.mend.desktop"
+    install -Dm644 packaging/icons/app.mend.svg \
+      "$root/usr/share/icons/hicolor/scalable/apps/app.mend.svg"
+    install -Dm644 packaging/icons/app.mend.png \
+      "$root/usr/share/icons/hicolor/512x512/apps/app.mend.png"
     if ((${#license[@]})); then
       install -Dm644 LICENSE "$root/usr/share/doc/mend/copyright"
     fi
