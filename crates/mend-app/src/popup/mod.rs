@@ -1176,12 +1176,9 @@ mod tests {
             assert_eq!(choices.len(), issues.len(), "{text}");
             for (record, issue) in choices.iter().zip(&issues) {
                 assert_eq!(
-                    record.choice,
-                    "kept",
+                    record.choice, "kept",
                     "{text}: {:?} at {:?} could take {:?}",
-                    issue.original,
-                    issue.range,
-                    issue.replacements
+                    issue.original, issue.range, issue.replacements
                 );
             }
         }
