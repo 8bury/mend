@@ -260,7 +260,7 @@ fn exit_code(result: io::Result<u8>) -> u8 {
         Ok(code) => code,
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => 0,
         Err(error) => {
-            eprintln!("mend: {error}");
+            let _ = writeln!(io::stderr(), "mend: {error}");
             2
         }
     }
@@ -281,13 +281,11 @@ fn run(cli: Cli) -> io::Result<u8> {
             let loaded = started.elapsed();
             let issues = checker.check(&text, common.format.into());
             if let Some(line) = model_warning(model.as_ref()) {
-                eprintln!("{line}");
+                note(&line)?;
             }
             if timings {
-                eprintln!(
-                    "loaded in {loaded:?}, checked in {:?}",
-                    started.elapsed() - loaded
-                );
+                let checked = started.elapsed() - loaded;
+                note(&format!("loaded in {loaded:?}, checked in {checked:?}"))?;
             }
             let color = terminal_color(io::stdout().is_terminal());
             let mut out = io::stdout().lock();
@@ -306,18 +304,19 @@ fn run(cli: Cli) -> io::Result<u8> {
             let words = load_words(path.as_deref())?;
             let saved = load_settings(&settings_path(&settings_file)?)?;
             let options = common.options(&saved, words);
+            let snapshot = snapshot(&options);
             let model = options.model.clone();
             let fixed = Checker::with_options(options).fix(&text, common.format.into(), mode);
             if let Some(line) = model_warning(model.as_ref()) {
-                eprintln!("{line}");
+                note(&line)?;
             }
             io::stdout().lock().write_all(fixed.text.as_bytes())?;
             if saved.keep_history {
-                let _ = history::append(&recorded(&text, &fixed, mode, &saved));
+                let _ = history::append(&recorded(&text, &fixed, mode, &snapshot));
             }
             let color = terminal_color(io::stderr().is_terminal());
             for issue in shifted_remaining(&fixed, mode) {
-                eprintln!("{}", describe(&fixed.text, &issue, color));
+                note(&describe(&fixed.text, &issue, color))?;
             }
             Ok(0)
         }
@@ -356,8 +355,9 @@ fn words(command: WordsCommand, path: Option<PathBuf>) -> io::Result<u8> {
             writeln!(io::stdout().lock(), "{}", path.display())?;
         }
         WordsCommand::List => {
+            let path = path.ok_or_else(no_path)?;
             let mut out = io::stdout().lock();
-            for word in load_words(path.as_deref())? {
+            for word in load_words(Some(&path))? {
                 writeln!(out, "{word}")?;
             }
         }
@@ -402,15 +402,15 @@ fn settings(command: SettingsCommand, path: &Path) -> io::Result<u8> {
             if let Some(error) = &loaded.error {
                 return Err(broken_settings(path, error));
             }
-            for note in settings_notes(&loaded) {
-                eprintln!("{note}");
+            for line in settings_notes(&loaded) {
+                note(&line)?;
             }
             let mut saved = loaded.settings;
             saved
                 .set(&key, &value)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-            for note in settings::save_report(path, &saved)? {
-                eprintln!("{}", warning(&note));
+            for line in settings::save_report(path, &saved)? {
+                note(&warning(&line))?;
             }
             for line in describe_settings(&saved) {
                 writeln!(out, "{line}")?;
@@ -425,14 +425,18 @@ fn warning(note: &str) -> String {
     format!("mend: warning: {note}")
 }
 
+fn note(line: &str) -> io::Result<()> {
+    writeln!(io::stderr().lock(), "{line}")
+}
+
 fn settings_notes(loaded: &settings::Loaded) -> Vec<String> {
     loaded.notes().iter().map(|note| warning(note)).collect()
 }
 
 fn load_settings(path: &Path) -> io::Result<Settings> {
     let loaded = settings::load_report(path)?;
-    for note in settings_notes(&loaded) {
-        eprintln!("{note}");
+    for line in settings_notes(&loaded) {
+        note(&line)?;
     }
     Ok(loaded.settings)
 }
@@ -512,7 +516,9 @@ fn read(file: Option<PathBuf>) -> io::Result<String> {
 
 fn read_stdin() -> io::Result<String> {
     let mut text = String::new();
-    io::stdin().read_to_string(&mut text)?;
+    io::stdin()
+        .read_to_string(&mut text)
+        .map_err(|error| named(Path::new("stdin"), error))?;
     Ok(text)
 }
 
@@ -528,14 +534,42 @@ fn terminal_color(terminal: bool) -> bool {
     )
 }
 
-fn recorded(input: &str, fixed: &Fixed, mode: FixMode, saved: &Settings) -> history::Entry {
+fn snapshot(options: &Options) -> history::Snapshot {
+    history::Snapshot {
+        tone: settings::tone_name(options.tone).to_string(),
+        dialect: settings::dialect_name(options.dialect).to_string(),
+        brazilian_rules: options.brazilian_rules,
+        model: model_name(options.model.as_ref()),
+    }
+}
+
+fn model_name(spec: Option<&ModelSpec>) -> String {
+    let Some(spec) = spec else {
+        return ModelId::RulesOnly.info().key.to_string();
+    };
+    ModelId::ALL
+        .into_iter()
+        .filter(|id| *id != ModelId::RulesOnly)
+        .find(|id| id.spec().is_some_and(|known| known.dir == spec.dir))
+        .unwrap_or(ModelId::GecT5Small)
+        .info()
+        .key
+        .to_string()
+}
+
+fn recorded(
+    input: &str,
+    fixed: &Fixed,
+    mode: FixMode,
+    snapshot: &history::Snapshot,
+) -> history::Entry {
     let outcome = if fixed.applied.is_empty() {
         history::NO_ISSUES
     } else {
         history::APPLIED
     };
     let mut entry = history::Entry::new(history::CLI, input, outcome);
-    entry.settings = history::Snapshot::of(saved);
+    entry.settings = snapshot.clone();
     entry.output = Some(fixed.text.clone());
     entry.issues = fixed
         .applied
@@ -1073,13 +1107,10 @@ mod tests {
     #[test]
     fn fix_records_what_the_safe_mode_applied() {
         let text = "I apreciate your patience.";
-        let mut checker = Checker::with_options(Options::default());
+        let options = Options::default();
+        let mut checker = Checker::with_options(options.clone());
         let fixed = checker.fix(text, Format::Plain, FixMode::Safe);
-        let saved = Settings {
-            keep_history: true,
-            ..Settings::default()
-        };
-        let entry = recorded(text, &fixed, FixMode::Safe, &saved);
+        let entry = recorded(text, &fixed, FixMode::Safe, &snapshot(&options));
         assert_eq!(entry.source, "cli");
         assert_eq!(entry.outcome, "applied");
         assert_eq!(entry.input, text);
@@ -1101,16 +1132,17 @@ mod tests {
     #[test]
     fn fix_records_a_clean_run_and_the_issues_it_leaves_alone() {
         let text = "All good here.";
-        let mut checker = Checker::with_options(Options::default());
+        let options = Options::default();
+        let mut checker = Checker::with_options(options.clone());
         let fixed = checker.fix(text, Format::Plain, FixMode::Safe);
-        let entry = recorded(text, &fixed, FixMode::Safe, &Settings::default());
+        let entry = recorded(text, &fixed, FixMode::Safe, &snapshot(&options));
         assert_eq!(entry.outcome, "no_issues");
         assert!(entry.issues.is_empty(), "{:#?}", entry.issues);
         assert_eq!(entry.output.as_deref(), Some(text));
         let text = "i love radiohead and the brazillian funk";
-        let mut checker = Checker::with_options(Options::default());
+        let mut checker = Checker::with_options(options.clone());
         let fixed = checker.fix(text, Format::Plain, FixMode::Safe);
-        let entry = recorded(text, &fixed, FixMode::Safe, &Settings::default());
+        let entry = recorded(text, &fixed, FixMode::Safe, &snapshot(&options));
         assert!(
             entry.issues.iter().any(|issue| issue.original == "brazillian" && issue.choice.starts_with("applied:")),
             "{:#?}",
@@ -1125,6 +1157,80 @@ mod tests {
         let mut sorted = starts.clone();
         sorted.sort_unstable();
         assert_eq!(starts, sorted, "the issues are recorded in reading order");
+    }
+
+    #[test]
+    fn history_records_the_settings_the_run_used() {
+        let saved = Settings {
+            keep_history: true,
+            ..Settings::default()
+        };
+        let options = common(&[
+            "fix",
+            "--formal",
+            "--dialect",
+            "uk",
+            "--no-brazilian",
+            "--no-model",
+        ])
+        .options(&saved, Vec::new());
+        let recorded_settings = snapshot(&options);
+        assert_eq!(recorded_settings.tone, "formal");
+        assert_eq!(recorded_settings.dialect, "uk");
+        assert!(!recorded_settings.brazilian_rules);
+        assert_eq!(recorded_settings.model, "rules-only");
+        let text = "This is an test.";
+        let mut checker = Checker::with_options(options);
+        let fixed = checker.fix(text, Format::Plain, FixMode::Safe);
+        let entry = recorded(text, &fixed, FixMode::Safe, &recorded_settings);
+        assert_eq!(entry.settings.tone, "formal");
+        assert_eq!(entry.settings.model, "rules-only");
+    }
+
+    #[test]
+    fn the_snapshot_names_the_model_that_ran() {
+        assert_eq!(model_name(None), "rules-only");
+        for id in [ModelId::GecT5Small, ModelId::GecT5SmallFull] {
+            let Some(spec) = id.spec() else {
+                continue;
+            };
+            assert_eq!(model_name(Some(&spec)), id.info().key);
+        }
+        let custom = ModelSpec {
+            dir: PathBuf::from("/nowhere/here"),
+            prefix: "gec: ".into(),
+        };
+        if ModelId::GecT5Small
+            .spec()
+            .is_none_or(|known| known.dir != custom.dir)
+        {
+            assert_eq!(model_name(Some(&custom)), "gec-t5-small");
+        }
+    }
+
+    #[test]
+    fn a_stdin_error_names_stdin() {
+        let error = named(
+            Path::new("stdin"),
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "stream did not contain valid UTF-8",
+            ),
+        );
+        assert_eq!(error.to_string(), "stdin: not valid UTF-8");
+        let error = named(Path::new("stdin"), io::Error::from(io::ErrorKind::Other));
+        assert!(error.to_string().starts_with("stdin: "), "{error}");
+    }
+
+    #[test]
+    fn the_words_list_needs_a_list_location() {
+        let message = words(WordsCommand::List, None)
+            .expect_err("no word list location")
+            .to_string();
+        assert_eq!(
+            message, "no word list location; pass --words-file <PATH>",
+            "{message}"
+        );
     }
 
     #[test]
