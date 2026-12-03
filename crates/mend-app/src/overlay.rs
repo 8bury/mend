@@ -106,6 +106,7 @@ pub fn spec() -> ConfiguredOverlay<Card> {
             xwayland_input: false,
         })
         .sizing(ContentSizing::FitHeight)
+        .release_gpu_when_hidden()
         .on_key(key)
         .on_availability(available)
 }
