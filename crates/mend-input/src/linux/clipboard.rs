@@ -1224,6 +1224,13 @@ mod x11 {
     pub(super) fn holds(target: &str, bytes: &[u8]) -> Result<bool> {
         let deadline = Instant::now() + READ_DEADLINE;
         let (connection, screen, atoms) = connect()?;
+        let owner = connection
+            .get_selection_owner(atoms.CLIPBOARD)?
+            .reply()?
+            .owner;
+        if owner == NONE {
+            return Ok(true);
+        }
         let target = connection
             .intern_atom(false, target.as_bytes())?
             .reply()?
