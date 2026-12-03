@@ -1,4 +1,5 @@
 use std::thread;
+use std::time::Duration;
 
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
@@ -10,13 +11,20 @@ use crate::terminal;
 
 pub(crate) struct Job {
     plan: terminal::Plan,
+    app: Option<String>,
 }
 
 impl Job {
     pub(crate) fn new() -> Self {
+        let app = frontmost_bundle_id();
         Self {
-            plan: terminal::plan(frontmost_bundle_id().as_deref()),
+            plan: terminal::plan(app.as_deref()),
+            app,
         }
+    }
+
+    fn gap(&self) -> Duration {
+        keys::shortcut_gap(self.app.as_deref())
     }
 }
 
@@ -45,13 +53,13 @@ impl ClipboardJob for Job {
             return Ok(false);
         }
         keys::wait_for_modifier_release()?;
-        keys::post_command(keys::SELECT_ALL)?;
+        keys::post_command(keys::SELECT_ALL, self.gap())?;
         Ok(true)
     }
 
     fn copy_selection(&mut self) -> Result<(), Error> {
         keys::wait_for_modifier_release()?;
-        keys::post_command(keys::COPY)
+        keys::post_command(keys::COPY, self.gap())
     }
 
     fn clipboard_text(&mut self) -> Result<Option<String>, Error> {
@@ -69,13 +77,13 @@ impl ClipboardJob for Job {
             ));
         }
         keys::wait_for_modifier_release()?;
-        clipboard::set_text(text)?;
-        keys::post_command(keys::PASTE)?;
+        let written = clipboard::write_text(text, true)?;
+        keys::post_command(keys::PASTE, self.gap())?;
         let Some(original) = original else {
             return Ok(());
         };
         thread::sleep(CLIPBOARD_RESTORE_DELAY);
-        let holds = clipboard::text().map(|current| current.as_deref() == Some(text));
+        let holds = clipboard::change_count().map(|current| current == written);
         if let Some(problem) = put_back_after_paste(holds, || clipboard::restore(&original)) {
             warn(problem);
         }

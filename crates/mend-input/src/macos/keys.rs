@@ -1,6 +1,8 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
 use crate::Error;
 use crate::job::{MODIFIER_WAIT_LIMIT, wait_for_modifiers};
@@ -17,6 +19,35 @@ pub(crate) const PASTE: u16 = 9;
 
 const COMMAND_KEY_CODE: u16 = 55;
 const MODIFIER_KEY_CODES: [u16; 8] = [54, 55, 56, 58, 59, 60, 61, 62];
+
+const REMOTE_GAP: Duration = Duration::from_millis(15);
+const LOCAL_GAP: Duration = Duration::from_millis(3);
+
+const REMOTE_CONTROL_CLIENTS: &[&str] = &[
+    "com.microsoft.rdc.macos",
+    "com.microsoft.windowsapp",
+    "com.apple.ScreenSharing",
+    "com.philandro.anydesk",
+    "com.amazon.workspaces",
+];
+
+const REMOTE_CONTROL_FAMILIES: &[&str] = &[
+    "com.vmware.",
+    "com.omnissa.",
+    "com.parallels.",
+    "com.utmapp.",
+    "org.virtualbox.",
+    "com.citrix.",
+    "com.p5sys.jump.",
+    "com.edovia.screens",
+    "com.realvnc.",
+    "com.teamviewer.",
+    "tv.parsec.",
+    "com.lemonmojo.royaltsx",
+    "com.devolutions.",
+    "com.splashtop.",
+    "com.moonlight-stream.",
+];
 
 static PROMPTED: AtomicBool = AtomicBool::new(false);
 
@@ -75,15 +106,35 @@ pub(crate) fn prompt_for_trust() {
     }
 }
 
-pub(crate) fn post_command(key: u16) -> Result<(), Error> {
+pub(crate) fn post_command(key: u16, gap: Duration) -> Result<(), Error> {
     let events = command_specs(key)
         .into_iter()
         .map(KeyboardEvent::new)
         .collect::<Result<Vec<_>, Error>>()?;
-    for event in &events {
+    for (index, event) in events.iter().enumerate() {
+        if index > 0 {
+            thread::sleep(gap);
+        }
         event.post();
     }
     Ok(())
+}
+
+pub(crate) fn shortcut_gap(app: Option<&str>) -> Duration {
+    match app {
+        Some(app) if !is_remote_control_client(app) => LOCAL_GAP,
+        _ => REMOTE_GAP,
+    }
+}
+
+fn is_remote_control_client(app: &str) -> bool {
+    REMOTE_CONTROL_CLIENTS
+        .iter()
+        .any(|client| client.eq_ignore_ascii_case(app))
+        || REMOTE_CONTROL_FAMILIES.iter().any(|family| {
+            app.get(..family.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(family))
+        })
 }
 
 fn command_specs(key: u16) -> [(u16, bool, u64); 4] {
@@ -198,5 +249,58 @@ mod tests {
             [54, 55, 56, 58, 59, 60, 61, 62],
             "command, shift, option and control on both sides, and nothing that latches"
         );
+    }
+
+    #[test]
+    fn remote_desktop_and_vm_clients_get_the_slow_pace() {
+        for client in [
+            "com.microsoft.rdc.macos",
+            "COM.MICROSOFT.WINDOWSAPP",
+            "com.apple.ScreenSharing",
+            "com.vmware.fusion",
+            "com.vmware.horizon",
+            "com.parallels.desktop.console",
+            "com.utmapp.UTM",
+            "org.virtualbox.app.VirtualBoxVM",
+            "com.citrix.receiver.icaviewer.mac",
+            "com.p5sys.jump.mac.viewer",
+            "com.edovia.screens5.mac",
+            "com.teamviewer.TeamViewer",
+            "com.philandro.anydesk",
+            "tv.parsec.www",
+        ] {
+            assert!(is_remote_control_client(client), "{client}");
+            assert_eq!(shortcut_gap(Some(client)), REMOTE_GAP, "{client}");
+        }
+    }
+
+    #[test]
+    fn local_apps_get_the_fast_pace() {
+        for app in [
+            "com.apple.Safari",
+            "com.apple.Terminal",
+            "com.microsoft.VSCode",
+            "com.microsoft.Word",
+            "com.microsoft.rdc.macos.beta",
+            "com.tinyspeck.slackmacgap",
+            "com.google.Chrome",
+            "dev.zed.Zed",
+            "com.mitchellh.ghostty",
+        ] {
+            assert!(!is_remote_control_client(app), "{app}");
+            assert_eq!(shortcut_gap(Some(app)), LOCAL_GAP, "{app}");
+        }
+    }
+
+    #[test]
+    fn an_unnamed_app_gets_the_slow_pace() {
+        assert_eq!(shortcut_gap(None), REMOTE_GAP);
+        assert_eq!(shortcut_gap(Some("")), LOCAL_GAP, "an empty name is not remote");
+    }
+
+    #[test]
+    fn the_local_pace_cuts_the_paste_shortcut_below_ten_milliseconds() {
+        assert!(LOCAL_GAP * 3 < Duration::from_millis(10));
+        assert_eq!(REMOTE_GAP * 3, Duration::from_millis(45));
     }
 }
