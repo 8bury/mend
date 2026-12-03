@@ -1331,7 +1331,7 @@ mod x11 {
     }
 
     pub(super) fn text() -> Result<Option<String>> {
-        let overall = Instant::now() + SNAPSHOT_DEADLINE;
+        let overall = Instant::now() + READ_DEADLINE;
         let (connection, screen, atoms) = connect()?;
         if connection
             .get_selection_owner(atoms.CLIPBOARD)?
