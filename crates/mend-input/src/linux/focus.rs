@@ -43,11 +43,96 @@ fn hyprctl_active_window() -> Option<String> {
 }
 
 fn hyprland_class(json: &str) -> Option<String> {
-    let mut rest = json.split_once("\"class\"")?.1;
-    rest = rest.split_once(':')?.1.trim_start();
-    let value = rest.strip_prefix('"')?;
-    let (class, _) = value.split_once('"')?;
-    (!class.is_empty()).then(|| class.to_owned())
+    let bytes = json.as_bytes();
+    let mut depth = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'{' | b'[' => {
+                depth += 1;
+                index += 1;
+            }
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                index += 1;
+            }
+            b'"' => {
+                let (text, next) = json_string(bytes, index)?;
+                index = skip_space(bytes, next);
+                if depth != 1 || bytes.get(index) != Some(&b':') {
+                    continue;
+                }
+                index = skip_space(bytes, index + 1);
+                if text != "class" {
+                    continue;
+                }
+                let (class, after) = json_string(bytes, index)?;
+                index = after;
+                if !class.is_empty() {
+                    return Some(class);
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn skip_space(bytes: &[u8], mut index: usize) -> usize {
+    while bytes
+        .get(index)
+        .is_some_and(|byte| byte.is_ascii_whitespace())
+    {
+        index += 1;
+    }
+    index
+}
+
+fn json_string(bytes: &[u8], start: usize) -> Option<(String, usize)> {
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut text = String::new();
+    let mut index = start + 1;
+    loop {
+        let byte = *bytes.get(index)?;
+        match byte {
+            b'"' => return Some((text, index + 1)),
+            b'\\' => {
+                index += 1;
+                match *bytes.get(index)? {
+                    b'"' => text.push('"'),
+                    b'\\' => text.push('\\'),
+                    b'/' => text.push('/'),
+                    b'b' => text.push('\u{8}'),
+                    b'f' => text.push('\u{c}'),
+                    b'n' => text.push('\n'),
+                    b'r' => text.push('\r'),
+                    b't' => text.push('\t'),
+                    b'u' => {
+                        let code = escape_code(bytes, index + 1)?;
+                        text.push(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER));
+                        index += 4;
+                    }
+                    _ => return None,
+                }
+                index += 1;
+            }
+            byte if byte < 0x20 => return None,
+            _ => {
+                let rest = std::str::from_utf8(&bytes[index..]).ok()?;
+                let character = rest.chars().next()?;
+                text.push(character);
+                index += character.len_utf8();
+            }
+        }
+    }
+}
+
+fn escape_code(bytes: &[u8], start: usize) -> Option<u32> {
+    let digits = bytes.get(start..start + 4)?;
+    let digits = std::str::from_utf8(digits).ok()?;
+    u32::from_str_radix(digits, 16).ok()
 }
 
 fn x11_app() -> Option<String> {
@@ -212,6 +297,28 @@ mod tests {
         assert_eq!(hyprland_class(r#"{"address": "0x1", "title": "x"}"#), None);
         assert_eq!(hyprland_class(r#"{"class": ""}"#), None);
         assert_eq!(hyprland_class("not json"), None);
+    }
+
+    #[test]
+    fn a_title_that_mentions_the_class_field_does_not_hide_the_class() {
+        let json = r#"{"title": "the \"class\": \"emacs\" window", "class": "kitty"}"#;
+        assert_eq!(hyprland_class(json).as_deref(), Some("kitty"));
+    }
+
+    #[test]
+    fn a_nested_class_is_not_the_windows_class() {
+        let json = r#"{"title": "x", "workspace": {"class": "nested"}, "class": "kitty"}"#;
+        assert_eq!(hyprland_class(json).as_deref(), Some("kitty"));
+    }
+
+    #[test]
+    fn a_class_with_an_escaped_quote_reads_back_whole() {
+        let json = r#"{"class": "a \"quoted\" app"}"#;
+        assert_eq!(hyprland_class(json).as_deref(), Some("a \"quoted\" app"));
+        assert_eq!(
+            hyprland_class(r#"{"class": "kitty\u002dapp"}"#).as_deref(),
+            Some("kitty\u{2d}app")
+        );
     }
 
     #[test]
