@@ -333,7 +333,7 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
         quitting.update(|shell, _| shell.quit());
         quitting.wake();
     });
-    let (window, _) = app.window(settings::window_spec(ui));
+    let (window, _) = app.window(settings_window(ui));
     let chord = shortcut::parse(&accelerator);
     let tip = tooltip(&chord);
     crate::popup::view::set_chord(&shortcut::chord(&chord));
@@ -362,6 +362,20 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
         .on_quit(quit_hook)
         .init(move || shell);
     WindowSpec::from_app("mend", app).boxed()
+}
+
+#[cfg(target_os = "macos")]
+const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
+
+#[cfg(target_os = "macos")]
+fn settings_window(ui: Ui) -> WindowSpec<Ui> {
+    settings::window_spec(ui)
+        .macos_window(rune::MacWindowOptions::default().collection_behavior(MOVE_TO_ACTIVE_SPACE))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn settings_window(ui: Ui) -> WindowSpec<Ui> {
+    settings::window_spec(ui)
 }
 
 pub fn run(problems: Vec<String>) {

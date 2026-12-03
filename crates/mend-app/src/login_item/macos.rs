@@ -14,6 +14,21 @@ enum LoginStatus {
     Off,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    Register,
+    Unregister,
+    Nothing,
+}
+
+fn change(on: bool, status: LoginStatus) -> Change {
+    match (on, status) {
+        (true, LoginStatus::Off) => Change::Register,
+        (false, LoginStatus::Enabled | LoginStatus::NeedsApproval) => Change::Unregister,
+        _ => Change::Nothing,
+    }
+}
+
 pub fn supported() -> bool {
     std::env::current_exe().is_ok_and(|executable| in_app_bundle(&executable))
 }
@@ -41,18 +56,18 @@ pub fn set(on: bool) -> Result<(), String> {
     }
     autoreleasepool(|_| {
         let service = unsafe { SMAppService::mainAppService() };
-        match (on, approval()?) {
-            (true, LoginStatus::Off) | (true, LoginStatus::NeedsApproval) => {
+        match change(on, approval()?) {
+            Change::Register => {
                 unsafe { service.registerAndReturnError() }.map_err(|error| {
                     format!("macOS refused to add Mend to the login items: {error}")
                 })?;
             }
-            (false, LoginStatus::Enabled) | (false, LoginStatus::NeedsApproval) => {
+            Change::Unregister => {
                 unsafe { service.unregisterAndReturnError() }.map_err(|error| {
                     format!("macOS refused to remove Mend from the login items: {error}")
                 })?;
             }
-            _ => {}
+            Change::Nothing => {}
         }
         if on && approval()? == LoginStatus::NeedsApproval {
             return Err(APPROVAL.into());
@@ -99,5 +114,31 @@ mod tests {
             APPROVAL.contains("Login Items"),
             "the hint names the pane to open"
         );
+    }
+
+    #[test]
+    fn turning_on_an_unregistered_login_item_registers_it() {
+        assert_eq!(change(true, LoginStatus::Off), Change::Register);
+        assert_eq!(change(false, LoginStatus::Off), Change::Nothing);
+    }
+
+    #[test]
+    fn an_item_that_already_waits_for_approval_is_not_registered_again() {
+        assert_eq!(
+            change(true, LoginStatus::NeedsApproval),
+            Change::Nothing,
+            "macOS holds the registration and only needs the approval"
+        );
+        assert_eq!(
+            change(false, LoginStatus::NeedsApproval),
+            Change::Unregister,
+            "turning it off drops the registration macOS kept"
+        );
+    }
+
+    #[test]
+    fn an_enabled_item_is_left_alone_when_it_is_turned_on_again() {
+        assert_eq!(change(true, LoginStatus::Enabled), Change::Nothing);
+        assert_eq!(change(false, LoginStatus::Enabled), Change::Unregister);
     }
 }
