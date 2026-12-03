@@ -27,3 +27,8 @@ pub fn enabled() -> Result<bool, String> {
 pub fn set(on: bool) -> Result<(), String> {
     platform::set(on)
 }
+
+#[cfg(target_os = "linux")]
+pub fn tidy() -> Result<(), String> {
+    linux::tidy()
+}

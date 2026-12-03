@@ -348,6 +348,10 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
         Ok(tray) => shell.tray = Some(tray),
         Err(error) => eprintln!("mend: the tray icon is unavailable: {error}"),
     }
+    #[cfg(target_os = "linux")]
+    if let Err(error) = crate::login_item::tidy() {
+        eprintln!("mend: {error}");
+    }
     let card = app.overlay(overlay::spec(), Card::new(shell.press()));
     handle.update(move |shell, _| shell.overlay = Some(card));
     handle.update(|_, tx| tx.wake_after(BUSY_TICK));
