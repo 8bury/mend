@@ -160,14 +160,27 @@ impl Issue {
         if self.proper || self.not_english || self.acronym() {
             return None;
         }
-        let first = self.replacements.first()?;
-        if edit_distance(&self.original, first) > 1 {
-            return None;
-        }
-        if letters(&self.original) >= MIN_SPELLING_LETTERS
-            || is_adjacent_swap(&self.original, first)
-        {
-            return Some(first);
+        let near: Vec<&str> = self
+            .replacements
+            .iter()
+            .map(String::as_str)
+            .filter(|replacement| edit_distance(&self.original, replacement) <= 1)
+            .collect();
+        let swaps: Vec<&str> = near
+            .iter()
+            .copied()
+            .filter(|replacement| is_adjacent_swap(&self.original, replacement))
+            .collect();
+        let with = match swaps.as_slice() {
+            [swap] => *swap,
+            [] => match near.as_slice() {
+                [only] => *only,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if letters(&self.original) >= MIN_SPELLING_LETTERS || is_adjacent_swap(&self.original, with) {
+            return Some(with);
         }
         None
     }
@@ -415,7 +428,12 @@ impl Checker {
                     match_case(&original, &chars.iter().collect::<String>())
                 }
                 Suggestion::InsertAfter(chars) => {
-                    original.chars().chain(chars.iter().copied()).collect()
+                    let inserted: String = chars.iter().collect();
+                    let inserted = match casing_of(&original) {
+                        Casing::Upper => inserted.to_uppercase(),
+                        _ => inserted,
+                    };
+                    original.chars().chain(inserted.chars()).collect()
                 }
                 Suggestion::Remove => String::new(),
             })
@@ -1529,6 +1547,73 @@ mod tests {
             let text = format!("i wrote {word} in my notes");
             let found = preselection(&mut checker, &text, word);
             assert_eq!(found.as_deref(), Some(with), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_transposition_wins_over_an_equally_close_substitution() {
+        let mut checker = Checker::new();
+        assert_eq!(
+            preselection(&mut checker, "we discussed abuot the plan", "abuot").as_deref(),
+            Some("about")
+        );
+        assert_eq!(
+            checker
+                .fix("we discussed abuot the plan", Format::Plain, FixMode::Safe)
+                .text,
+            "we discussed about the plan"
+        );
+    }
+
+    #[test]
+    fn equally_close_spellings_wait_for_the_user() {
+        let mut checker = Checker::new();
+        let text = "i need acess to the repo";
+        assert_eq!(preselection(&mut checker, text, "acess"), None);
+        let fixed = checker.fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, text);
+        let acess = fixed
+            .remaining
+            .iter()
+            .find(|issue| issue.original == "acess")
+            .expect("acess is still offered");
+        assert!(
+            acess.replacements.iter().any(|with| with == "access"),
+            "{acess:#?}"
+        );
+    }
+
+    #[test]
+    fn an_inserted_word_follows_the_casing_of_the_original() {
+        let mut checker = Checker::new();
+        for (text, fixed) in [
+            ("I NEED TALK TO HIM", "NEED TO"),
+            ("i need talk to him", "need to"),
+            ("I Need Talk To Him", "Need to"),
+        ] {
+            let issues = checker.check(text, Format::Plain);
+            let need = issues
+                .iter()
+                .find(|issue| issue.original.eq_ignore_ascii_case("need"))
+                .unwrap_or_else(|| panic!("{text} flags need"));
+            assert_eq!(need.replacements, vec![fixed.to_string()], "{need:#?}");
+        }
+    }
+
+    #[test]
+    fn every_issue_slices_back_to_its_own_text() {
+        let mut checker = Checker::new();
+        for (text, format) in [
+            ("Olá, não sei. This sentense has a typo.", Format::Plain),
+            ("emoji 😀 family 👨\u{200d}👩\u{200d}👧 wrold", Format::Plain),
+            ("café\u{301} sentense\r\nand wrold\r\n", Format::Plain),
+            ("## Não é tão simples\n\nwrold `inline` sentense\n", Format::Markdown),
+        ] {
+            for issue in checker.check(text, format) {
+                assert!(text.is_char_boundary(issue.range.start), "{issue:#?}");
+                assert!(text.is_char_boundary(issue.range.end), "{issue:#?}");
+                assert_eq!(&text[issue.range.clone()], issue.original, "{issue:#?}");
+            }
         }
     }
 
