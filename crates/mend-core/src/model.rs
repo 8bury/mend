@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
 use harper_core::linting::LintKind;
 use ort::session::Session;
@@ -15,8 +17,14 @@ use crate::{Issue, Kind, Tone};
 const ENCODER: &str = "encoder_model.onnx";
 const DECODER: &str = "decoder_model.onnx";
 const TOKENIZER: &str = "tokenizer.json";
+const MANIFEST: &str = "manifest.txt";
 const ENV: &str = "MEND_MODEL_DIR";
 const MESSAGE: &str = "Suggested by local grammar model.";
+const RULE: &str = "Model";
+const CANCELLED: &str = "Cancelled";
+const RETRY: &str = "check your connection and try again";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const CHUNK_BYTES: usize = 64 * 1024;
 const MEGABYTE: u64 = 1024 * 1024;
 const THREADS: usize = 4;
@@ -87,7 +95,7 @@ const RULES_ONLY: ModelInfo = ModelInfo {
 const GEC_T5_SMALL: ModelInfo = ModelInfo {
     id: ModelId::GecT5Small,
     key: "gec-t5-small",
-    name: "gec-t5 small",
+    name: "GEC-T5 small",
     subtitle: "Unbabel T5 small (INT8)",
     recommended: true,
     wait_label: "~60 ms",
@@ -117,7 +125,7 @@ const GEC_T5_SMALL: ModelInfo = ModelInfo {
 const GEC_T5_SMALL_FULL: ModelInfo = ModelInfo {
     id: ModelId::GecT5SmallFull,
     key: "gec-t5-small-fp32",
-    name: "gec-t5 small (full)",
+    name: "GEC-T5 small (full)",
     subtitle: "Unbabel T5 small (FP32)",
     recommended: false,
     wait_label: "~180 ms",
@@ -145,7 +153,11 @@ const GEC_T5_SMALL_FULL: ModelInfo = ModelInfo {
 };
 
 impl ModelId {
-    pub const ALL: [ModelId; 3] = [ModelId::RulesOnly, ModelId::GecT5Small, ModelId::GecT5SmallFull];
+    pub const ALL: [ModelId; 3] = [
+        ModelId::RulesOnly,
+        ModelId::GecT5Small,
+        ModelId::GecT5SmallFull,
+    ];
 
     pub fn info(self) -> &'static ModelInfo {
         match self {
@@ -157,10 +169,15 @@ impl ModelId {
 
     pub fn parse(value: &str) -> Option<ModelId> {
         let value = value.trim();
-        if ["none", "off"].iter().any(|alias| value.eq_ignore_ascii_case(alias)) {
+        if ["none", "off"]
+            .iter()
+            .any(|alias| value.eq_ignore_ascii_case(alias))
+        {
             return Some(ModelId::RulesOnly);
         }
-        ModelId::ALL.into_iter().find(|id| id.info().key.eq_ignore_ascii_case(value))
+        ModelId::ALL
+            .into_iter()
+            .find(|id| id.info().key.eq_ignore_ascii_case(value))
     }
 
     pub fn models_root() -> Option<PathBuf> {
@@ -188,12 +205,15 @@ impl ModelId {
     }
 
     pub fn spec(self) -> Option<ModelSpec> {
-        Some(ModelSpec { dir: self.dir()?, prefix: self.info().prefix.to_string() })
+        Some(ModelSpec {
+            dir: self.dir()?,
+            prefix: self.info().prefix.to_string(),
+        })
     }
 
     pub fn delete(self) -> Result<(), String> {
         let Some(dir) = self.dir() else {
-            return Err("the rules-only model keeps no files to delete".to_string());
+            return Err(missing_dir(self));
         };
         if dir.exists() {
             std::fs::remove_dir_all(&dir)
@@ -207,17 +227,42 @@ impl ModelId {
     }
 }
 
+fn missing_dir(id: ModelId) -> String {
+    match id {
+        ModelId::RulesOnly => "the rules-only model keeps no files on disk".to_string(),
+        _ => format!(
+            "could not find a data directory for {}; check that HOME is set",
+            id.info().name
+        ),
+    }
+}
+
+fn network_error(file: &ModelFile, error: &dyn std::fmt::Display) -> String {
+    format!("couldn't download {} ({RETRY}): {error}", file.local)
+}
+
 pub fn download<F>(id: ModelId, cancel: &AtomicBool, mut on_progress: F) -> Result<PathBuf, String>
 where
     F: FnMut(u64, u64),
 {
     let Some(dir) = id.dir() else {
-        return Err("the rules-only model has nothing to download".to_string());
+        return Err(missing_dir(id));
     };
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+    let mut sizes: Vec<(&'static str, u64)> = Vec::new();
     let mut parts: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(id.info().files.len());
-    if let Err(error) = stage(id, &dir, cancel, &mut on_progress, &mut parts) {
+    let total = u64::from(id.info().size_mb) * MEGABYTE;
+    let staged = stage(
+        id.info().files,
+        total,
+        &dir,
+        cancel,
+        &mut on_progress,
+        &mut parts,
+        &mut sizes,
+    );
+    if let Err(error) = staged {
         for (staged, _) in &parts {
             let _ = std::fs::remove_file(staged);
         }
@@ -231,57 +276,113 @@ where
         std::fs::rename(&staged, &final_path)
             .map_err(|error| format!("could not finish {}: {error}", final_path.display()))?;
     }
+    save_manifest(&dir, &sizes)?;
     Ok(dir)
 }
 
 fn stage<F>(
-    id: ModelId,
+    files: &[ModelFile],
+    total: u64,
     dir: &Path,
     cancel: &AtomicBool,
     on_progress: &mut F,
     parts: &mut Vec<(PathBuf, PathBuf)>,
+    sizes: &mut Vec<(&'static str, u64)>,
 ) -> Result<(), String>
 where
     F: FnMut(u64, u64),
 {
     let mut done = 0u64;
-    let mut total = u64::from(id.info().size_mb) * MEGABYTE;
+    let mut total = total;
     on_progress(done, total);
-    for file in id.info().files {
+    for file in files {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.to_string());
+        }
         let staged = dir.join(format!("{}.part", file.local));
         parts.push((staged.clone(), dir.join(file.local)));
         let response = ureq::get(file.url)
+            .config()
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_per_read(Some(READ_TIMEOUT))
+            .build()
             .call()
-            .map_err(|error| format!("could not download {}: {error}", file.url))?;
+            .map_err(|error| network_error(file, &error))?;
         let expected = response
             .headers()
             .get("content-length")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.parse::<u64>().ok())
             .unwrap_or(0);
-        total = total.max(done + expected);
+        if expected > 0 {
+            total = total.max(done + expected);
+        }
         let mut writer = std::fs::File::create(&staged)
             .map_err(|error| format!("could not write {}: {error}", staged.display()))?;
         let mut reader = response.into_body().into_reader();
         let mut buffer = vec![0u8; CHUNK_BYTES];
+        let mut written = 0u64;
         loop {
             if cancel.load(Ordering::Relaxed) {
-                return Err("Cancelled".to_string());
+                return Err(CANCELLED.to_string());
             }
             let read = reader
                 .read(&mut buffer)
-                .map_err(|error| format!("could not download {}: {error}", file.url))?;
+                .map_err(|error| network_error(file, &error))?;
             if read == 0 {
                 break;
             }
             writer
                 .write_all(&buffer[..read])
                 .map_err(|error| format!("could not write {}: {error}", staged.display()))?;
+            written += read as u64;
             done += read as u64;
             on_progress(done, total.max(done));
         }
+        if expected > 0 && written != expected {
+            return Err(format!(
+                "couldn't download {}; the transfer stopped at {written} of {expected} bytes ({RETRY})",
+                file.local
+            ));
+        }
+        if expected > 0 {
+            sizes.push((file.local, written));
+        }
     }
     Ok(())
+}
+
+fn manifest_path(dir: &Path) -> PathBuf {
+    dir.join(MANIFEST)
+}
+
+fn save_manifest(dir: &Path, sizes: &[(&'static str, u64)]) -> Result<(), String> {
+    let mut text = String::new();
+    for (name, bytes) in sizes {
+        text.push_str(&format!("{name} {bytes}\n"));
+    }
+    std::fs::write(manifest_path(dir), text).map_err(|error| {
+        format!(
+            "could not record the download in {}: {error}",
+            dir.display()
+        )
+    })
+}
+
+fn recorded_sizes(dir: &Path) -> Option<Vec<(String, u64)>> {
+    let text = std::fs::read_to_string(manifest_path(dir)).ok()?;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.split_whitespace();
+        let name = parts.next()?;
+        let bytes = parts.next()?.parse::<u64>().ok()?;
+        out.push((name.to_string(), bytes));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn file_size(path: &Path) -> Option<u64> {
+    std::fs::metadata(path).ok().map(|meta| meta.len())
 }
 
 struct Cached {
@@ -294,15 +395,53 @@ static CACHE: LazyLock<Mutex<Option<Cached>>> = LazyLock::new(|| Mutex::new(None
 static ENVIRONMENT: LazyLock<Option<ort::environment::Environment>> =
     LazyLock::new(|| ort::init().with_name("mend").build().ok());
 
+static LOAD_ERROR: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
+
 fn installed(dir: &Path) -> bool {
-    dir.join(ENCODER).is_file() && dir.join(DECODER).is_file() && dir.join(TOKENIZER).is_file()
+    let present = [ENCODER, DECODER, TOKENIZER]
+        .iter()
+        .all(|name| dir.join(name).is_file());
+    if !present {
+        return false;
+    }
+    match recorded_sizes(dir) {
+        None => true,
+        Some(sizes) => sizes
+            .iter()
+            .all(|(name, bytes)| file_size(&dir.join(name)) == Some(*bytes)),
+    }
+}
+
+pub fn load_error() -> Option<String> {
+    LOAD_ERROR
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone()
+}
+
+fn note_load_error(message: Option<String>) {
+    *LOAD_ERROR
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = message;
+}
+
+pub fn evict(keep: Option<&Path>) {
+    let mut cache = CACHE.lock().unwrap_or_else(|poison| poison.into_inner());
+    let drop = match (cache.as_ref(), keep) {
+        (Some(loaded), Some(dir)) => loaded.dir != dir,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    if drop {
+        *cache = None;
+    }
 }
 
 pub fn check(spec: &ModelSpec, text: &str, tone: Tone) -> Vec<Issue> {
     if text.trim().is_empty() {
         return Vec::new();
     }
-    let Some(model) = cached(&spec.dir) else {
+    let Ok(model) = cached(&spec.dir) else {
         return Vec::new();
     };
     let mut model = model.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -315,16 +454,33 @@ pub fn check(spec: &ModelSpec, text: &str, tone: Tone) -> Vec<Issue> {
     suggest(text, &rewritten, tone)
 }
 
-fn cached(dir: &Path) -> Option<Arc<Mutex<GecModel>>> {
+fn cached(dir: &Path) -> Result<Arc<Mutex<GecModel>>, String> {
     let mut cache = CACHE.lock().unwrap_or_else(|poison| poison.into_inner());
     if let Some(loaded) = cache.as_ref()
         && loaded.dir == dir
     {
-        return Some(loaded.model.clone());
+        return Ok(loaded.model.clone());
     }
-    let model = Arc::new(Mutex::new(GecModel::load(dir)?));
-    *cache = Some(Cached { dir: dir.to_path_buf(), model: model.clone() });
-    Some(model)
+    match GecModel::load(dir) {
+        Ok(model) => {
+            let model = Arc::new(Mutex::new(model));
+            *cache = Some(Cached {
+                dir: dir.to_path_buf(),
+                model: model.clone(),
+            });
+            note_load_error(None);
+            Ok(model)
+        }
+        Err(message) => {
+            let message = format!(
+                "the grammar model in {} is unavailable: {message}",
+                dir.display()
+            );
+            *cache = None;
+            note_load_error(Some(message.clone()));
+            Err(message)
+        }
+    }
 }
 
 pub struct GecModel {
@@ -334,14 +490,30 @@ pub struct GecModel {
 }
 
 impl GecModel {
-    fn load(dir: &Path) -> Option<GecModel> {
-        let environment = ENVIRONMENT.as_ref()?;
+    fn load(dir: &Path) -> Result<GecModel, String> {
+        let missing: Vec<&str> = [ENCODER, DECODER, TOKENIZER]
+            .into_iter()
+            .filter(|name| !dir.join(name).is_file())
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!("{} could not be found", missing.join(", ")));
+        }
+        let environment = ENVIRONMENT
+            .as_ref()
+            .ok_or_else(|| "the ONNX runtime could not start".to_string())?;
         let encoder = session(environment, &dir.join(ENCODER))?;
         let decoder = session(environment, &dir.join(DECODER))?;
-        let mut tokenizer = Tokenizer::from_file(dir.join(TOKENIZER)).ok()?;
+        let mut tokenizer = Tokenizer::from_file(dir.join(TOKENIZER))
+            .map_err(|error| format!("{TOKENIZER} could not be read: {error}"))?;
         tokenizer.with_padding(None);
-        tokenizer.with_truncation(None).ok()?;
-        Some(GecModel { encoder, decoder, tokenizer })
+        tokenizer
+            .with_truncation(None)
+            .map_err(|error| format!("{TOKENIZER} could not be prepared: {error}"))?;
+        Ok(GecModel {
+            encoder,
+            decoder,
+            tokenizer,
+        })
     }
 
     pub fn rewrite(&mut self, text: &str, prefix: &str) -> Option<String> {
@@ -349,25 +521,32 @@ impl GecModel {
             return None;
         }
         let mut out = String::with_capacity(text.len());
-        for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
-                out.push('\n');
-            }
-            if line.trim().is_empty() {
-                out.push_str(line);
-                continue;
-            }
-            out.push_str(&self.rewrite_line(line, prefix));
+        let mut at = 0;
+        for range in prose_ranges(text) {
+            out.push_str(&text[at..range.start]);
+            out.push_str(&self.rewrite_prose(&text[range.clone()], prefix));
+            at = range.end;
         }
+        out.push_str(&text[at..]);
         Some(out)
     }
 
-    fn rewrite_line(&mut self, line: &str, prefix: &str) -> String {
-        let lead = line.len() - line.trim_start().len();
-        let trail = line.len() - line.trim_end().len();
-        let body: Vec<String> =
-            chunks(line.trim()).iter().map(|chunk| self.rewrite_chunk(chunk, prefix)).collect();
-        format!("{}{}{}", &line[..lead], body.join(" "), &line[line.len() - trail..])
+    fn rewrite_prose(&mut self, prose: &str, prefix: &str) -> String {
+        if prose.trim().is_empty() {
+            return prose.to_string();
+        }
+        let lead = prose.len() - prose.trim_start().len();
+        let trail = prose.len() - prose.trim_end().len();
+        let body: Vec<String> = chunks(prose.trim())
+            .iter()
+            .map(|chunk| self.rewrite_chunk(chunk, prefix))
+            .collect();
+        format!(
+            "{}{}{}",
+            &prose[..lead],
+            body.join(" "),
+            &prose[prose.len() - trail..]
+        )
     }
 
     fn rewrite_chunk(&mut self, chunk: &str, prefix: &str) -> String {
@@ -403,10 +582,12 @@ impl GecModel {
         let max_new = ((seq as f32 * 1.6) as usize + 8).clamp(MIN_NEW_TOKENS, MAX_NEW_TOKENS);
         for _ in 0..max_new {
             let length = decoded.len() as i64;
-            let Ok(mask_tensor) = Tensor::from_array((vec![1i64, seq as i64], vec![1i64; seq])) else {
+            let Ok(mask_tensor) = Tensor::from_array((vec![1i64, seq as i64], vec![1i64; seq]))
+            else {
                 break;
             };
-            let Ok(decoded_tensor) = Tensor::from_array((vec![1i64, length], decoded.clone())) else {
+            let Ok(decoded_tensor) = Tensor::from_array((vec![1i64, length], decoded.clone()))
+            else {
                 break;
             };
             let Ok(hidden_tensor) =
@@ -443,19 +624,118 @@ impl GecModel {
             return chunk.to_string();
         };
         let text = text.trim();
-        if text.is_empty() { chunk.to_string() } else { text.to_string() }
+        if text.is_empty() {
+            chunk.to_string()
+        } else {
+            text.to_string()
+        }
     }
 }
 
-fn session(environment: &ort::environment::Environment, path: &Path) -> Option<Session> {
-    Session::builder(environment)
-        .ok()?
+fn session(environment: &ort::environment::Environment, path: &Path) -> Result<Session, String> {
+    let builder = Session::builder(environment).map_err(|error| error.to_string())?;
+    let builder = builder
         .with_optimization_level(GraphOptimizationLevel::Level3)
-        .ok()?
+        .map_err(|error| error.to_string())?;
+    let mut builder = builder
         .with_intra_threads(THREADS)
-        .ok()?
-        .commit_from_file(path)
-        .ok()
+        .map_err(|error| error.to_string())?;
+    builder.commit_from_file(path).map_err(|error| {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("the model file");
+        format!("{name} could not be loaded: {error}")
+    })
+}
+
+fn prose_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    let mut fence: Option<(u8, usize)> = None;
+    for line in text.split('\n') {
+        let start = at;
+        at += line.len() + 1;
+        let trimmed = line.trim_start();
+        match fence {
+            Some((marker, size)) => {
+                if closes_fence(trimmed, marker, size) {
+                    fence = None;
+                }
+            }
+            None => match opens_fence(trimmed) {
+                Some(open) => fence = Some(open),
+                None => prose_in_line(line, start, &mut out),
+            },
+        }
+    }
+    out
+}
+
+fn opens_fence(line: &str) -> Option<(u8, usize)> {
+    let marker = match line.as_bytes().first()? {
+        marker @ (b'`' | b'~') => *marker,
+        _ => return None,
+    };
+    let size = run_length(line.as_bytes(), 0, marker);
+    (size >= 3).then_some((marker, size))
+}
+
+fn closes_fence(line: &str, marker: u8, size: usize) -> bool {
+    let bytes = line.as_bytes();
+    let run = run_length(bytes, 0, marker);
+    run >= size && bytes[run..].iter().all(u8::is_ascii_whitespace)
+}
+
+fn run_length(bytes: &[u8], from: usize, marker: u8) -> usize {
+    let mut end = from;
+    while end < bytes.len() && bytes[end] == marker {
+        end += 1;
+    }
+    end - from
+}
+
+fn prose_in_line(line: &str, offset: usize, out: &mut Vec<Range<usize>>) {
+    let bytes = line.as_bytes();
+    let mut at = 0;
+    let mut prose = 0;
+    while at < bytes.len() {
+        if bytes[at] != b'`' {
+            at += 1;
+            continue;
+        }
+        let size = run_length(bytes, at, b'`');
+        push_prose(out, line, offset, prose, at);
+        let Some(closed) = closes_code(bytes, at + size, size) else {
+            return;
+        };
+        prose = closed;
+        at = closed;
+    }
+    push_prose(out, line, offset, prose, line.len());
+}
+
+fn closes_code(bytes: &[u8], from: usize, size: usize) -> Option<usize> {
+    let mut at = from;
+    while at < bytes.len() {
+        if bytes[at] != b'`' {
+            at += 1;
+            continue;
+        }
+        let run = run_length(bytes, at, b'`');
+        if run == size {
+            return Some(at + run);
+        }
+        at += run;
+    }
+    None
+}
+
+fn push_prose(out: &mut Vec<Range<usize>>, line: &str, offset: usize, start: usize, end: usize) {
+    if start >= end || line[start..end].trim().is_empty() {
+        return;
+    }
+    out.push(offset + start..offset + end);
 }
 
 fn argmax(values: &[f32]) -> Option<usize> {
@@ -525,7 +805,10 @@ pub fn suggest(text: &str, rewritten: &str, tone: Tone) -> Vec<Issue> {
         return Vec::new();
     }
     let old: Vec<String> = source.iter().map(|token| token.word.clone()).collect();
-    let new: Vec<String> = tokens(rewritten).into_iter().map(|token| token.word).collect();
+    let new: Vec<String> = tokens(rewritten)
+        .into_iter()
+        .map(|token| token.word)
+        .collect();
     let mut issues = Vec::new();
     for hunk in hunks(&old, &new) {
         let before = &old[hunk.i1..hunk.i2];
@@ -566,6 +849,7 @@ pub fn suggest(text: &str, rewritten: &str, tone: Tone) -> Vec<Issue> {
             replacements: vec![with],
             kind: Kind(LintKind::Grammar),
             message: MESSAGE.to_string(),
+            rule: RULE.to_string(),
             proper: false,
             not_english: false,
             suggested_only: true,
@@ -612,7 +896,11 @@ fn tokens(text: &str) -> Vec<Token> {
                 at = letters;
             }
         }
-        out.push(Token { start, end: at, word: normalize(&text[start..at]) });
+        out.push(Token {
+            start,
+            end: at,
+            word: normalize(&text[start..at]),
+        });
     }
     out
 }
@@ -628,7 +916,10 @@ fn bare(word: &str) -> String {
 fn apostrophes_only(before: &[String], after: &[String]) -> bool {
     before.len() == after.len()
         && !before.is_empty()
-        && before.iter().zip(after).all(|(old, new)| bare(old) == bare(new))
+        && before
+            .iter()
+            .zip(after)
+            .all(|(old, new)| bare(old) == bare(new))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -644,13 +935,23 @@ fn hunks(old: &[String], new: &[String]) -> Vec<Hunk> {
     let (mut i, mut j) = (0usize, 0usize);
     for (at_old, at_new, size) in matching_blocks(old, new) {
         if i < at_old || j < at_new {
-            out.push(Hunk { i1: i, i2: at_old, j1: j, j2: at_new });
+            out.push(Hunk {
+                i1: i,
+                i2: at_old,
+                j1: j,
+                j2: at_new,
+            });
         }
         i = at_old + size;
         j = at_new + size;
     }
     if i < old.len() || j < new.len() {
-        out.push(Hunk { i1: i, i2: old.len(), j1: j, j2: new.len() });
+        out.push(Hunk {
+            i1: i,
+            i2: old.len(),
+            j1: j,
+            j2: new.len(),
+        });
     }
     out
 }
@@ -763,10 +1064,10 @@ const IRREGULAR: [(&str, &str); 11] = [
 ];
 
 const FUNCTION_WORDS: [&str; 50] = [
-    "in", "on", "at", "to", "for", "of", "about", "with", "into", "from", "by", "is", "are", "was", "were", "am",
-    "be", "been", "being", "have", "has", "had", "do", "does", "did", "don't", "doesn't", "didn't", "dont", "doesnt",
-    "didnt", "it", "it's", "he", "she", "they", "we", "i", "you", "this", "that", "there", "much", "many", "a", "lot",
-    "i've", "i'm", "'ve", "'s",
+    "in", "on", "at", "to", "for", "of", "about", "with", "into", "from", "by", "is", "are", "was",
+    "were", "am", "be", "been", "being", "have", "has", "had", "do", "does", "did", "don't",
+    "doesn't", "didn't", "dont", "doesnt", "didnt", "it", "it's", "he", "she", "they", "we", "i",
+    "you", "this", "that", "there", "much", "many", "a", "lot", "i've", "i'm", "'ve", "'s",
 ];
 
 #[cfg(test)]
@@ -783,11 +1084,42 @@ mod tests {
     }
 
     fn spliced(text: &str, issues: &[Issue]) -> String {
-        apply(text, issues.iter().map(|issue| (issue.range.clone(), issue.replacements[0].as_str())))
+        apply(
+            text,
+            issues
+                .iter()
+                .map(|issue| (issue.range.clone(), issue.replacements[0].as_str())),
+        )
     }
 
     fn installed_gec() -> Option<ModelSpec> {
-        ModelId::GecT5Small.is_installed().then(|| ModelId::GecT5Small.spec()).flatten()
+        ModelId::GecT5Small
+            .is_installed()
+            .then(|| ModelId::GecT5Small.spec())
+            .flatten()
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("mend-model-{}-{id}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn prose_of(text: &str) -> Vec<&str> {
+        prose_ranges(text)
+            .into_iter()
+            .map(|range| &text[range])
+            .collect()
+    }
+
+    fn write_model_files(dir: &Path, bytes: usize) {
+        std::fs::create_dir_all(dir).expect("a scratch directory");
+        for name in [ENCODER, DECODER, TOKENIZER] {
+            std::fs::write(dir.join(name), vec![7u8; bytes]).expect("a model file");
+        }
     }
 
     #[test]
@@ -795,18 +1127,32 @@ mod tests {
         assert_eq!(ModelId::ALL.len(), 3);
         for id in ModelId::ALL {
             assert_eq!(id.info().id, id);
-            assert_eq!(id, ModelId::parse(id.info().key).expect("every key parses back"));
+            assert_eq!(
+                id,
+                ModelId::parse(id.info().key).expect("every key parses back")
+            );
             assert_eq!(ModelId::parse(&id.info().key.to_uppercase()), Some(id));
             assert_eq!(id.info().files.is_empty(), id == ModelId::RulesOnly);
             assert_eq!(id.info().dir_name.is_none(), id == ModelId::RulesOnly);
         }
         assert_eq!(ModelId::default(), ModelId::GecT5Small);
-        assert!(ModelId::ALL.iter().filter(|id| id.info().recommended).count() == 1);
+        assert!(
+            ModelId::ALL
+                .iter()
+                .filter(|id| id.info().recommended)
+                .count()
+                == 1
+        );
         assert!(ModelId::GecT5Small.info().recommended);
         assert_eq!(ModelId::parse("off"), Some(ModelId::RulesOnly));
         assert_eq!(ModelId::parse(" none "), Some(ModelId::RulesOnly));
-        assert_eq!(ModelId::parse("gec-t5-small-fp32"), Some(ModelId::GecT5SmallFull));
+        assert_eq!(
+            ModelId::parse("gec-t5-small-fp32"),
+            Some(ModelId::GecT5SmallFull)
+        );
         assert_eq!(ModelId::parse("gpt"), None);
+        assert_eq!(ModelId::GecT5Small.info().name, "GEC-T5 small");
+        assert_eq!(ModelId::GecT5SmallFull.info().name, "GEC-T5 small (full)");
     }
 
     #[test]
@@ -821,7 +1167,10 @@ mod tests {
 
     #[test]
     fn a_missing_contraction_is_suggested_in_both_tones() {
-        for issues in [casual("he dont like it.", "he doesn't like it."), formal("he dont like it.", "he doesn't like it.")] {
+        for issues in [
+            casual("he dont like it.", "he doesn't like it."),
+            formal("he dont like it.", "he doesn't like it."),
+        ] {
             assert_eq!(issues.len(), 1, "{issues:#?}");
             assert_eq!(issues[0].range, 3..7);
             assert_eq!(issues[0].original, "dont");
@@ -850,7 +1199,10 @@ mod tests {
     fn an_irregular_verb_is_suggested() {
         let text = "i have went there";
         let rewritten = "i have gone there";
-        assert!(casual(text, rewritten).is_empty(), "gone is not an inflection of went");
+        assert!(
+            casual(text, rewritten).is_empty(),
+            "gone is not an inflection of went"
+        );
         let text = "they was late";
         let rewritten = "they were late";
         let issues = casual(text, rewritten);
@@ -926,7 +1278,10 @@ mod tests {
 
     #[test]
     fn casual_tone_ignores_apostrophes_on_the_same_words() {
-        for (text, rewritten) in [("dont worry", "don't worry"), ("he doesnt care", "he doesn't care")] {
+        for (text, rewritten) in [
+            ("dont worry", "don't worry"),
+            ("he doesnt care", "he doesn't care"),
+        ] {
             assert!(casual(text, rewritten).is_empty(), "{text} -> {rewritten}");
             assert!(!formal(text, rewritten).is_empty(), "{text} -> {rewritten}");
         }
@@ -950,9 +1305,19 @@ mod tests {
 
     #[test]
     fn its_is_never_rewritten() {
-        for rewritten in ["it is the best one", "it's the best one", "Its the best one"] {
-            assert!(casual("its the best one", rewritten).is_empty(), "{rewritten}");
-            assert!(formal("its the best one", rewritten).is_empty(), "{rewritten}");
+        for rewritten in [
+            "it is the best one",
+            "it's the best one",
+            "Its the best one",
+        ] {
+            assert!(
+                casual("its the best one", rewritten).is_empty(),
+                "{rewritten}"
+            );
+            assert!(
+                formal("its the best one", rewritten).is_empty(),
+                "{rewritten}"
+            );
         }
     }
 
@@ -967,7 +1332,13 @@ mod tests {
     #[test]
     fn long_hunks_are_rejected() {
         assert!(casual("one two three four", "four three two one").is_empty());
-        assert!(casual("i bought a red car yesterday", "i purchased a crimson vehicle today").is_empty());
+        assert!(
+            casual(
+                "i bought a red car yesterday",
+                "i purchased a crimson vehicle today"
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -986,11 +1357,44 @@ mod tests {
 
     #[test]
     fn hunks_split_at_the_changed_words() {
-        let old: Vec<String> = ["he", "dont", "like", "it"].iter().map(|w| w.to_string()).collect();
-        let new: Vec<String> = ["he", "doesn't", "like", "it"].iter().map(|w| w.to_string()).collect();
-        assert_eq!(hunks(&old, &new), vec![Hunk { i1: 1, i2: 2, j1: 1, j2: 2 }]);
-        let new: Vec<String> = ["he", "doesn't", "like", "it", "much"].iter().map(|w| w.to_string()).collect();
-        assert_eq!(hunks(&old, &new), vec![Hunk { i1: 1, i2: 2, j1: 1, j2: 2 }, Hunk { i1: 4, i2: 4, j1: 4, j2: 5 }]);
+        let old: Vec<String> = ["he", "dont", "like", "it"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+        let new: Vec<String> = ["he", "doesn't", "like", "it"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+        assert_eq!(
+            hunks(&old, &new),
+            vec![Hunk {
+                i1: 1,
+                i2: 2,
+                j1: 1,
+                j2: 2
+            }]
+        );
+        let new: Vec<String> = ["he", "doesn't", "like", "it", "much"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+        assert_eq!(
+            hunks(&old, &new),
+            vec![
+                Hunk {
+                    i1: 1,
+                    i2: 2,
+                    j1: 1,
+                    j2: 2
+                },
+                Hunk {
+                    i1: 4,
+                    i2: 4,
+                    j1: 4,
+                    j2: 5
+                }
+            ]
+        );
     }
 
     #[test]
@@ -1011,13 +1415,16 @@ mod tests {
         let Some(spec) = installed_gec() else {
             return;
         };
-        let Some(first) = cached(&spec.dir) else {
+        let Ok(first) = cached(&spec.dir) else {
             return;
         };
-        let Some(second) = cached(&spec.dir) else {
+        let Ok(second) = cached(&spec.dir) else {
             return;
         };
-        assert!(Arc::ptr_eq(&first, &second), "a second lookup reuses the loaded sessions");
+        assert!(
+            Arc::ptr_eq(&first, &second),
+            "a second lookup reuses the loaded sessions"
+        );
     }
 
     #[test]
@@ -1026,13 +1433,19 @@ mod tests {
             return;
         };
         {
-            let Some(model) = cached(&spec.dir) else {
+            let Ok(model) = cached(&spec.dir) else {
                 return;
             };
             let mut model = model.lock().unwrap_or_else(|poison| poison.into_inner());
             let prefix = spec.prefix.as_str();
-            assert_eq!(model.rewrite("he dont like it", prefix), Some("He doesn't like it.".to_string()));
-            assert_eq!(model.rewrite("i was waiting you", prefix), Some("I was waiting for you".to_string()));
+            assert_eq!(
+                model.rewrite("he dont like it", prefix),
+                Some("He doesn't like it.".to_string())
+            );
+            assert_eq!(
+                model.rewrite("i was waiting you", prefix),
+                Some("I was waiting for you".to_string())
+            );
             assert_eq!(
                 model.rewrite("he dont like it\n\n  i was waiting you  ", prefix),
                 Some("He doesn't like it.\n\n  I was waiting for you  ".to_string())
@@ -1045,13 +1458,170 @@ mod tests {
         assert_eq!(issues[0].range, 3..7);
         assert_eq!(issues[0].original, "dont");
         assert_eq!(issues[0].replacements, vec!["doesn't".to_string()]);
-        assert!(issues.iter().all(|issue| issue.suggested_only), "{issues:#?}");
-        assert!(issues.iter().all(|issue| issue.preselected().is_none()), "{issues:#?}");
+        assert!(
+            issues.iter().all(|issue| issue.suggested_only),
+            "{issues:#?}"
+        );
+        assert!(
+            issues.iter().all(|issue| issue.preselected().is_none()),
+            "{issues:#?}"
+        );
         let waiting = check(&spec, "i was waiting you", Tone::Casual);
         assert_eq!(waiting.len(), 1, "{waiting:#?}");
         assert_eq!(waiting[0].replacements, vec!["for ".to_string()]);
         assert!(check(&spec, "", Tone::Casual).is_empty());
     }
 
-}
+    #[test]
+    fn fenced_code_is_never_prose() {
+        let text =
+            "Here is the snippet:\n\n```js\n// he dont like it\n```\n\nAnd he dont like it here.";
+        assert_eq!(
+            prose_of(text),
+            vec!["Here is the snippet:", "And he dont like it here."]
+        );
+        let tilde = "~~~\nhe dont like it\n~~~\nhe dont like it";
+        assert_eq!(prose_of(tilde), vec!["he dont like it"]);
+        let unterminated = "```\nhe dont like it";
+        assert!(
+            prose_of(unterminated).is_empty(),
+            "an unclosed fence stays code"
+        );
+    }
 
+    #[test]
+    fn inline_code_is_never_prose() {
+        let text = "run `mend check --all` and he dont like it";
+        let code = text.find('`').expect("a code span");
+        let end = code + "`mend check --all`".len();
+        let ranges = prose_ranges(text);
+        assert!(
+            ranges
+                .iter()
+                .all(|range| range.end <= code || range.start >= end),
+            "{ranges:?}"
+        );
+        assert_eq!(prose_of(text), vec!["run ", " and he dont like it"]);
+        assert_eq!(
+            prose_of("two `a` spans `b` here"),
+            vec!["two ", " spans ", " here"]
+        );
+        assert_eq!(prose_of("an unclosed `span"), vec!["an unclosed "]);
+    }
+
+    #[test]
+    fn the_model_leaves_code_alone() {
+        let Some(spec) = installed_gec() else {
+            return;
+        };
+        let text = "```js\n// he dont like it\n```\n\nAnd he dont like it here.";
+        let after_fence = text.find("```\n\n").expect("the closing fence") + "```\n\n".len();
+        let issues = check(&spec, text, Tone::Casual);
+        assert!(
+            issues.iter().all(|issue| issue.range.start >= after_fence),
+            "a suggestion inside the fence would rewrite source code: {issues:#?}"
+        );
+        assert_eq!(issues.len(), 1, "{issues:#?}");
+        assert_eq!(issues[0].original, "dont");
+    }
+
+    #[test]
+    fn a_truncated_model_file_is_not_installed() {
+        let dir = scratch("truncated");
+        write_model_files(&dir, 16);
+        assert!(
+            installed(&dir),
+            "files without a manifest come from an older download"
+        );
+        save_manifest(&dir, &[(ENCODER, 16), (DECODER, 16), (TOKENIZER, 16)]).expect("a manifest");
+        assert!(installed(&dir));
+        std::fs::write(dir.join(ENCODER), vec![7u8; 5]).expect("a short file");
+        assert!(
+            !installed(&dir),
+            "a short file is a failed download, not an install"
+        );
+        std::fs::remove_file(dir.join(DECODER)).expect("a missing file");
+        assert!(!installed(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_download_never_connects() {
+        let dir = scratch("cancel");
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let files = [ModelFile {
+            local: "probe.bin",
+            url: "http://127.0.0.1:9/probe.bin",
+        }];
+        let cancel = AtomicBool::new(true);
+        let mut parts: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut sizes: Vec<(&'static str, u64)> = Vec::new();
+        let mut progress = |_: u64, _: u64| {};
+        let error = stage(
+            &files,
+            0,
+            &dir,
+            &cancel,
+            &mut progress,
+            &mut parts,
+            &mut sizes,
+        );
+        assert_eq!(error.unwrap_err(), CANCELLED);
+        assert!(
+            !dir.join("probe.bin.part").exists(),
+            "nothing is written when the flag is up"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_download_names_the_file_without_the_url() {
+        let message = network_error(&GEC_T5_SMALL.files[0], &"http status: 403");
+        assert!(message.contains("encoder_model.onnx"), "{message}");
+        assert!(message.contains(RETRY), "{message}");
+        assert!(!message.contains("https"), "{message}");
+        assert!(!message.contains("huggingface"), "{message}");
+    }
+
+    #[test]
+    fn a_model_without_a_data_directory_says_so() {
+        let message = missing_dir(ModelId::GecT5Small);
+        assert!(message.contains("data directory"), "{message}");
+        assert!(message.contains("GEC-T5 small"), "{message}");
+        assert!(missing_dir(ModelId::RulesOnly).contains("rules-only"));
+    }
+
+    #[test]
+    fn a_model_that_cannot_load_reports_why() {
+        let dir = scratch("broken");
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        std::fs::write(dir.join(TOKENIZER), b"not a tokenizer").expect("a tokenizer file");
+        let error = cached(&dir).err().expect("the failure reaches the caller");
+        assert!(error.contains("encoder_model.onnx"), "{error}");
+        assert!(error.contains("could not be found"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn evicting_drops_the_loaded_sessions() {
+        let Some(spec) = installed_gec() else {
+            return;
+        };
+        let Ok(first) = cached(&spec.dir) else {
+            return;
+        };
+        evict(Some(&spec.dir));
+        let Ok(kept) = cached(&spec.dir) else {
+            return;
+        };
+        assert!(Arc::ptr_eq(&first, &kept), "the model in use survives");
+        evict(None);
+        let Ok(fresh) = cached(&spec.dir) else {
+            return;
+        };
+        assert!(
+            !Arc::ptr_eq(&first, &fresh),
+            "rules only releases the sessions"
+        );
+    }
+}

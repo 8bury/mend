@@ -7,7 +7,12 @@ const SAMPLE: &str = "I have 25 years and I work with software since 2019. The p
 
 const SPELLING: &str = "I apreciate your patience with me. The sentense is not correct but I try to improve every week.";
 
-const NAMES: &str = "i love radiohead and blackpink, hypeboy is my favorite. michelly sends me ragebait every day.";
+const DEEP: &str = "I work here since 2019 and the team is very kind with me.\nThe product grew a lot and I learn alot every week.\nYesterday I go to the meetup and I talk with many devs.\nI am working on the cache layer since last month.\nThe people from my team is very patient with my English.\nWe discuss about the roadmap for almost two hours now.\nThere is so much people writing code in this repository.\nI has two years of experience with the Python language.\nCan you explain me how the deploy pipeline work today?\nThe project is more better now than the first version we shipped.\nPlease send the document for me until tomorrow morning.\nI dont know if the test are passing in the CI right now.";
+
+const PARAGRAPH: &str = "I start to work with software in 2016 and I learn alot since then, and the people from my team is very kind with me every day, so I have a doubt about the deploy and I want to make a question about it before the release, because yesterday I go to the meetup and I talk with many devs that use the same stack as us and they told me the project is more better now than the first version we shipped to production last year, and I dont know if the test are passing in the CI right now";
+
+const NAMES: &str =
+    "i love radiohead and blackpink, hypeboy is my favorite. michelly sends me ragebait every day.";
 
 const LONG: &str = "I start to work with software in 2016 and I learn alot since then.
 The people from my team is very kind with me every day.
@@ -54,7 +59,11 @@ fn check(input: &str) -> State {
 
 impl Preview {
     fn new() -> Self {
-        Preview { state: check(SAMPLE), dark: true, outcome: None }
+        Preview {
+            state: check(SAMPLE),
+            dark: true,
+            outcome: None,
+        }
     }
 
     fn scene(&mut self, dark: bool, input: &str) {
@@ -64,12 +73,15 @@ impl Preview {
     }
 
     fn focus_on(&mut self, needle: &str) {
-        let Some(review) = self.state.review() else { return };
-        let Some(at) = review.original().find(needle) else { return };
-        let index = review
-            .changes()
-            .iter()
-            .position(|change| change.range.start <= at && at < change.range.end.max(change.range.start + 1));
+        let Some(review) = self.state.review() else {
+            return;
+        };
+        let Some(at) = review.original().find(needle) else {
+            return;
+        };
+        let index = review.changes().iter().position(|change| {
+            change.range.start <= at && at < change.range.end.max(change.range.start + 1)
+        });
         if let Some(index) = index
             && let Some(review) = self.state.review_mut()
         {
@@ -84,9 +96,10 @@ impl Preview {
     }
 
     fn focus_spelling(&mut self) {
-        let index = self.state.review().and_then(|review| {
-            review.changes().iter().position(|change| change.spelling)
-        });
+        let index = self
+            .state
+            .review()
+            .and_then(|review| review.changes().iter().position(|change| change.spelling));
         if let (Some(index), Some(review)) = (index, self.state.review_mut()) {
             review.focus_change(index);
         }
@@ -147,6 +160,46 @@ fn long_scene(s: &mut Preview) {
 
 fn long_light(s: &mut Preview) {
     s.scene(false, LONG);
+}
+
+fn long_deep_scene(s: &mut Preview) {
+    s.scene(true, LONG);
+    s.focus_on("apreciate");
+}
+
+fn long_deep_light(s: &mut Preview) {
+    s.scene(false, LONG);
+    s.focus_on("apreciate");
+}
+
+fn long_middle_scene(s: &mut Preview) {
+    s.scene(true, LONG);
+    s.focus_on("about the architecture");
+}
+
+fn long_middle_light(s: &mut Preview) {
+    s.scene(false, LONG);
+    s.focus_on("about the architecture");
+}
+
+fn long_message_scene(s: &mut Preview) {
+    s.scene(true, DEEP);
+    s.focus_on("work here");
+}
+
+fn long_message_light(s: &mut Preview) {
+    s.scene(false, DEEP);
+    s.focus_on("work here");
+}
+
+fn paragraph_scene(s: &mut Preview) {
+    s.scene(true, PARAGRAPH);
+    s.focus_on("make a question");
+}
+
+fn paragraph_light(s: &mut Preview) {
+    s.scene(false, PARAGRAPH);
+    s.focus_on("make a question");
 }
 
 fn names_scene(s: &mut Preview) {
@@ -218,7 +271,9 @@ fn key_for(event: &KeyEvent) -> Option<Key> {
 }
 
 fn on_key(s: &mut Preview, event: &KeyEvent, _: &mut Tx) -> bool {
-    let Some(key) = key_for(event) else { return false };
+    let Some(key) = key_for(event) else {
+        return false;
+    };
     let outcome = match s.state.review_mut() {
         Some(review) => review.key(key),
         None => return false,
@@ -229,7 +284,11 @@ fn on_key(s: &mut Preview, event: &KeyEvent, _: &mut Tx) -> bool {
 
 fn view(s: &Preview, _: &mut Cx<Preview>) -> El {
     let k = kit(s.dark);
-    let (top, bottom) = if s.dark { (k.c.layer_02, k.c.bg_deep) } else { (k.c.layer_03, k.c.layer_04) };
+    let (top, bottom) = if s.dark {
+        (k.c.layer_02, k.c.bg_deep)
+    } else {
+        (k.c.layer_03, k.c.layer_04)
+    };
     let mut desk = col()
         .key("desk")
         .w_full()
@@ -265,6 +324,14 @@ fn main() {
             ("spelling-light", spelling_light),
             ("long", long_scene),
             ("long-light", long_light),
+            ("long-deep", long_deep_scene),
+            ("long-deep-light", long_deep_light),
+            ("long-middle", long_middle_scene),
+            ("long-middle-light", long_middle_light),
+            ("long-message", long_message_scene),
+            ("long-message-light", long_message_light),
+            ("paragraph", paragraph_scene),
+            ("paragraph-light", paragraph_light),
             ("names", names_scene),
             ("names-light", names_light),
             ("no-issues", no_issues_scene),

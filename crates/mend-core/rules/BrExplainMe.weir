@@ -1,8 +1,9 @@
 expr verbs [explain, explains, explained, explaining]
-expr objects [me, us, him, her, them]
-expr things [the, a, an, this, that, these, those, my, your, his, our, their, how, why, what, where, when, which, it]
+expr objects [me, us, you, him, her, them]
+expr things [the, a, an, this, that, these, those, my, your, his, our, their, how, why, what, where, when, which, it, everything, something, anything, nothing, all, more, better, once]
+expr ends [., ?, ,]
 
-expr main <(@verbs @objects @things), ( )>
+expr main [<(@verbs @objects @things), ( )>, <((@verbs @objects)(@ends)), ( )>]
 
 let message "English puts the listener after `to`: `explain to me how it works`."
 let description "Adds the missing `to` before the person you explain something to."
@@ -14,6 +15,13 @@ test "She explained us the whole process." "She explained to us the whole proces
 test "Let me explain her the difference." "Let me explain to her the difference."
 test "The docs explain them the setup steps." "The docs explain to them the setup steps."
 test "I will explain him why the build failed." "I will explain to him why the build failed."
+test "She explained me everything about the deploy." "She explained to me everything about the deploy."
+test "Explain me better next time." "Explain to me better next time."
+test "She explained me all the steps." "She explained to me all the steps."
+test "Can you explain me? I don't get it." "Can you explain to me? I don't get it."
+test "Explain me." "Explain to me."
+test "Explain me, please." "Explain to me, please."
+test "Let me explain you the problem." "Let me explain to you the problem."
 
 allows "Can you explain them to me?"
 allows "The docs explain them well."
@@ -21,3 +29,6 @@ allows "Please explain the rules to us."
 allows "I already explained this to her."
 allows "He explained what happened."
 allows "Let me explain it in the ticket."
+allows "She explained everything to us."
+allows "When I explain you will see why."
+allows "Let me explain your options."

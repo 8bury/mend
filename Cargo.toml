@@ -16,6 +16,7 @@ clap = { version = "4", features = ["derive"] }
 dirs = "6"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "1"
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["download-binaries", "std", "tls-rustls"] }
 tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }

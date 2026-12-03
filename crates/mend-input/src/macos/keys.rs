@@ -1,5 +1,6 @@
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::Error;
 use crate::job::{MODIFIER_WAIT_LIMIT, wait_for_modifiers};
@@ -15,7 +16,9 @@ pub(crate) const COPY: u16 = 8;
 pub(crate) const PASTE: u16 = 9;
 
 const COMMAND_KEY_CODE: u16 = 55;
-const MODIFIER_KEY_CODES: [u16; 9] = [54, 55, 56, 57, 58, 59, 60, 61, 62];
+const MODIFIER_KEY_CODES: [u16; 8] = [54, 55, 56, 58, 59, 60, 61, 62];
+
+static PROMPTED: AtomicBool = AtomicBool::new(false);
 
 type EventRef = *mut c_void;
 
@@ -27,15 +30,49 @@ unsafe extern "C" {
     fn CGEventPost(tap: u32, event: EventRef);
     fn CGEventSourceKeyState(state_id: u32, key: u16) -> bool;
     safe fn AXIsProcessTrusted() -> bool;
+    static kAXTrustedCheckOptionPrompt: *const c_void;
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    static kCFBooleanTrue: *const c_void;
+    fn CFDictionaryCreate(
+        allocator: *const c_void,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        count: isize,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> *mut c_void;
     fn CFRelease(value: *const c_void);
 }
 
 pub(crate) fn trusted() -> bool {
     AXIsProcessTrusted()
+}
+
+pub(crate) fn prompt_for_trust() {
+    if PROMPTED.swap(true, Ordering::Relaxed) || trusted() {
+        return;
+    }
+    unsafe {
+        let keys = [kAXTrustedCheckOptionPrompt];
+        let values = [kCFBooleanTrue];
+        let options = CFDictionaryCreate(
+            ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            ptr::null(),
+            ptr::null(),
+        );
+        if options.is_null() {
+            return;
+        }
+        AXIsProcessTrustedWithOptions(options);
+        CFRelease(options.cast_const());
+    }
 }
 
 pub(crate) fn post_command(key: u16) -> Result<(), Error> {
@@ -149,5 +186,17 @@ mod tests {
         for key in [SELECT_ALL, COPY, PASTE] {
             assert!(!MODIFIER_KEY_CODES.contains(&key), "{key}");
         }
+    }
+
+    #[test]
+    fn caps_lock_is_not_reported_as_a_held_modifier() {
+        const CAPS_LOCK: u16 = 57;
+
+        assert!(!MODIFIER_KEY_CODES.contains(&CAPS_LOCK));
+        assert_eq!(
+            MODIFIER_KEY_CODES,
+            [54, 55, 56, 58, 59, 60, 61, 62],
+            "command, shift, option and control on both sides, and nothing that latches"
+        );
     }
 }

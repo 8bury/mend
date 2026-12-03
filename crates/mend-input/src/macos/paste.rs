@@ -4,7 +4,7 @@ use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
 
 use crate::Error;
-use crate::job::{CLIPBOARD_RESTORE_DELAY, ClipboardJob};
+use crate::job::{CLIPBOARD_RESTORE_DELAY, ClipboardJob, put_back_after_paste, warn};
 use crate::macos::{clipboard, keys};
 use crate::terminal;
 
@@ -75,8 +75,9 @@ impl ClipboardJob for Job {
             return Ok(());
         };
         thread::sleep(CLIPBOARD_RESTORE_DELAY);
-        if clipboard::text()?.as_deref() == Some(text) {
-            clipboard::restore(&original)?;
+        let holds = clipboard::text().map(|current| current.as_deref() == Some(text));
+        if let Some(problem) = put_back_after_paste(holds, || clipboard::restore(&original)) {
+            warn(problem);
         }
         Ok(())
     }

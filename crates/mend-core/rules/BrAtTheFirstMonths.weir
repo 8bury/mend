@@ -1,10 +1,11 @@
 expr orders [first, last, next, past]
-expr units [days, weeks, months, years, hours, minutes]
+expr units [days, weeks, months, years, hours, minutes, day, week, month, year]
+expr atverbs [look, looks, looked, looking, stare, stares, stared, staring, glance, glances, glanced, glancing, point, points, pointed, pointing, aim, aims, aimed, aiming, laugh, laughs, laughed, laughing, smile, smiles, smiled, smiling, arrive, arrives, arrived, arriving, good, bad]
 
-expr main [<(at the @orders @units), at>, <(at the @orders * @units), at>]
+expr main [<(!@atverbs at the @orders @units), at>, <(!@atverbs at the @orders * @units), at>]
 
 let message "A period of time starts with `in`: `in the first 6 months`."
-let description "Changes `at the` to `in the` before an ordinal number of days, weeks, months or years."
+let description "Changes `at the` to `in the` before an ordinal number of days, weeks, months or years, unless a verb that takes `at` (like `look at` or `arrive at`) governs the phrase."
 let kind "Usage"
 let becomes "in"
 
@@ -14,7 +15,16 @@ test "We will ship at the next 2 months." "We will ship in the next 2 months."
 test "It grew at the past 5 years." "It grew in the past 5 years."
 test "I felt better at the first weeks." "I felt better in the first weeks."
 test "She changed at the last few weeks." "She changed in the last few weeks."
+test "We lost our way at the first month." "We lost our way in the first month."
+test "The team delivered at the last year." "The team delivered in the last year."
 
+allows "I'm looking at the last 6 months of data."
+allows "Let's look at the first 3 months of the report."
+allows "We looked at the first days of footage."
+allows "She stared at the last weeks of the term."
+allows "He arrived at the first sign of trouble."
+allows "We pointed at the first months on the chart."
+allows "The traffic was good at the first hours of the morning."
 allows "Look at the first sign of trouble."
 allows "We stopped at the end of the year."
 allows "At first I did not believe it."

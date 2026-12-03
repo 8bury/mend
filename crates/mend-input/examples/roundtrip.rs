@@ -27,9 +27,9 @@ fn main() {
     println!("corrected: {corrected:?}");
 
     match mend_input::replace(selection, &corrected) {
-        Ok(()) => println!("replaced the selection and put the clipboard back"),
+        Ok(()) => println!("pasted the replacement over the selection"),
         Err(Error::SelectionChanged) => {
-            println!("the selection changed, so nothing was replaced; the clipboard is back");
+            println!("the selection changed, so nothing was replaced");
         }
         Err(error) => println!("replace failed: {error}"),
     }

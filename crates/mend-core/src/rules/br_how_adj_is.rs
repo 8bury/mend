@@ -1,5 +1,5 @@
 use harper_core::linting::{Lint, LintKind, Linter, Suggestion};
-use harper_core::{Document, Span, Token, TokenStringExt};
+use harper_core::{Document, Span, Token, TokenKind, TokenStringExt};
 
 pub struct HowAdjIs;
 
@@ -37,8 +37,7 @@ const REPORTING: &[&str] = &[
 const DETERMINERS: &[&str] = &[
     "our", "the", "my", "your", "this", "his", "her", "their", "its", "these", "those",
 ];
-const SUBJECT_PRONOUNS: &[&str] =
-    &["i", "you", "he", "she", "it", "we", "they", "this", "that"];
+const SUBJECT_PRONOUNS: &[&str] = &["i", "you", "he", "she", "it", "we", "they", "this", "that"];
 const VERSIONS: &[&str] = &["am", "is", "are", "was", "were"];
 const OBJECT_PRONOUNS: &[&str] = &["me", "us", "him", "her", "them"];
 
@@ -86,7 +85,61 @@ fn describes_the_noun(token: &Token) -> bool {
 }
 
 fn ends_the_clause(tokens: &[Token], index: usize) -> bool {
-    next_word(tokens, index).is_none()
+    let mut cursor = index + 1;
+    while cursor < tokens.len() {
+        let kind = &tokens[cursor].kind;
+        if matches!(kind, TokenKind::Newline(_)) {
+            return true;
+        }
+        if kind.is_word() {
+            return false;
+        }
+        if !kind.is_whitespace() {
+            return true;
+        }
+        cursor += 1;
+    }
+    true
+}
+
+fn in_cases_of(template: &[char], value: &str) -> String {
+    match Suggestion::replace_with_match_case_str(value, template) {
+        Suggestion::ReplaceWith(chars) => chars.into_iter().collect(),
+        _ => value.to_owned(),
+    }
+}
+
+fn looks_plural(word: &str) -> bool {
+    word.len() > 2
+        && word.ends_with('s')
+        && !word.ends_with("ss")
+        && !word.ends_with("us")
+        && !word.ends_with("is")
+}
+
+fn agreeing_verb(determiner: &str, verb: &str, noun: &str) -> Option<&'static str> {
+    if matches!(determiner, "these" | "those") {
+        if !looks_plural(noun) {
+            return None;
+        }
+        return match verb {
+            "is" | "am" | "are" => Some("are"),
+            "was" | "were" => Some("were"),
+            _ => None,
+        };
+    }
+    if looks_plural(noun) {
+        return match verb {
+            "are" => Some("are"),
+            "were" => Some("were"),
+            _ => None,
+        };
+    }
+    match verb {
+        "is" => Some("is"),
+        "was" => Some("was"),
+        _ => None,
+    }
 }
 
 fn reports(tokens: &[Token], source: &[char], how: usize) -> bool {
@@ -152,25 +205,41 @@ impl Linter for HowAdjIs {
                 let Some(determiner) = next_word(sentence, verb) else {
                     continue;
                 };
-                if !DETERMINERS.contains(&text(&sentence[determiner], source).as_str()) {
+                let determiner_word = text(&sentence[determiner], source);
+                if !DETERMINERS.contains(&determiner_word.as_str()) {
                     continue;
                 }
-                let Some(noun) = next_word(sentence, determiner) else {
+                let mut noun = determiner;
+                while let Some(next) = next_word(sentence, noun) {
+                    noun = next;
+                    if !sentence[next].kind.is_adjective() {
+                        break;
+                    }
+                }
+                if noun == determiner
+                    || !sentence[noun].kind.is_noun()
+                    || !ends_the_clause(sentence, noun)
+                {
+                    continue;
+                }
+                let Some(agreed) =
+                    agreeing_verb(&determiner_word, &verb_word, &text(&sentence[noun], source))
+                else {
                     continue;
                 };
-                if !sentence[noun].kind.is_noun() || !ends_the_clause(sentence, noun) {
-                    continue;
-                }
-                let noun_phrase: String = source[sentence[determiner].span.start..sentence[noun].span.end]
+                let noun_phrase: String = source
+                    [sentence[determiner].span.start..sentence[noun].span.end]
                     .iter()
                     .collect();
-                let replacement = format!("{noun_phrase} {}", sentence[verb].get_str(source));
+                let replacement = format!(
+                    "{noun_phrase} {}",
+                    in_cases_of(sentence[verb].get_ch(source), agreed)
+                );
                 lints.push(Lint {
                     span: Span::new(sentence[verb].span.start, sentence[noun].span.end),
                     lint_kind: LintKind::WordOrder,
                     suggestions: vec![Suggestion::ReplaceWith(replacement.chars().collect())],
-                    message: "An indirect question keeps the subject first: `how unequal our country is`."
-                        .to_owned(),
+                    message: "An indirect question keeps the subject first: `how unequal our country is`.".to_owned(),
                     ..Default::default()
                 });
             }
@@ -193,7 +262,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut HowAdjIs, text), 0, "HowAdjIs fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut HowAdjIs, text),
+            0,
+            "HowAdjIs fired on {text:?}"
+        );
     }
 
     #[test]
@@ -231,7 +304,10 @@ mod tests {
             ["do you know how old she is"]
         );
         assert_eq!(fixes("tell me how tall is he"), ["tell me how tall he is"]);
-        assert_eq!(fixes("i wonder how good is it"), ["i wonder how good it is"]);
+        assert_eq!(
+            fixes("i wonder how good is it"),
+            ["i wonder how good it is"]
+        );
         assert_eq!(
             fixes("she explained how cold were they"),
             ["she explained how cold they were"]
@@ -249,5 +325,60 @@ mod tests {
         allows("This shows how fast the build is.");
         allows("They noticed how well the team did.");
         allows("I know how hard the exam is.");
+    }
+
+    #[test]
+    fn a_plural_phrase_takes_a_plural_verb() {
+        assert_eq!(
+            fixes("I know how hard is these exams."),
+            ["I know how hard these exams are."]
+        );
+        assert_eq!(
+            fixes("I know how far is those servers."),
+            ["I know how far those servers are."]
+        );
+        assert_eq!(
+            fixes("She explained how old was those machines."),
+            ["She explained how old those machines were."]
+        );
+        assert_eq!(
+            fixes("She explained how long are the meetings."),
+            ["She explained how long the meetings are."]
+        );
+        assert_eq!(
+            fixes("I KNOW HOW HARD IS THESE EXAMS"),
+            ["I KNOW HOW HARD THESE EXAMS ARE"]
+        );
+    }
+
+    #[test]
+    fn a_verb_that_would_not_agree_is_left_alone() {
+        allows("I know how hard is the news.");
+        allows("I know how hard is these stuff.");
+        allows("I know how big are the house.");
+        allows("I know how big are the children.");
+    }
+
+    #[test]
+    fn reads_each_line_of_a_pasted_fragment_on_its_own() {
+        assert_eq!(
+            fixes("tell me how old is she\ni want to see how good is our design"),
+            [
+                "tell me how old she is\ni want to see how good is our design",
+                "tell me how old is she\ni want to see how good our design is",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_adjective_before_the_noun_is_fine() {
+        assert_eq!(
+            fixes("He told me how nice is his new car."),
+            ["He told me how nice his new car is."]
+        );
+        assert_eq!(
+            fixes("I know how hard is the new exam."),
+            ["I know how hard the new exam is."]
+        );
     }
 }

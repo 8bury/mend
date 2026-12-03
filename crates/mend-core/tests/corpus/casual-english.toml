@@ -1,0 +1,59 @@
+[[case]]
+input = "lost my bus ticket"
+expected = "lost my bus ticket"
+note = "lose plus a place is a real thing to say"
+
+[[case]]
+input = "looking at the last 6 months of data"
+expected = "looking at the last 6 months of data"
+note = "a number plus a plural noun is not a typo"
+
+[[case]]
+input = "the settings window looks way better"
+expected = "the settings window looks way better"
+note = "way as an intensifier"
+
+[[case]]
+input = "many coffee shop owners"
+expected = "many coffee shop owners"
+note = "a plural quantifier before a compound noun"
+
+[[case]]
+input = "ROADMAP.md"
+expected = "ROADMAP.md"
+note = "a file name keeps its own spelling"
+
+[[case]]
+input = "900ms"
+expected = "900ms"
+note = "a number plus a unit is never split"
+
+[[case]]
+input = "i love radiohead"
+expected = "i love radiohead"
+note = "a band name waits for the user"
+
+[[case]]
+input = "she waited her turn"
+expected = "she waited her turn"
+note = "waited without for is correct here"
+
+[[case]]
+input = "I'm in the conference room"
+expected = "I'm in the conference room"
+note = "in a room, not at a room"
+
+[[case]]
+input = "I was waiting for you at the door."
+expected = "I was waiting for you at the door."
+note = "the corrected form of waiting you"
+
+[[case]]
+input = "he goes to work every day"
+expected = "he goes to work every day"
+note = "third person s already there"
+
+[[case]]
+input = "I am used to it now."
+expected = "I am used to it now."
+note = "the corrected form of I am use to it"

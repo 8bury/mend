@@ -1,7 +1,7 @@
 use std::thread;
 
 use crate::Error;
-use crate::job::{CLIPBOARD_RESTORE_DELAY, ClipboardJob};
+use crate::job::{CLIPBOARD_RESTORE_DELAY, ClipboardJob, put_back_after_paste, warn};
 use crate::terminal;
 use crate::windows::{clipboard, front, keys};
 
@@ -64,8 +64,9 @@ impl ClipboardJob for Job {
             return Ok(());
         };
         thread::sleep(CLIPBOARD_RESTORE_DELAY);
-        if clipboard::sequence() == written {
-            clipboard::restore(&original)?;
+        let holds = Ok(clipboard::sequence() == written);
+        if let Some(problem) = put_back_after_paste(holds, || clipboard::restore(&original)) {
+            warn(problem);
         }
         Ok(())
     }

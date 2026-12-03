@@ -1,9 +1,9 @@
-expr degrees [very, so, really, super, more, quite, too, pretty]
+expr degrees [very, so, really, super, more, quite, too, pretty, how]
 expr linking [is, are, was, were, be, being, seems, looks, feels]
-expr before [@degrees, @linking]
+expr fillers [this, that, it, these, those, not, really, very, so, quite, probably, actually, also, still, just, even]
 expr code [code, stuff, module, modules, package, packages, crate, crates, library, libraries, folder, folders, function, functions, script, scripts, helper, helpers, file, files, tool, tools, directory, test, tests, command, commands]
 
-expr main [<(@before util !@code), util>, <(@before util.), util>, <(@before util,), util>, <(@before util?), util>]
+expr main [<(@degrees util[., ?, ,]), util>, <(@degrees util !@code), util>, <(@linking @fillers util[., ?, ,]), util>, <(@linking @fillers util !@code), util>, <(@linking @fillers * util[., ?, ,]), util>, <(@linking @fillers * util !@code), util>, <(!@code @linking util[., ?, ,]), util>, <(!@code @linking util !@code), util>]
 
 let message "`util` is not an English adjective: say `useful`."
 let description "Flags `util` used as an adjective after degree words and linking verbs, where English wants `useful`."
@@ -16,7 +16,12 @@ test "The new endpoint is more util than I expected." "The new endpoint is more 
 test "This cache feels util in practice." "This cache feels useful in practice."
 test "The cache is so util during builds." "The cache is so useful during builds."
 test "Your notes were util for the review." "Your notes were useful for the review."
+test "Is this API util?" "Is this API useful?"
+test "How util is that library?" "How useful is that library?"
+test "Is this util?" "Is this useful?"
+test "This is not util at all." "This is not useful at all."
 
+allows "The module is Util."
 allows "Open the util module first."
 allows "Add a util function for parsing dates."
 allows "The utils folder holds the shared helpers."
@@ -24,3 +29,4 @@ allows "We moved util into its own crate."
 allows "Run the util script before the tests."
 allows "This is util code."
 allows "A small util keeps the handler readable."
+allows "The API is a util library."

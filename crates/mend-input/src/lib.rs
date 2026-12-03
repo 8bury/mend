@@ -54,6 +54,8 @@ pub struct Selection {
 }
 
 pub fn capture() -> Result<Selection, Error> {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    job::begin_session();
     let (text, held) = platform::capture()?;
     Ok(Selection { text, held })
 }
@@ -66,6 +68,26 @@ pub fn cancel(selection: Selection) -> Result<(), Error> {
     platform::cancel(selection.held)
 }
 
+pub fn keep(text: &str) -> Result<(), Error> {
+    if text.trim().is_empty() {
+        return Err(Error::Failed("refusing to keep an empty clipboard".into()));
+    }
+    platform::keep(text)
+}
+
 pub fn problems() -> Vec<String> {
     platform::problems()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_keep_request_leaves_the_clipboard_alone() {
+        let error = keep("   ").unwrap_err();
+
+        assert!(matches!(error, Error::Failed(_)), "{error:?}");
+        assert_ne!(error.to_string(), Error::NothingSelected.to_string());
+    }
 }

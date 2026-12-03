@@ -6,10 +6,20 @@ use super::layout::{self, Paint};
 
 const PRIVACY: &str = "Checks run on your computer. Nothing leaves it.";
 
-const CREDITS: [(&str, &str, &str); 3] = [
+const CREDITS: [(&str, &str, &str); 5] = [
     ("Harper", "Spelling and grammar checking", "Apache-2.0"),
+    ("ONNX Runtime", "Running the local grammar model", "MIT"),
+    (
+        "Unbabel GEC-T5",
+        "The grammar model Mend downloads",
+        "Apache-2.0",
+    ),
     ("Rune", "The window toolkit", "MIT"),
-    ("Platform code adapted from Hex", "Reading the selection and pasting over it", "MIT"),
+    (
+        "Platform code adapted from Hex",
+        "Reading the selection and pasting over it",
+        "MIT",
+    ),
 ];
 
 pub fn pane(ui: &Ui, p: Paint) -> El {
@@ -19,7 +29,11 @@ pub fn pane(ui: &Ui, p: Paint) -> El {
 }
 
 fn mend_section(ui: &Ui, p: Paint) -> El {
-    let folder = ui.store().folder().map(|path| path.display().to_string()).unwrap_or_default();
+    let folder = ui
+        .store()
+        .folder()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
     let mut rows = vec![
         layout::plain_row(
             p,
@@ -71,9 +85,30 @@ fn credits_section(p: Paint) -> El {
                 &format!("credit-{index}"),
                 name,
                 vec![layout::description(p, *what)],
-                text(*licence).key("licence").font(layout::DESCRIPTION).color(p.faint()),
+                text(*licence)
+                    .key("licence")
+                    .font(layout::DESCRIPTION)
+                    .color(p.faint()),
             )
         })
         .collect();
     layout::section(p, "credits", "Credits", rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_credits_name_onnx_runtime_and_the_model_licence() {
+        let credit = |name: &str| {
+            CREDITS
+                .iter()
+                .find(|(credit, ..)| *credit == name)
+                .unwrap_or_else(|| panic!("{name} is credited"))
+        };
+        assert_eq!(credit("ONNX Runtime").2, "MIT");
+        assert_eq!(credit("Unbabel GEC-T5").2, "Apache-2.0");
+        assert_eq!(credit("Harper").2, "Apache-2.0");
+    }
 }

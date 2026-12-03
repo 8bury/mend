@@ -6,6 +6,14 @@ pub struct HaveYears;
 const PRONOUNS: &[&str] = &["i", "you", "he", "she", "it", "we", "they"];
 const AUXILIARIES: &[&str] = &["have", "has", "had"];
 const BOUNDARIES: &[&str] = &["and", "but", "old", "so", "today", "now"];
+const QUESTION_AUXILIARIES: &[&str] = &[
+    "can", "could", "will", "would", "should", "might", "may", "must", "shall", "am", "is", "are",
+    "was", "were", "don't", "doesn't", "didn't", "won't", "can't", "couldn't", "wouldn't",
+];
+const NUMBER_WORDS: &[&str] = &[
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+    "twelve",
+];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -36,12 +44,67 @@ fn token_after(tokens: &[Token], index: usize) -> Option<usize> {
     None
 }
 
+fn previous_word(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut cursor = index;
+    while cursor > 0 {
+        cursor -= 1;
+        if tokens[cursor].kind.is_word() {
+            return Some(cursor);
+        }
+        if !tokens[cursor].kind.is_whitespace() {
+            return None;
+        }
+    }
+    None
+}
+
 const DURATION_WORDS: &[&str] = &[
-    "of", "to", "in", "at", "on", "with", "for", "as", "until", "till", "since", "before", "after",
-    "under", "over", "behind", "ahead", "left", "remaining", "more", "experience", "ago", "together",
-    "worth", "total", "straight", "running", "runway", "history", "tenure", "service", "warranty",
-    "support", "coverage", "data",
+    "of",
+    "to",
+    "in",
+    "at",
+    "on",
+    "with",
+    "for",
+    "as",
+    "until",
+    "till",
+    "since",
+    "before",
+    "after",
+    "under",
+    "over",
+    "behind",
+    "ahead",
+    "left",
+    "remaining",
+    "more",
+    "experience",
+    "ago",
+    "together",
+    "worth",
+    "total",
+    "straight",
+    "running",
+    "runway",
+    "history",
+    "tenure",
+    "service",
+    "warranty",
+    "support",
+    "coverage",
+    "data",
+    "that",
+    "seniority",
 ];
+
+fn starts_a_number(tokens: &[Token], source: &[char], index: usize) -> bool {
+    token_after(tokens, index).is_some_and(|next| {
+        tokens[next].kind.is_number()
+            || (tokens[next].kind.is_word()
+                && NUMBER_WORDS.contains(&text(&tokens[next], source).as_str()))
+    })
+}
 
 fn clause_end(tokens: &[Token], source: &[char], index: usize) -> Option<usize> {
     let Some(next) = token_after(tokens, index) else {
@@ -49,7 +112,21 @@ fn clause_end(tokens: &[Token], source: &[char], index: usize) -> Option<usize> 
     };
     let kind = &tokens[next].kind;
     if !kind.is_word() {
-        return if kind.is_number() { None } else { Some(index) };
+        if kind.is_number()
+            || kind.is_apostrophe()
+            || kind.is_open_single()
+            || kind.is_single_prime()
+        {
+            return None;
+        }
+        if kind.is_comma() {
+            return if starts_a_number(tokens, source, next) {
+                None
+            } else {
+                Some(index)
+            };
+        }
+        return Some(index);
     }
     let word = text(&tokens[next], source);
     if word == "old" {
@@ -59,7 +136,8 @@ fn clause_end(tokens: &[Token], source: &[char], index: usize) -> Option<usize> 
         return Some(index);
     }
     if BOUNDARIES.contains(&word.as_str()) {
-        let number_follows = token_after(tokens, next).is_some_and(|after| tokens[after].kind.is_number());
+        let number_follows =
+            token_after(tokens, next).is_some_and(|after| tokens[after].kind.is_number());
         return if number_follows { None } else { Some(index) };
     }
     let duration = DURATION_WORDS.contains(&word.as_str())
@@ -73,7 +151,12 @@ fn casual_trailer(word: &str) -> bool {
         return true;
     }
     let laughter = |unit: &str| {
-        word.len() >= unit.len() * 2 && word.len().is_multiple_of(unit.len()) && word.as_bytes().chunks(unit.len()).all(|c| c == unit.as_bytes())
+        word.len() >= unit.len() * 2
+            && word.len().is_multiple_of(unit.len())
+            && word
+                .as_bytes()
+                .chunks(unit.len())
+                .all(|c| c == unit.as_bytes())
     };
     (word.len() >= 3 && word.chars().all(|c| c == 'k'))
         || laughter("ha")
@@ -81,6 +164,14 @@ fn casual_trailer(word: &str) -> bool {
         || laughter("hi")
         || laughter("rs")
         || word == "xd"
+}
+
+fn capitalize(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
 }
 
 fn to_be(pronoun: &str, auxiliary: &str) -> &'static str {
@@ -131,15 +222,42 @@ impl Linter for HaveYears {
                 let Some(end) = clause_end(sentence, source, unit_index) else {
                     continue;
                 };
+                let mut start = sentence[index].span.start;
+                let mut inverted = None;
+                if let Some(before) = previous_word(sentence, index) {
+                    let asking = text(&sentence[before], source);
+                    if asking == "do" || asking == "does" || asking == "did" {
+                        start = sentence[before].span.start;
+                        inverted = Some((before, asking == "did"));
+                    } else if QUESTION_AUXILIARIES.contains(&asking.as_str()) {
+                        continue;
+                    }
+                }
                 let number = sentence[number_index].get_str(source);
-                let replacement = format!(
-                    "{} {} {} years old",
-                    sentence[index].get_str(source),
-                    to_be(&pronoun, &auxiliary),
-                    number
-                );
+                let pronoun_text = sentence[index].get_str(source);
+                let replacement = match inverted {
+                    Some((before, past)) => {
+                        let copula = to_be(&pronoun, if past { "had" } else { "has" });
+                        let copula = if sentence[before]
+                            .get_ch(source)
+                            .first()
+                            .is_some_and(|c| c.is_uppercase())
+                        {
+                            capitalize(copula)
+                        } else {
+                            copula.to_owned()
+                        };
+                        format!("{copula} {pronoun_text} {number} years old")
+                    }
+                    None => format!(
+                        "{} {} {} years old",
+                        pronoun_text,
+                        to_be(&pronoun, &auxiliary),
+                        number
+                    ),
+                };
                 lints.push(Lint {
-                    span: Span::new(sentence[index].span.start, sentence[end].span.end),
+                    span: Span::new(start, sentence[end].span.end),
                     lint_kind: LintKind::Grammar,
                     suggestions: vec![Suggestion::ReplaceWith(replacement.chars().collect())],
                     message: "In English, age uses *to be*: `I am 25 years old`.".to_owned(),
@@ -165,7 +283,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut HaveYears, text), 0, "HaveYears fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut HaveYears, text),
+            0,
+            "HaveYears fired on {text:?}"
+        );
     }
 
     #[test]
@@ -190,7 +312,10 @@ mod tests {
         assert_eq!(fixes("I have 25 years LOL"), ["I am 25 years old LOL"]);
         assert_eq!(fixes("I have 25 years old LOL"), ["I am 25 years old LOL"]);
         assert_eq!(fixes("i have 25 years kkkk"), ["i am 25 years old kkkk"]);
-        assert_eq!(fixes("I have 25 years hahaha"), ["I am 25 years old hahaha"]);
+        assert_eq!(
+            fixes("I have 25 years hahaha"),
+            ["I am 25 years old hahaha"]
+        );
         assert_eq!(fixes("I have 25 years rsrs"), ["I am 25 years old rsrs"]);
         assert_eq!(fixes("I have 25 years tbh"), ["I am 25 years old tbh"]);
     }
@@ -200,7 +325,10 @@ mod tests {
         assert_eq!(fixes("I have 25 years bro"), ["I am 25 years old bro"]);
         assert_eq!(fixes("I have 25 years!"), ["I am 25 years old!"]);
         assert_eq!(fixes("I have 25 years 🎉"), ["I am 25 years old 🎉"]);
-        assert_eq!(fixes("I have 25 years and I love Rust."), ["I am 25 years old and I love Rust."]);
+        assert_eq!(
+            fixes("I have 25 years and I love Rust."),
+            ["I am 25 years old and I love Rust."]
+        );
         assert_eq!(fixes("She has 30 years now."), ["She is 30 years old now."]);
     }
 
@@ -226,5 +354,25 @@ mod tests {
         allows("I am 25 years old.");
         allows("The cache has 2 years of data behind it.");
         allows("We have 3 years and 4 months of runway.");
+    }
+
+    #[test]
+    fn leaves_durations_with_punctuation_and_that_alone() {
+        allows("I have 3 years' experience with Rust.");
+        allows("I have 3 years' worth of data.");
+        allows("I have 2 years, 3 months of experience.");
+        allows("I have 2 years, three months of experience.");
+        allows("She has 5 years seniority.");
+        allows("We have 3 years that we can invest in this.");
+        allows("It has 3 years that I work here.");
+    }
+
+    #[test]
+    fn turns_a_have_question_into_a_be_question() {
+        assert_eq!(fixes("Do you have 25 years?"), ["Are you 25 years old?"]);
+        assert_eq!(fixes("Does she have 30 years?"), ["Is she 30 years old?"]);
+        assert_eq!(fixes("Did you have 25 years?"), ["Were you 25 years old?"]);
+        assert_eq!(fixes("do I have 25 years?"), ["am I 25 years old?"]);
+        allows("Can you have 25 years?");
     }
 }

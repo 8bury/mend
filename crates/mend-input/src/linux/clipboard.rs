@@ -2,7 +2,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,6 +12,7 @@ use crate::Error;
 pub(crate) const CAP: usize = 32 * 1024 * 1024;
 const TEXT_CAP: usize = 1024 * 1024;
 const READ_DEADLINE: Duration = Duration::from_secs(1);
+const SNAPSHOT_DEADLINE: Duration = Duration::from_secs(3);
 const SERVE_DEADLINE: Duration = Duration::from_secs(2);
 const WATCH_POLL: Duration = Duration::from_millis(10);
 const WATCH_REPLY: Duration = Duration::from_millis(1500);
@@ -25,12 +26,59 @@ const TEXT_TARGETS: [&str; 5] = [
 ];
 
 type Result<T> = std::result::Result<T, Error>;
+type Collected<T> = (Vec<(String, T)>, Vec<String>);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Snapshot {
     Empty,
-    Wayland(Vec<(String, Vec<u8>)>),
-    X11(Vec<X11Format>),
+    Wayland {
+        formats: Vec<(String, Vec<u8>)>,
+        skipped: Vec<String>,
+    },
+    X11 {
+        formats: Vec<(String, X11Format)>,
+        skipped: Vec<String>,
+    },
+}
+
+const SNAPSHOT_UNKNOWN: u8 = 0;
+const SNAPSHOT_OK: u8 = 1;
+const SNAPSHOT_FAILED: u8 = 2;
+const UNREADABLE: &str = "the clipboard could not be read, so Mend did not clear it";
+
+static READY: Ready = Ready(AtomicU8::new(SNAPSHOT_UNKNOWN));
+
+struct Ready(AtomicU8);
+
+impl Ready {
+    fn record(&self, snapshot: &Result<Snapshot>) {
+        self.0.store(
+            match snapshot {
+                Ok(_) => SNAPSHOT_OK,
+                Err(_) => SNAPSHOT_FAILED,
+            },
+            Ordering::SeqCst,
+        );
+    }
+
+    fn reset(&self) {
+        self.0.store(SNAPSHOT_UNKNOWN, Ordering::SeqCst);
+    }
+
+    fn settled(&self) -> bool {
+        self.0.load(Ordering::SeqCst) != SNAPSHOT_UNKNOWN
+    }
+
+    fn check(&self) -> Result<()> {
+        match self.0.load(Ordering::SeqCst) {
+            SNAPSHOT_FAILED => Err(failed(UNREADABLE)),
+            _ => Ok(()),
+        }
+    }
+}
+
+pub(crate) fn begin_capture() {
+    READY.reset();
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -55,10 +103,12 @@ pub(crate) enum Selection {
 
 impl Selection {
     pub(crate) fn snapshot(self) -> Result<Snapshot> {
-        match self {
-            Self::Wayland => wayland::snapshot(None),
+        let snapshot = match self {
+            Self::Wayland => wayland::snapshot(),
             Self::X11 => x11::snapshot(),
-        }
+        };
+        READY.record(&snapshot);
+        snapshot
     }
 
     pub(crate) fn text(self) -> Result<Option<String>> {
@@ -68,27 +118,110 @@ impl Selection {
         }
     }
 
-    pub(crate) fn holds(self, mime: &str, bytes: &[u8]) -> bool {
+    pub(crate) fn holds(self, mime: &str, bytes: &[u8]) -> Result<bool> {
         match self {
-            Self::Wayland => matches!(
-                wayland::snapshot(Some(mime)),
-                Ok(Snapshot::Wayland(formats))
-                    if formats.first().is_some_and(|(_, data)| data == bytes)
-            ),
+            Self::Wayland => wayland::holds(mime, bytes),
             Self::X11 => x11::holds("UTF8_STRING", bytes),
         }
     }
 
     pub(crate) fn restore(self, snapshot: Snapshot) -> Result<()> {
         match snapshot {
-            Snapshot::Empty => match self {
-                Self::Wayland => wayland::serve(Vec::new()),
-                Self::X11 => x11::serve(Vec::new()),
-            },
-            Snapshot::Wayland(formats) => wayland::serve(formats),
-            Snapshot::X11(formats) => x11::serve(formats),
+            Snapshot::Empty => self.clear(),
+            Snapshot::Wayland { formats, skipped } => {
+                restore_formats(formats, skipped, wayland::serve)
+            }
+            Snapshot::X11 { formats, skipped } => restore_formats(formats, skipped, |formats| {
+                x11::serve(formats.into_iter().map(|(_, format)| format).collect())
+            }),
         }
     }
+
+    fn clear(self) -> Result<()> {
+        self.ensure_restorable()?;
+        match self {
+            Self::Wayland => wayland::serve(Vec::new()),
+            Self::X11 => x11::serve(Vec::new()),
+        }
+    }
+
+    pub(crate) fn ensure_restorable(self) -> Result<()> {
+        if !READY.settled() {
+            self.snapshot()?;
+        }
+        READY.check()
+    }
+
+    pub(crate) fn restorable(self) -> bool {
+        self.ensure_restorable().is_ok()
+    }
+
+    pub(crate) fn keep_text(self, text: &str) -> Result<()> {
+        match self {
+            Self::Wayland => wayland::serve(vec![(
+                crate::linux::paste::TEXT_MIME.to_owned(),
+                text.as_bytes().to_vec(),
+            )]),
+            Self::X11 => x11::serve(vec![x11::text_format(text)?]),
+        }
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum Restore<T> {
+    Whole(Vec<(String, T)>),
+    Partial(Vec<(String, T)>, String),
+}
+
+fn restore_formats<T>(
+    formats: Vec<(String, T)>,
+    skipped: Vec<String>,
+    serve: impl FnOnce(Vec<(String, T)>) -> Result<()>,
+) -> Result<()> {
+    match restore_plan(formats, skipped) {
+        Restore::Whole(formats) => serve(formats),
+        Restore::Partial(formats, why) => {
+            serve(formats)?;
+            Err(failed(why))
+        }
+    }
+}
+
+fn restore_plan<T>(formats: Vec<(String, T)>, skipped: Vec<String>) -> Restore<T> {
+    if skipped.is_empty() {
+        return Restore::Whole(formats);
+    }
+    let mut dropped = skipped;
+    let mut text = Vec::new();
+    let mut other = Vec::new();
+    for (name, format) in formats {
+        if is_text(&name) {
+            text.push((name, format));
+        } else {
+            other.push((name, format));
+        }
+    }
+    if text.is_empty() {
+        return Restore::Partial(
+            other,
+            format!(
+                "the clipboard was only partly restored: {} could not be read",
+                names(&dropped)
+            ),
+        );
+    }
+    dropped.extend(other.into_iter().map(|(name, _)| name));
+    Restore::Partial(
+        text,
+        format!(
+            "the clipboard was only partly restored: the text came back, {} did not",
+            names(&dropped)
+        ),
+    )
+}
+
+fn is_text(name: &str) -> bool {
+    name.starts_with("text/plain") || matches!(name, "UTF8_STRING" | "TEXT" | "STRING")
 }
 
 pub(crate) enum Watcher {
@@ -171,12 +304,12 @@ fn preferred(mime: &str) -> Option<usize> {
         .or_else(|| (mime == "image/png").then_some(TEXT_TARGETS.len()))
 }
 
-fn names(skipped: &[&str]) -> String {
+fn names(skipped: &[String]) -> String {
     const SHOWN: usize = 8;
     let mut listed = skipped
         .iter()
         .take(SHOWN)
-        .copied()
+        .map(String::as_str)
         .collect::<Vec<_>>()
         .join(", ");
     if skipped.len() > SHOWN {
@@ -188,29 +321,30 @@ fn names(skipped: &[&str]) -> String {
 fn collect_formats<K: Copy, T: AsRef<[u8]>>(
     formats: Vec<(K, String)>,
     cap: usize,
-    deadline: Instant,
-    mut read: impl FnMut(K, &str, usize) -> Result<T>,
-) -> Result<Vec<(String, T)>> {
+    overall: Instant,
+    mut read: impl FnMut(K, &str, usize, Instant) -> Result<T>,
+) -> Result<Collected<T>> {
     let offered = formats.len();
     let mut order: Vec<usize> = (0..offered).collect();
     order.sort_by_key(|index| preferred(&formats[*index].1).unwrap_or(usize::MAX));
     let mut read_formats: Vec<Option<(String, T)>> = (0..offered).map(|_| None).collect();
     let mut total = 0;
-    let mut skipped: Vec<&str> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
     for index in order {
         let (key, mime) = &formats[index];
+        let deadline = (Instant::now() + READ_DEADLINE).min(overall);
         if Instant::now() >= deadline {
-            skipped.push(mime);
+            skipped.push(mime.clone());
             continue;
         }
         let budget = cap.saturating_sub(total);
-        match read(*key, mime, budget) {
+        match read(*key, mime, budget, deadline) {
             Ok(data) if data.as_ref().len() <= budget => {
                 total += data.as_ref().len();
                 read_formats[index] = Some((mime.clone(), data));
             }
-            Ok(_) => skipped.push(mime),
-            Err(_) => skipped.push(mime),
+            Ok(_) => skipped.push(mime.clone()),
+            Err(_) => skipped.push(mime.clone()),
         }
     }
     let read_formats: Vec<(String, T)> = read_formats.into_iter().flatten().collect();
@@ -220,12 +354,12 @@ fn collect_formats<K: Copy, T: AsRef<[u8]>>(
             names(&skipped)
         )));
     }
-    Ok(read_formats)
+    Ok((read_formats, skipped))
 }
 
-fn wl_paste_text() -> Result<Option<String>> {
+fn wl_paste(args: &[&str], budget: usize, deadline: Instant) -> Result<Option<Vec<u8>>> {
     let mut child = Command::new("wl-paste")
-        .args(["--no-newline", "--type", "text"])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -235,32 +369,76 @@ fn wl_paste_text() -> Result<Option<String>> {
                 "could not start wl-paste; install wl-clipboard: {error}"
             ))
         })?;
-    let deadline = Instant::now() + READ_DEADLINE;
     let result = (|| {
         let stdout = child
             .stdout
             .take()
             .ok_or_else(|| failed("wl-paste has no output"))?;
-        let data = read_bounded(OwnedFd::from(stdout), TEXT_CAP, deadline)?;
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                return Err(failed("wl-paste did not finish in time"));
-            }
-            thread::sleep(Duration::from_millis(5));
-        };
+        let data = read_bounded(OwnedFd::from(stdout), budget, deadline)?;
+        let status = finish(&mut child, deadline, "wl-paste")?;
         if !status.success() {
             return Ok(None);
         }
-        Ok(String::from_utf8(data).ok())
+        Ok(Some(data))
     })();
     if result.is_err() {
         let _ = child.kill();
         let _ = child.wait();
     }
     result
+}
+
+fn wl_paste_text() -> Result<Option<String>> {
+    let deadline = Instant::now() + READ_DEADLINE;
+    let data = wl_paste(&["--no-newline", "--type", "text"], TEXT_CAP, deadline)?;
+    Ok(data.and_then(|data| String::from_utf8(data).ok()))
+}
+
+fn wl_copy(args: &[&str], data: &[u8], deadline: Instant) -> Result<()> {
+    let mut child = Command::new("wl-copy")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| {
+            failed(format!(
+                "could not start wl-copy; install wl-clipboard: {error}"
+            ))
+        })?;
+    let result = (|| {
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| failed("wl-copy has no input"))?;
+        write_bounded(OwnedFd::from(stdin), data, deadline)?;
+        let status = finish(&mut child, deadline, "wl-copy")?;
+        if !status.success() {
+            return Err(failed("wl-copy could not own the clipboard"));
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
+fn finish(
+    child: &mut std::process::Child,
+    deadline: Instant,
+    name: &str,
+) -> Result<std::process::ExitStatus> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            return Err(failed(format!("{name} did not finish in time")));
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn pipe() -> Result<(OwnedFd, OwnedFd)> {
@@ -418,8 +596,8 @@ macro_rules! data_control {
             })
         }
 
-        pub(super) fn snapshot(only: Option<&str>) -> Result<Snapshot> {
-            let deadline = Instant::now() + READ_DEADLINE;
+        pub(super) fn snapshot() -> Result<Snapshot> {
+            let overall = Instant::now() + SNAPSHOT_DEADLINE;
             let mut session = connect()?;
             let Some(Some(offer)) = session.state.selection.clone() else {
                 return Ok(Snapshot::Empty);
@@ -432,20 +610,19 @@ macro_rules! data_control {
                 .cloned()
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|mime| only.is_none_or(|only| only == mime))
                 .enumerate()
                 .collect();
-            let formats = collect_formats(mimes, CAP, deadline, |_, mime, budget| {
-                let (read, write) = pipe()?;
-                offer.receive(mime.to_owned(), write.as_fd());
-                drop(write);
-                session
-                    .connection
-                    .flush()
-                    .map_err(|error| failed(format!("could not read the clipboard: {error}")))?;
-                read_bounded(read, budget, deadline)
-                    .map_err(|_| failed(format!("could not read the clipboard's {mime}")))
-            })?;
+            let (formats, skipped) =
+                collect_formats(mimes, CAP, overall, |_, mime, budget, deadline| {
+                    let (read, write) = pipe()?;
+                    offer.receive(mime.to_owned(), write.as_fd());
+                    drop(write);
+                    session.connection.flush().map_err(|error| {
+                        failed(format!("could not read the clipboard: {error}"))
+                    })?;
+                    read_bounded(read, budget, deadline)
+                        .map_err(|_| failed(format!("could not read the clipboard's {mime}")))
+                })?;
             session.queue.roundtrip(&mut session.state).map_err(|error| {
                 failed(format!("could not follow the clipboard's selection: {error}"))
             })?;
@@ -453,16 +630,43 @@ macro_rules! data_control {
             {
                 return Err(failed("the clipboard changed while it was being read"));
             }
-            Ok(if formats.is_empty() {
-                Snapshot::Empty
-            } else {
-                Snapshot::Wayland(formats)
-            })
+            if formats.is_empty() {
+                return Err(failed("the clipboard offers no format Mend can read"));
+            }
+            Ok(Snapshot::Wayland { formats, skipped })
         }
 
         pub(super) fn text() -> Result<Option<String>> {
             let mut session = connect()?;
             offer_text(&mut session)
+        }
+
+        pub(super) fn holds(mime: &str, bytes: &[u8]) -> Result<bool> {
+            let mut session = connect()?;
+            session.queue.roundtrip(&mut session.state).map_err(|error| {
+                failed(format!("could not follow the clipboard's selection: {error}"))
+            })?;
+            let Some(Some(offer)) = session.state.selection.clone() else {
+                return Ok(false);
+            };
+            let offered = session
+                .state
+                .offers
+                .get(&offer.id())
+                .cloned()
+                .unwrap_or_default();
+            if !offered.iter().any(|candidate| candidate == mime) {
+                return Ok(false);
+            }
+            let (read, write) = pipe()?;
+            offer.receive(mime.to_owned(), write.as_fd());
+            drop(write);
+            session.connection.flush().map_err(|error| {
+                failed(format!("could not read the clipboard: {error}"))
+            })?;
+            let data = read_bounded(read, TEXT_CAP, Instant::now() + READ_DEADLINE)
+                .map_err(|_| failed(format!("could not read the clipboard's {mime}")))?;
+            Ok(data == bytes)
         }
 
         pub(super) fn serve(formats: Vec<(String, Vec<u8>)>) -> Result<()> {
@@ -734,9 +938,8 @@ macro_rules! data_control {
                     source::Event::Send { mime_type, fd } => {
                         if let Some((_, data)) =
                             state.served.iter().find(|(mime, _)| *mime == mime_type)
-                            && write_bounded(fd, data, Instant::now() + SERVE_DEADLINE).is_err()
                         {
-                            state.done = true;
+                            let _ = write_bounded(fd, data, Instant::now() + SERVE_DEADLINE);
                         }
                     }
                     source::Event::Cancelled => state.done = true,
@@ -750,13 +953,23 @@ macro_rules! data_control {
 mod wayland {
     use super::*;
 
-    pub(super) fn snapshot(only: Option<&str>) -> Result<Snapshot> {
+    pub(super) fn snapshot() -> Result<Snapshot> {
         if offers(ext::GLOBAL) {
-            ext::snapshot(only)
+            ext::snapshot()
         } else if offers(wlr::GLOBAL) {
-            wlr::snapshot(only)
+            wlr::snapshot()
         } else {
-            Err(missing())
+            wl_clipboard::snapshot()
+        }
+    }
+
+    pub(super) fn holds(mime: &str, bytes: &[u8]) -> Result<bool> {
+        if offers(ext::GLOBAL) {
+            ext::holds(mime, bytes)
+        } else if offers(wlr::GLOBAL) {
+            wlr::holds(mime, bytes)
+        } else {
+            wl_clipboard::holds(mime, bytes)
         }
     }
 
@@ -811,12 +1024,85 @@ mod wayland {
         } else if offers(wlr::GLOBAL) {
             wlr::serve(formats)
         } else {
-            Err(missing())
+            wl_clipboard::serve(formats)
         }
     }
 
     fn missing() -> Error {
         failed("the compositor offers no ext-data-control or wlr-data-control clipboard access")
+    }
+
+    mod wl_clipboard {
+        use super::super::*;
+
+        pub(super) fn snapshot() -> Result<Snapshot> {
+            let overall = Instant::now() + SNAPSHOT_DEADLINE;
+            let Some(listed) =
+                wl_paste(&["--list-types"], TEXT_CAP, Instant::now() + READ_DEADLINE)?
+            else {
+                return Ok(Snapshot::Empty);
+            };
+            let listed = String::from_utf8_lossy(&listed);
+            let offered: Vec<(usize, String)> = listed
+                .lines()
+                .map(str::trim)
+                .filter(|mime| !mime.is_empty())
+                .enumerate()
+                .map(|(index, mime)| (index, mime.to_owned()))
+                .collect();
+            if offered.is_empty() {
+                return Ok(Snapshot::Empty);
+            }
+            let (formats, skipped) =
+                collect_formats(offered, CAP, overall, |_, mime, budget, deadline| {
+                    wl_paste(&["--no-newline", "--type", mime], budget, deadline)?.ok_or_else(
+                        || failed(format!("wl-paste could not read the clipboard's {mime}")),
+                    )
+                })?;
+            Ok(Snapshot::Wayland { formats, skipped })
+        }
+
+        pub(super) fn holds(mime: &str, bytes: &[u8]) -> Result<bool> {
+            let deadline = Instant::now() + READ_DEADLINE;
+            let Some(listed) = wl_paste(&["--list-types"], TEXT_CAP, deadline)? else {
+                return Ok(false);
+            };
+            let listed = String::from_utf8_lossy(&listed);
+            if !listed.lines().map(str::trim).any(|offered| offered == mime) {
+                return Ok(false);
+            }
+            let data = wl_paste(&["--no-newline", "--type", mime], TEXT_CAP, deadline)?
+                .ok_or_else(|| failed(format!("wl-paste could not read the clipboard's {mime}")))?;
+            Ok(data == bytes)
+        }
+
+        pub(super) fn serve(formats: Vec<(String, Vec<u8>)>) -> Result<()> {
+            if formats.is_empty() {
+                return wl_copy(&["--clear"], &[], Instant::now() + READ_DEADLINE);
+            }
+            let best = formats
+                .iter()
+                .enumerate()
+                .min_by_key(|(index, (mime, _))| (preferred(mime).unwrap_or(usize::MAX), *index))
+                .map(|(index, _)| index)
+                .unwrap_or(0);
+            let (mime, data) = &formats[best];
+            wl_copy(&["--type", mime], data, Instant::now() + SERVE_DEADLINE)?;
+            if formats.len() > 1 {
+                let mut lost: Vec<String> = formats
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| *index != best)
+                    .map(|(_, (mime, _))| mime.clone())
+                    .collect();
+                lost.sort();
+                return Err(failed(format!(
+                    "wl-copy can put back only one format, so {} did not return",
+                    names(&lost)
+                )));
+            }
+            Ok(())
+        }
     }
 
     mod ext {
@@ -879,6 +1165,7 @@ mod x11 {
             DELETE,
             INCR,
             MEND_CLIPBOARD,
+            UTF8_STRING,
         }
     }
 
@@ -917,21 +1204,18 @@ mod x11 {
         Ok(window)
     }
 
-    pub(super) fn holds(target: &str, bytes: &[u8]) -> bool {
-        let read = || -> Result<bool> {
-            let deadline = Instant::now() + READ_DEADLINE;
-            let (connection, screen, atoms) = connect()?;
-            let target = connection
-                .intern_atom(false, target.as_bytes())?
-                .reply()?
-                .atom;
-            let window = window(&connection, screen)?;
-            let format = convert(&connection, &atoms, window, target, bytes.len(), deadline);
-            let _ = connection.destroy_window(window);
-            let _ = connection.flush();
-            Ok(format?.is_some_and(|format| format.data == bytes))
-        };
-        read().unwrap_or(false)
+    pub(super) fn holds(target: &str, bytes: &[u8]) -> Result<bool> {
+        let deadline = Instant::now() + READ_DEADLINE;
+        let (connection, screen, atoms) = connect()?;
+        let target = connection
+            .intern_atom(false, target.as_bytes())?
+            .reply()?
+            .atom;
+        let window = window(&connection, screen)?;
+        let format = convert(&connection, &atoms, window, target, bytes.len(), deadline);
+        let _ = connection.destroy_window(window);
+        let _ = connection.flush();
+        Ok(format?.is_some_and(|format| format.data == bytes))
     }
 
     fn next_event(connection: &RustConnection, deadline: Instant) -> Result<Event> {
@@ -947,7 +1231,7 @@ mod x11 {
     }
 
     pub(super) fn snapshot() -> Result<Snapshot> {
-        let deadline = Instant::now() + READ_DEADLINE;
+        let overall = Instant::now() + SNAPSHOT_DEADLINE;
         let (connection, screen, atoms) = connect()?;
         let owner = connection
             .get_selection_owner(atoms.CLIPBOARD)?
@@ -958,11 +1242,15 @@ mod x11 {
         }
         let mut requestor = window(&connection, screen)?;
         let result = (|| {
-            let Some(targets) =
-                convert(&connection, &atoms, requestor, atoms.TARGETS, CAP, deadline)?
-            else {
-                return Err(failed("the clipboard owner offers no readable targets"));
-            };
+            let targets = convert(
+                &connection,
+                &atoms,
+                requestor,
+                atoms.TARGETS,
+                CAP,
+                (Instant::now() + READ_DEADLINE).min(overall),
+            )?
+            .ok_or_else(|| failed("the clipboard owner offers no readable targets"))?;
             let skipped = [
                 atoms.TARGETS,
                 atoms.MULTIPLE,
@@ -988,8 +1276,8 @@ mod x11 {
                 wanted.push((*target, String::from_utf8_lossy(&name).into_owned()));
             }
             let mut stale = false;
-            let formats: Vec<X11Format> =
-                collect_formats(wanted, CAP, deadline, |target, name, budget| {
+            let (formats, unread) =
+                collect_formats(wanted, CAP, overall, |target, name, budget, deadline| {
                     if stale {
                         let _ = connection.destroy_window(requestor);
                         requestor = window(&connection, screen)?;
@@ -1003,10 +1291,7 @@ mod x11 {
                         });
                     stale = read.is_err();
                     read
-                })?
-                .into_iter()
-                .map(|(_, format)| format)
-                .collect();
+                })?;
             if connection
                 .get_selection_owner(atoms.CLIPBOARD)?
                 .reply()?
@@ -1015,10 +1300,12 @@ mod x11 {
             {
                 return Err(failed("the clipboard changed while it was being read"));
             }
-            Ok(if formats.is_empty() {
-                Snapshot::Empty
-            } else {
-                Snapshot::X11(formats)
+            if formats.is_empty() {
+                return Err(failed("the clipboard owner offers no format Mend can read"));
+            }
+            Ok(Snapshot::X11 {
+                formats,
+                skipped: unread,
             })
         })();
         let _ = connection.destroy_window(requestor);
@@ -1027,7 +1314,7 @@ mod x11 {
     }
 
     pub(super) fn text() -> Result<Option<String>> {
-        let deadline = Instant::now() + READ_DEADLINE;
+        let overall = Instant::now() + SNAPSHOT_DEADLINE;
         let (connection, screen, atoms) = connect()?;
         if connection
             .get_selection_owner(atoms.CLIPBOARD)?
@@ -1040,6 +1327,10 @@ mod x11 {
         let window = window(&connection, screen)?;
         let result = (|| {
             for target in TEXT_TARGETS {
+                let deadline = (Instant::now() + READ_DEADLINE).min(overall);
+                if Instant::now() >= deadline {
+                    return Ok(None);
+                }
                 let target = connection
                     .intern_atom(false, target.as_bytes())?
                     .reply()?
@@ -1208,6 +1499,16 @@ mod x11 {
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn text_format(text: &str) -> Result<X11Format> {
+        let (_, _, atoms) = connect()?;
+        Ok(X11Format {
+            target: atoms.UTF8_STRING,
+            type_: atoms.UTF8_STRING,
+            format: 8,
+            data: text.as_bytes().to_vec(),
+        })
     }
 
     pub(super) fn serve(formats: Vec<X11Format>) -> Result<()> {
@@ -1421,7 +1722,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_format_is_skipped_and_the_rest_keep_the_offer_order() {
-        let formats = collect_formats(
+        let (formats, skipped) = collect_formats(
             offered(&[
                 "image/jxl",
                 "text/plain;charset=utf-8",
@@ -1430,7 +1731,7 @@ mod tests {
             ]),
             CAP,
             deadline(),
-            |_, mime, _| match mime {
+            |_, mime, _, _| match mime {
                 "image/jxl" | "image/heic" => Err(failed("timed out")),
                 _ => Ok(mime.as_bytes().to_vec()),
             },
@@ -1440,6 +1741,7 @@ mod tests {
             kept(formats),
             names_of(&["text/plain;charset=utf-8", "image/png"])
         );
+        assert_eq!(skipped, names_of(&["image/jxl", "image/heic"]));
     }
 
     #[test]
@@ -1448,7 +1750,7 @@ mod tests {
             offered(&["image/jxl", "image/heic"]),
             CAP,
             deadline(),
-            |_, _, _| Err::<Vec<u8>, _>(failed("timed out")),
+            |_, _, _, _| Err::<Vec<u8>, _>(failed("timed out")),
         )
         .unwrap_err();
         let message = error.to_string();
@@ -1459,14 +1761,15 @@ mod tests {
 
     #[test]
     fn an_offer_with_no_formats_is_empty() {
-        let formats = collect_formats(
+        let (formats, skipped) = collect_formats(
             Vec::new(),
             CAP,
             deadline(),
-            |_: usize, _, _| -> Result<Vec<u8>> { panic!("an empty offer reads nothing") },
+            |_: usize, _, _, _| -> Result<Vec<u8>> { panic!("an empty offer reads nothing") },
         )
         .unwrap();
         assert!(formats.is_empty());
+        assert!(skipped.is_empty());
     }
 
     #[test]
@@ -1476,7 +1779,7 @@ mod tests {
             offered(&["text/plain", "image/png"]),
             CAP,
             Instant::now(),
-            |_, mime, _| {
+            |_, mime, _, _| {
                 read.push(mime.to_owned());
                 Ok(Vec::new())
             },
@@ -1489,7 +1792,7 @@ mod tests {
     #[test]
     fn text_and_png_are_read_first_and_offered_back_in_offer_order() {
         let mut read = Vec::new();
-        let formats = collect_formats(
+        let (formats, skipped) = collect_formats(
             offered(&[
                 "image/jxl",
                 "text/html",
@@ -1500,12 +1803,13 @@ mod tests {
             ]),
             CAP,
             deadline(),
-            |_, mime, _| {
+            |_, mime, _, _| {
                 read.push(mime.to_owned());
                 Ok(Vec::new())
             },
         )
         .unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(
             read,
             names_of(&[
@@ -1532,11 +1836,11 @@ mod tests {
 
     #[test]
     fn a_format_over_the_remaining_cap_is_skipped_and_an_empty_one_is_kept() {
-        let formats = collect_formats(
+        let (formats, skipped) = collect_formats(
             offered(&["text/plain", "image/png", "image/heic"]),
             8,
             deadline(),
-            |_, mime, budget| {
+            |_, mime, budget, _| {
                 Ok::<_, Error>(match mime {
                     "text/plain" => b"1234".to_vec(),
                     "image/png" => vec![0; budget + 1],
@@ -1546,5 +1850,182 @@ mod tests {
         )
         .unwrap();
         assert_eq!(kept(formats), names_of(&["text/plain", "image/heic"]));
+        assert_eq!(skipped, names_of(&["image/png"]));
+    }
+
+    #[test]
+    fn each_format_gets_a_fresh_read_deadline() {
+        let overall = Instant::now() + SNAPSHOT_DEADLINE;
+        let mut deadlines = Vec::new();
+        let (formats, skipped) = collect_formats(
+            offered(&["a", "b", "c", "d"]),
+            CAP,
+            overall,
+            |_, _, _, deadline| {
+                deadlines.push(deadline);
+                thread::sleep(Duration::from_millis(2));
+                Ok(Vec::new())
+            },
+        )
+        .unwrap();
+        assert_eq!(formats.len(), 4);
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert!(
+            deadlines.windows(2).all(|pair| pair[0] < pair[1]),
+            "every read shares one deadline: {deadlines:?}"
+        );
+        assert!(deadlines.iter().all(|deadline| *deadline <= overall));
+    }
+
+    #[test]
+    fn the_snapshot_stops_at_the_overall_cap() {
+        let overall = Instant::now() + Duration::from_millis(40);
+        let mut reads = 0;
+        let (formats, unread) =
+            collect_formats(offered(&["a", "b", "c"]), CAP, overall, |_, _, _, _| {
+                reads += 1;
+                thread::sleep(Duration::from_millis(25));
+                Ok(Vec::<u8>::new())
+            })
+            .unwrap();
+        assert_eq!(formats.len() + unread.len(), 3);
+        assert_eq!(reads, formats.len());
+        assert!(formats.len() <= 2, "{formats:?}");
+        assert!(!unread.is_empty(), "the overall cap did not stop the reads");
+    }
+
+    #[test]
+    fn a_complete_snapshot_is_restored_whole() {
+        assert_eq!(
+            restore_plan(
+                vec![("text/plain".to_owned(), 1), ("image/png".to_owned(), 2)],
+                Vec::new()
+            ),
+            Restore::Whole(vec![
+                ("text/plain".to_owned(), 1),
+                ("image/png".to_owned(), 2)
+            ])
+        );
+        assert_eq!(
+            restore_plan::<u8>(Vec::new(), Vec::new()),
+            Restore::Whole(Vec::new())
+        );
+    }
+
+    #[test]
+    fn a_partial_snapshot_puts_the_text_back_and_says_what_was_lost() {
+        let plan = restore_plan(
+            vec![("text/plain".to_owned(), 1u8), ("image/png".to_owned(), 2)],
+            vec!["image/heic".to_owned()],
+        );
+        match plan {
+            Restore::Partial(formats, why) => {
+                assert_eq!(formats, vec![("text/plain".to_owned(), 1)]);
+                assert!(why.contains("image/heic"), "{why}");
+                assert!(why.contains("image/png"), "{why}");
+            }
+            other => panic!("a partial snapshot with text must keep the text: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_partial_snapshot_with_no_text_puts_the_readable_formats_back() {
+        let plan = restore_plan(
+            vec![("image/png".to_owned(), 1u8), ("image/bmp".to_owned(), 2)],
+            vec!["image/heic".to_owned()],
+        );
+        match plan {
+            Restore::Partial(formats, why) => {
+                assert_eq!(
+                    formats,
+                    vec![("image/png".to_owned(), 1), ("image/bmp".to_owned(), 2)],
+                    "the formats that were read must not be thrown away"
+                );
+                assert!(why.contains("image/heic"), "{why}");
+            }
+            other => panic!("a readable image must still go back: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_partial_restore_serves_the_text_and_reports_the_rest() {
+        let mut served = Vec::new();
+        let result = restore_formats(
+            vec![("text/plain".to_owned(), 1u8), ("image/png".to_owned(), 2)],
+            vec!["image/heic".to_owned()],
+            |formats| {
+                served = formats;
+                Ok(())
+            },
+        );
+        assert_eq!(served, vec![("text/plain".to_owned(), 1)]);
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("partly restored"), "{error}");
+    }
+
+    #[test]
+    fn a_partial_restore_with_no_text_still_takes_the_clipboard_back() {
+        let mut served = Vec::new();
+        let result = restore_formats(
+            vec![("image/png".to_owned(), 1u8)],
+            vec!["image/heic".to_owned()],
+            |formats| {
+                served = formats;
+                Ok(())
+            },
+        );
+        assert_eq!(
+            served,
+            vec![("image/png".to_owned(), 1)],
+            "Mend's own text must not be left on the clipboard"
+        );
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("partly restored"), "{error}");
+    }
+
+    fn ready_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[test]
+    fn a_failed_snapshot_keeps_the_clipboard() {
+        let _guard = ready_lock();
+        READY.record(&Err::<Snapshot, Error>(failed("timed out")));
+        let cleared = Selection::X11.clear().unwrap_err();
+        let emptied = Selection::Wayland.ensure_restorable().unwrap_err();
+        assert!(!Selection::X11.restorable());
+        READY.reset();
+        for error in [cleared, emptied] {
+            let message = error.to_string();
+            assert!(message.contains("did not clear"), "{message}");
+            assert!(
+                matches!(error, Error::Failed(_)),
+                "a clipboard that could not be read is not an unsupported desktop"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_snapshot_is_forgotten_at_the_next_capture() {
+        let _guard = ready_lock();
+        READY.record(&Err::<Snapshot, Error>(failed(
+            "the clipboard changed while it was being read",
+        )));
+        assert!(
+            Selection::Wayland.ensure_restorable().is_err(),
+            "the failure blocks the clear in this capture"
+        );
+
+        begin_capture();
+
+        assert!(!READY.settled(), "a new capture starts from a clean slate");
+        READY.record(&Ok::<Snapshot, Error>(Snapshot::Empty));
+        assert!(
+            Selection::Wayland.ensure_restorable().is_ok(),
+            "the next capture may clear the clipboard again"
+        );
+        READY.reset();
     }
 }

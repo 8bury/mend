@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Plan {
     pub(crate) shifted: bool,
@@ -59,7 +61,25 @@ const TERMINALS: &[&str] = &[
     "mintty",
 ];
 
+thread_local! {
+    static CARRIED: Cell<Option<Plan>> = const { Cell::new(None) };
+}
+
 pub(crate) fn plan(app: Option<&str>) -> Plan {
+    CARRIED.with(|carried| {
+        carried.get().unwrap_or_else(|| {
+            let plan = classify(app);
+            carried.set(Some(plan));
+            plan
+        })
+    })
+}
+
+pub(crate) fn forget() {
+    CARRIED.with(|carried| carried.set(None));
+}
+
+fn classify(app: Option<&str>) -> Plan {
     match app.map(name) {
         Some(name) if TERMINALS.contains(&name.as_str()) => TERMINAL,
         _ => PLAIN,
@@ -106,8 +126,7 @@ mod tests {
             "ptyxis",
             "org.gnome.ptyxis",
         ] {
-            assert_eq!(plan(Some(app)), TERMINAL, "{app}");
-            assert_eq!(plan(Some(app)), TERMINAL, "{app}");
+            assert_eq!(classify(Some(app)), TERMINAL, "{app}");
         }
     }
 
@@ -127,15 +146,15 @@ mod tests {
             "dev.warp.Warp-Stable",
             "net.kovidgoyal.kitty",
         ] {
-            assert_eq!(plan(Some(app)), TERMINAL, "{app}");
+            assert_eq!(classify(Some(app)), TERMINAL, "{app}");
         }
     }
 
     #[test]
     fn a_desktop_file_and_stray_spacing_still_name_a_terminal() {
-        assert_eq!(plan(Some("org.gnome.Terminal.desktop")), TERMINAL);
-        assert_eq!(plan(Some(" kitty ")), TERMINAL);
-        assert_eq!(plan(Some("KITTY")), TERMINAL);
+        assert_eq!(classify(Some("org.gnome.Terminal.desktop")), TERMINAL);
+        assert_eq!(classify(Some(" kitty ")), TERMINAL);
+        assert_eq!(classify(Some("KITTY")), TERMINAL);
     }
 
     #[test]
@@ -150,14 +169,33 @@ mod tests {
             "spotify",
             "strawberry",
         ] {
-            assert_eq!(plan(Some(app)), PLAIN, "{app}");
-            assert_eq!(plan(Some(app)), PLAIN, "{app}");
+            assert_eq!(classify(Some(app)), PLAIN, "{app}");
         }
     }
 
     #[test]
     fn an_unknown_focused_application_keeps_the_plain_chords() {
-        assert_eq!(plan(None), PLAIN);
-        assert_eq!(plan(Some("")), PLAIN);
+        assert_eq!(classify(None), PLAIN);
+        assert_eq!(classify(Some("")), PLAIN);
+    }
+
+    #[test]
+    fn the_decision_made_while_the_app_was_focused_is_reused_for_the_paste() {
+        forget();
+        assert_eq!(plan(Some("kitty")), TERMINAL);
+        assert_eq!(
+            plan(Some("code")),
+            TERMINAL,
+            "the application that has focus once the popup hid is not asked again"
+        );
+    }
+
+    #[test]
+    fn a_new_selection_asks_the_focused_application_again() {
+        forget();
+        assert_eq!(plan(Some("code")), PLAIN);
+        forget();
+        assert_eq!(plan(Some("kitty")), TERMINAL);
+        forget();
     }
 }

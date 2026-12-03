@@ -1,21 +1,30 @@
 expr verbs [search, searches, searched, searching, look, looks, looked, looking]
-expr dets [a, an, the, my, our, your, new]
-expr nouns [job, jobs, work, house, apartment, place, places, flat, new]
+expr dets [a, an, the, my, our, your, new, this, that]
+expr nouns [job, jobs, work, position, positions, internship, internships, role, roles]
+expr particles [up, out, for]
 
-expr main <(@verbs @dets @nouns), ( )>
+expr main [<(@verbs @dets @nouns[., ?, ,]), ( )>, <(@verbs @dets @nouns !@particles), ( )>, <(@verbs @dets ADJ @nouns[., ?, ,]), ( )>, <(@verbs @dets ADJ @nouns !@particles), ( )>]
 
 let message "English looks `for` something: `I am looking for a job`."
-let description "Adds the missing `for` after `look` or `search` when the thing you want follows."
+let description "Adds the missing `for` after `look` or `search` when a job, role or position follows, and leaves phrasal verbs like `look up` alone."
 let kind "Usage"
 let becomes " for "
 
 test "I am searching a job in backend." "I am searching for a job in backend."
-test "She is looking a new apartment." "She is looking for a new apartment."
-test "We looked the place yesterday." "We looked for the place yesterday."
+test "She is looking a position." "She is looking for a position."
+test "We looked a role on every board." "We looked for a role on every board."
 test "He searches a job on every board." "He searches for a job on every board."
-test "They were looking the house all week." "They were looking for the house all week."
+test "They were looking the internship all week." "They were looking for the internship all week."
+test "I am looking a job with a better salary." "I am looking for a job with a better salary."
+test "Are you looking a job?" "Are you looking for a job?"
+test "She is looking a new position." "She is looking for a new position."
 
 allows "I am looking for a job in backend."
+allows "Police searched a house in Manchester."
+allows "We searched a flat for the missing keys."
+allows "He looked the flat up online."
+allows "We looked the job up online."
+allows "She is looking the role up on the site."
 allows "We searched the logs for errors."
 allows "She is looking at the pull request."
 allows "Search the index for the term."

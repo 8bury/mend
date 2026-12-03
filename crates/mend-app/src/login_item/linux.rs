@@ -15,8 +15,8 @@ pub fn enabled() -> Result<bool, String> {
 
 pub fn set(on: bool) -> Result<(), String> {
     let directory = autostart_dir().ok_or_else(config_dir_unavailable)?;
-    let executable =
-        std::env::current_exe().map_err(|error| format!("could not locate the Mend executable: {error}"))?;
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("could not locate the Mend executable: {error}"))?;
     set_in(&directory, on, &executable)
 }
 
@@ -47,12 +47,16 @@ fn set_in(directory: &Path, on: bool, executable: &Path) -> Result<(), String> {
     if let Some(entry) = &existing
         && !ours(entry)
     {
-        return Err(format!("{} is not Mend's; edit or remove it yourself", path.display()));
+        return Err(format!(
+            "{} is not Mend's; edit or remove it yourself",
+            path.display()
+        ));
     }
     if on {
         write_atomically(&path, &entry(executable))
     } else if existing.is_some() {
-        fs::remove_file(&path).map_err(|error| format!("could not remove {}: {error}", path.display()))
+        fs::remove_file(&path)
+            .map_err(|error| format!("could not remove {}: {error}", path.display()))
     } else {
         Ok(())
     }
@@ -73,12 +77,16 @@ fn read(path: &Path) -> Result<Option<String>, String> {
 }
 
 fn ours(entry: &str) -> bool {
-    entry.lines().map(str::trim).any(|line| line == MANAGED_MARK)
+    entry
+        .lines()
+        .map(str::trim)
+        .any(|line| line == MANAGED_MARK)
 }
 
 fn starts(entry: &str) -> bool {
     !entry.lines().map(str::trim).any(|line| {
-        line.eq_ignore_ascii_case("Hidden=true") || line.eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
+        line.eq_ignore_ascii_case("Hidden=true")
+            || line.eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
     })
 }
 
@@ -107,13 +115,16 @@ fn exec_argument(value: &str) -> String {
 }
 
 fn write_atomically(path: &Path, contents: &str) -> Result<(), String> {
-    let directory =
-        path.parent().ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    let directory = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
     fs::create_dir_all(directory)
         .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
     let staged = directory.join(format!(".{APP_ID}.desktop.{}.next", std::process::id()));
-    let written = fs::File::create(&staged)
-        .and_then(|mut file| file.write_all(contents.as_bytes()).and_then(|()| file.sync_all()));
+    let written = fs::File::create(&staged).and_then(|mut file| {
+        file.write_all(contents.as_bytes())
+            .and_then(|()| file.sync_all())
+    });
     if let Err(error) = written {
         let _ = fs::remove_file(&staged);
         return Err(format!("could not write {}: {error}", staged.display()));
@@ -134,7 +145,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
-        let dir = std::env::temp_dir().join(format!("mend-autostart-{name}-{}-{unique}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "mend-autostart-{name}-{}-{unique}",
+            std::process::id()
+        ));
         fs::create_dir_all(&dir).expect("creates the temp directory");
         dir
     }
@@ -142,7 +156,13 @@ mod tests {
     fn listing(directory: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(directory)
             .expect("reads the directory")
-            .map(|entry| entry.expect("reads an entry").file_name().to_string_lossy().into_owned())
+            .map(|entry| {
+                entry
+                    .expect("reads an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .collect();
         names.sort();
         names
@@ -156,7 +176,10 @@ mod tests {
         set_in(&dir, true, executable).expect("writes the entry");
         let entry = fs::read_to_string(dir.join("app.mend.desktop")).expect("reads the entry");
         assert!(entry.starts_with("[Desktop Entry]\n"));
-        assert!(entry.contains("\nExec=\"/home/a b/100%%/mend\"\n"), "{entry}");
+        assert!(
+            entry.contains("\nExec=\"/home/a b/100%%/mend\"\n"),
+            "{entry}"
+        );
         assert!(entry.contains("\nX-Mend-Managed=true\n"), "{entry}");
         assert_eq!(listing(&dir), vec!["app.mend.desktop".to_string()]);
         assert!(enabled_in(&dir).expect("reads the entry"));
@@ -169,8 +192,11 @@ mod tests {
     fn reads_the_entry_the_desktop_would_start() {
         let dir = temp_dir("read");
         assert!(!enabled_in(&dir).expect("reads an absent entry"));
-        fs::write(dir.join("app.mend.desktop"), format!("[Desktop Entry]\nExec=\"x\"\n{MANAGED_MARK}\n"))
-            .expect("writes a managed entry");
+        fs::write(
+            dir.join("app.mend.desktop"),
+            format!("[Desktop Entry]\nExec=\"x\"\n{MANAGED_MARK}\n"),
+        )
+        .expect("writes a managed entry");
         assert!(enabled_in(&dir).expect("reads the entry"));
         fs::write(
             dir.join("app.mend.desktop"),
@@ -180,7 +206,9 @@ mod tests {
         assert!(!enabled_in(&dir).expect("reads the entry"));
         fs::write(
             dir.join("app.mend.desktop"),
-            format!("[Desktop Entry]\nExec=\"x\"\nX-GNOME-Autostart-enabled=false\n{MANAGED_MARK}\n"),
+            format!(
+                "[Desktop Entry]\nExec=\"x\"\nX-GNOME-Autostart-enabled=false\n{MANAGED_MARK}\n"
+            ),
         )
         .expect("writes a disabled entry");
         assert!(!enabled_in(&dir).expect("reads the entry"));
@@ -197,7 +225,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).expect("reads the entry"), theirs);
         assert!(set_in(&dir, false, Path::new("/opt/mend")).is_err());
         assert_eq!(fs::read_to_string(&path).expect("reads the entry"), theirs);
-        assert!(enabled_in(&dir).expect("reads the entry"), "someone else's entry still starts Mend");
+        assert!(
+            enabled_in(&dir).expect("reads the entry"),
+            "someone else's entry still starts Mend"
+        );
         fs::remove_dir_all(&dir).expect("cleans up the temp directory");
     }
 
@@ -227,7 +258,10 @@ mod tests {
     #[test]
     fn exec_arguments_are_quoted_for_the_desktop_entry() {
         assert_eq!(exec_argument("/opt/mend"), "\"/opt/mend\"");
-        assert_eq!(exec_argument("/a b/$me/`x`/\"y\"/100%"), "\"/a b/\\$me/\\`x\\`/\\\"y\\\"/100%%\"");
+        assert_eq!(
+            exec_argument("/a b/$me/`x`/\"y\"/100%"),
+            "\"/a b/\\$me/\\`x\\`/\\\"y\\\"/100%%\""
+        );
         assert_eq!(exec_argument("/a\\b"), "\"/a\\\\b\"");
     }
 }

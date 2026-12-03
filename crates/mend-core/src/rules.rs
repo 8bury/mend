@@ -10,8 +10,8 @@ mod br_in_at_place;
 mod br_in_my_laptop;
 mod br_plural_seems;
 mod br_so_much_people;
-mod br_third_person_s;
 mod br_thinking_in;
+mod br_third_person_s;
 mod br_waiting_you;
 mod br_was_since;
 mod go_to_home;
@@ -20,12 +20,21 @@ mod phrase;
 mod yesterday_i_go;
 
 const WEIR_RULES: &[(&str, &str)] = &[
-    ("BrAtTheFirstMonths", include_str!("../rules/BrAtTheFirstMonths.weir")),
-    ("BrDiscussAbout", include_str!("../rules/BrDiscussAbout.weir")),
+    (
+        "BrAtTheFirstMonths",
+        include_str!("../rules/BrAtTheFirstMonths.weir"),
+    ),
+    (
+        "BrDiscussAbout",
+        include_str!("../rules/BrDiscussAbout.weir"),
+    ),
     ("BrExplainMe", include_str!("../rules/BrExplainMe.weir")),
     ("BrGoInEvent", include_str!("../rules/BrGoInEvent.weir")),
     ("BrHaveADoubt", include_str!("../rules/BrHaveADoubt.weir")),
-    ("BrInTheWeekend", include_str!("../rules/BrInTheWeekend.weir")),
+    (
+        "BrInTheWeekend",
+        include_str!("../rules/BrInTheWeekend.weir"),
+    ),
     ("BrMarriedWith", include_str!("../rules/BrMarriedWith.weir")),
     ("BrSearchAJob", include_str!("../rules/BrSearchAJob.weir")),
     ("BrUtil", include_str!("../rules/BrUtil.weir")),
@@ -54,11 +63,23 @@ pub fn pack() -> LintGroup {
     enable(&mut group, "BrHaveYears", have_years::HaveYears);
     enable(&mut group, "BrYesterdayIGo", yesterday_i_go::YesterdayIGo);
     enable(&mut group, "BrGoToHome", go_to_home::GoToHome);
-    enable(&mut group, "BrThirdPersonS", br_third_person_s::ThirdPersonS);
+    enable(
+        &mut group,
+        "BrThirdPersonS",
+        br_third_person_s::ThirdPersonS,
+    );
     enable(&mut group, "BrDoesntVerbs", br_doesnt_verbs::DoesntVerbs);
     enable(&mut group, "BrPluralSeems", br_plural_seems::PluralSeems);
-    enable(&mut group, "BrDroppedSubject", br_dropped_subject::DroppedSubject);
-    enable(&mut group, "BrSoMuchPeople", br_so_much_people::SoMuchPeople);
+    enable(
+        &mut group,
+        "BrDroppedSubject",
+        br_dropped_subject::DroppedSubject,
+    );
+    enable(
+        &mut group,
+        "BrSoMuchPeople",
+        br_so_much_people::SoMuchPeople,
+    );
     enable(&mut group, "BrFocusIn", br_focus_in::FocusIn);
     enable(&mut group, "BrInMyLaptop", br_in_my_laptop::InMyLaptop);
     enable(&mut group, "BrWasSince", br_was_since::WasSince);
@@ -119,8 +140,39 @@ mod tests {
         let group = pack();
         let mut names: Vec<&str> = group.iter_keys().collect();
         names.sort();
-        assert_eq!(names.len(), 33, "{names:#?}");
-        assert!(names.iter().all(|name| name.starts_with("Br")), "{names:#?}");
+        assert!(
+            names.iter().all(|name| name.starts_with("Br")),
+            "{names:#?}"
+        );
+        for (name, _) in WEIR_RULES {
+            assert!(names.contains(name), "{name} is missing from the pack");
+        }
+    }
+
+    #[test]
+    fn every_weir_file_is_loaded() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/rules");
+        let mut on_disk: Vec<String> = std::fs::read_dir(dir)
+            .expect("the rules directory is readable")
+            .map(|entry| entry.expect("a readable entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "weir"))
+            .map(|path| {
+                path.file_stem()
+                    .expect("a rule file has a stem")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        on_disk.sort();
+        let mut loaded: Vec<String> = WEIR_RULES
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect();
+        loaded.sort();
+        assert_eq!(
+            on_disk, loaded,
+            "every file in rules/ must be in WEIR_RULES"
+        );
     }
 
     fn first_fix(text: &str) -> (String, Vec<String>) {
@@ -131,6 +183,88 @@ mod tests {
             .unwrap_or_else(|| panic!("no issue in {text:?}"));
         assert!(issue.kind.name() != "Style", "{issues:#?}");
         (issue.original.clone(), issue.replacements.clone())
+    }
+
+    fn fixed(text: &str) -> String {
+        Checker::new().fix(text, Format::Plain, FixMode::Safe).text
+    }
+
+    fn left_alone(text: &str) {
+        let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
+        assert_eq!(fixed.text, text, "{:#?}", fixed.applied);
+    }
+
+    #[test]
+    fn keeps_at_when_a_verb_governs_the_phrase() {
+        left_alone("I'm looking at the last 6 months of data.");
+        left_alone("Let's look at the first 3 months of the report.");
+        left_alone("We looked at the first days of footage.");
+        left_alone("She stared at the last weeks of the term.");
+        assert_eq!(
+            fixed("We lost our way at the first month."),
+            "We lost our way in the first month."
+        );
+    }
+
+    #[test]
+    fn keeps_for_out_of_a_searched_place() {
+        left_alone("Police searched a house in Manchester.");
+        left_alone("We searched a flat for the missing keys.");
+        left_alone("He looked the flat up online.");
+        assert_eq!(
+            fixed("She is looking a new position."),
+            "She is looking for a new position."
+        );
+    }
+
+    #[test]
+    fn keeps_in_out_of_a_weekend_compound() {
+        left_alone("Revenue drops in the weekend hours.");
+        left_alone("In the weekend edition of the paper, they covered it.");
+        left_alone("There was a crash in the weekend traffic.");
+        assert_eq!(
+            fixed("I will rest in the weekend."),
+            "I will rest on the weekend."
+        );
+    }
+
+    #[test]
+    fn keeps_goes_in_for_belongs_in() {
+        left_alone("This sprite goes in the game.");
+        left_alone("The screenshot goes in the show notes.");
+        assert_eq!(
+            fixed("i go in an event, collect some and then choose the best ones"),
+            "i go to an event, collect some and then choose the best ones"
+        );
+    }
+
+    #[test]
+    fn flags_married_with_a_pronoun() {
+        assert_eq!(
+            fixed("I am married with her for 5 years."),
+            "I am married to her for 5 years."
+        );
+        assert_eq!(
+            fixed("She got married with him last year."),
+            "She got married to him last year."
+        );
+        left_alone("She is married with her family in Brazil.");
+    }
+
+    #[test]
+    fn flags_explain_me_with_a_wider_object() {
+        assert_eq!(
+            fixed("She explained me everything about the deploy."),
+            "She explained to me everything about the deploy."
+        );
+        assert_eq!(fixed("Can you explain me?"), "Can you explain to me?");
+    }
+
+    #[test]
+    fn keeps_a_code_name_out_of_the_util_rule() {
+        left_alone("The module is Util.");
+        left_alone("This is util code.");
+        assert_eq!(fixed("Is this API util?"), "Is this API useful?");
     }
 
     #[test]
@@ -193,7 +327,10 @@ mod tests {
     fn fixes_a_third_person_verb_in_a_whole_sentence() {
         let text = "which is kinda sad bc this show how unequal it is";
         let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
-        assert_eq!(fixed.text, "which is kinda sad bc this shows how unequal it is");
+        assert_eq!(
+            fixed.text,
+            "which is kinda sad bc this shows how unequal it is"
+        );
         assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 
@@ -215,7 +352,10 @@ mod tests {
     fn fixes_a_clause_that_dropped_its_subject() {
         let text = "or just finish the passes in 1 month lol is not that hard tbh";
         let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
-        assert_eq!(fixed.text, "or just finish the passes in 1 month lol it's not that hard tbh");
+        assert_eq!(
+            fixed.text,
+            "or just finish the passes in 1 month lol it's not that hard tbh"
+        );
         assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 
@@ -223,7 +363,10 @@ mod tests {
     fn fixes_much_before_a_plural_noun() {
         let text = "there's so much people that could help build it";
         let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
-        assert_eq!(fixed.text, "there's so many people that could help build it");
+        assert_eq!(
+            fixed.text,
+            "there's so many people that could help build it"
+        );
         assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 
@@ -239,7 +382,10 @@ mod tests {
     fn fixes_going_in_an_event() {
         let text = "i go in an event, collect some and then choose the best ones";
         let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
-        assert_eq!(fixed.text, "i go to an event, collect some and then choose the best ones");
+        assert_eq!(
+            fixed.text,
+            "i go to an event, collect some and then choose the best ones"
+        );
         assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 
@@ -266,7 +412,10 @@ mod tests {
     fn fixes_was_with_since() {
         let text = "I was a claude code user since the end of 2025.";
         let fixed = Checker::new().fix(text, Format::Plain, FixMode::Safe);
-        assert_eq!(fixed.text, "I've been a claude code user since the end of 2025.");
+        assert_eq!(
+            fixed.text,
+            "I've been a claude code user since the end of 2025."
+        );
         assert_eq!(fixed.applied.len(), 1, "{:#?}", fixed.applied);
     }
 

@@ -6,13 +6,24 @@ pub struct HeDont;
 const SUBJECTS: &[&str] = &["he", "she", "it"];
 const NEGATIONS: &[&str] = &["dont", "don't"];
 const BLOCKERS: &[&str] = &[
-    "do", "does", "did", "can", "could", "will", "would", "should", "shall", "may", "might", "must",
-    "to", "let", "lets", "letting", "make", "makes", "made", "making", "help", "helps", "helped",
-    "helping", "see", "sees", "saw", "watch", "watches", "watched", "hear", "hears", "heard",
+    "do", "does", "did", "can", "could", "will", "would", "should", "shall", "may", "might",
+    "must", "to", "let", "lets", "letting", "make", "makes", "made", "making", "help", "helps",
+    "helped", "helping", "see", "sees", "saw", "watch", "watches", "watched", "hear", "hears",
+    "heard",
 ];
 
 fn text(token: &Token, source: &[char]) -> String {
-    token.get_str(source).to_lowercase()
+    token
+        .get_str(source)
+        .to_lowercase()
+        .replace('\u{2019}', "'")
+}
+
+fn in_cases_of(template: &[char], value: &str) -> String {
+    match Suggestion::replace_with_match_case_str(value, template) {
+        Suggestion::ReplaceWith(chars) => chars.into_iter().collect(),
+        _ => value.to_owned(),
+    }
 }
 
 fn previous_word(tokens: &[Token], index: usize) -> Option<usize> {
@@ -61,11 +72,12 @@ impl Linter for HeDont {
                     continue;
                 }
                 let subject_text = sentence[subject].get_str(source);
+                let contraction = in_cases_of(sentence[index].get_ch(source), "doesn't");
                 lints.push(Lint {
                     span: Span::new(sentence[subject].span.start, sentence[index].span.end),
                     lint_kind: LintKind::Grammar,
                     suggestions: vec![Suggestion::ReplaceWith(
-                        format!("{subject_text} doesn't").chars().collect(),
+                        format!("{subject_text} {contraction}").chars().collect(),
                     )],
                     message: format!("`{subject_text}` takes `doesn't`, not `don't`."),
                     ..Default::default()
@@ -90,7 +102,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut HeDont, text), 0, "HeDont fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut HeDont, text),
+            0,
+            "HeDont fired on {text:?}"
+        );
     }
 
     #[test]
@@ -118,5 +134,25 @@ mod tests {
         allows("let he dont");
         allows("to make it dont break");
         allows("does he dont");
+    }
+
+    #[test]
+    fn a_curly_apostrophe_counts_too() {
+        assert_eq!(fixes("she don\u{2019}t know"), ["she doesn't know"]);
+        assert_eq!(fixes("it don\u{2019}t matter"), ["it doesn't matter"]);
+        assert_eq!(
+            fixes("He dont know, and he don\u{2019}t care"),
+            [
+                "He doesn't know, and he don\u{2019}t care",
+                "He dont know, and he doesn't care"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_uppercase_sentence_keeps_its_case() {
+        assert_eq!(fixes("HE DONT CARE"), ["HE DOESN'T CARE"]);
+        assert_eq!(fixes("SHE DON\u{2019}T KNOW"), ["SHE DOESN'T KNOW"]);
+        assert_eq!(fixes("It dont work"), ["It doesn't work"]);
     }
 }

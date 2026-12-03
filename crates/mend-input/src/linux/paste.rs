@@ -15,7 +15,9 @@ use x11rb::protocol::xtest;
 use x11rb::rust_connection::RustConnection;
 
 use crate::Error;
-use crate::job::{CLIPBOARD_RESTORE_DELAY, MODIFIER_WAIT_LIMIT, wait_for_modifiers};
+use crate::job::{
+    CLIPBOARD_RESTORE_DELAY, MODIFIER_WAIT_LIMIT, put_back_after_paste, wait_for_modifiers, warn,
+};
 use crate::linux::clipboard::{self, Selection, Snapshot};
 use crate::linux::focus;
 use crate::linux::portal;
@@ -116,10 +118,7 @@ fn close_when_idle(shared: Weak<Mutex<PortalSession>>) {
 
 impl Job {
     pub(crate) fn new() -> Result<Self, Error> {
-        match Session::detect() {
-            Session::X11 => Self::for_selection(Selection::X11),
-            Session::Wayland => Self::for_selection(Selection::Wayland),
-        }
+        Self::for_selection(selection())
     }
 
     pub(crate) fn for_selection(selection: Selection) -> Result<Self, Error> {
@@ -159,12 +158,17 @@ impl Job {
 
     pub(crate) fn clear(&mut self) -> Result<(), Error> {
         if self.selection == Selection::Wayland && clipboard::wayland_without_data_control() {
+            self.selection.ensure_restorable()?;
             require_wl_copy()?;
             let mut clear = Command::new(WL_COPY);
             clear.arg("--clear");
             return run_helper(clear, &[], HELPER_TIMEOUT);
         }
         self.selection.restore(Snapshot::Empty)
+    }
+
+    pub(crate) fn can_clear(&mut self) -> bool {
+        self.selection.restorable()
     }
 
     pub(crate) fn clipboard_text(&mut self) -> Result<Option<String>, Error> {
@@ -206,8 +210,10 @@ impl Job {
             return Ok(());
         };
         thread::sleep(CLIPBOARD_RESTORE_DELAY);
-        if self.selection.holds(TEXT_MIME, text.as_bytes()) {
-            self.selection.restore(original)?;
+        let selection = self.selection;
+        let holds = selection.holds(TEXT_MIME, text.as_bytes());
+        if let Some(problem) = put_back_after_paste(holds, || selection.restore(original)) {
+            warn(problem);
         }
         Ok(())
     }
@@ -219,12 +225,7 @@ impl Job {
     fn copy_text(&mut self, text: &str) -> Result<(), Error> {
         match &mut self.backend {
             Backend::X11(paster) => paster.copy(text),
-            Backend::Wayland(_) => {
-                require_wl_copy()?;
-                let mut copy = Command::new(WL_COPY);
-                copy.args(["--type", TEXT_MIME]);
-                run_helper(copy, text.as_bytes(), HELPER_TIMEOUT)
-            }
+            Backend::Wayland(_) => wayland_copy(text),
         }
     }
 
@@ -235,6 +236,33 @@ impl Job {
             Backend::Wayland(keys) => keys.send(chord, shift),
         }
     }
+}
+
+pub(super) fn keep(text: &str) -> Result<(), Error> {
+    let selection = selection();
+    if prefers_wl_copy(selection, std::env::var_os("PATH").as_deref()) && wayland_copy(text).is_ok()
+    {
+        return Ok(());
+    }
+    selection.keep_text(text)
+}
+
+fn selection() -> Selection {
+    match Session::detect() {
+        Session::X11 => Selection::X11,
+        Session::Wayland => Selection::Wayland,
+    }
+}
+
+fn prefers_wl_copy(selection: Selection, path: Option<&OsStr>) -> bool {
+    selection == Selection::Wayland && on_path_in(path, WL_COPY)
+}
+
+fn wayland_copy(text: &str) -> Result<(), Error> {
+    require_wl_copy()?;
+    let mut copy = Command::new(WL_COPY);
+    copy.args(["--type", TEXT_MIME]);
+    run_helper(copy, text.as_bytes(), HELPER_TIMEOUT)
 }
 
 fn wayland_keys() -> WaylandKeys {
@@ -327,11 +355,19 @@ pub(crate) fn problems() -> Vec<String> {
 }
 
 fn key_problem(path: Option<&OsStr>) -> Option<&'static str> {
-    if offers_virtual_keyboard() {
-        return missing_wtype(path).then_some(WTYPE_MISSING);
-    }
-    if portal::offers(remote_desktop::INTERFACE) {
+    let keyboard = offers_virtual_keyboard();
+    if keyboard && !missing_wtype(path) {
         return None;
+    }
+    key_problem_with(path, keyboard, portal::offers(remote_desktop::INTERFACE))
+}
+
+fn key_problem_with(path: Option<&OsStr>, keyboard: bool, portal: bool) -> Option<&'static str> {
+    if (keyboard && !missing_wtype(path)) || portal {
+        return None;
+    }
+    if keyboard {
+        return Some(WTYPE_MISSING);
     }
     Some(NO_KEY_PATH)
 }
@@ -659,7 +695,17 @@ mod tests {
             assert_eq!(
                 args[(evdev - 1) * 2..],
                 [
-                    "-M", "ctrl", "-M", "shift", "-k", key, "-m", "shift", "-m", "ctrl", "-p",
+                    "-M",
+                    "ctrl",
+                    "-M",
+                    "shift",
+                    "-k",
+                    key,
+                    "-m",
+                    "shift",
+                    "-m",
+                    "ctrl",
+                    "-p",
                     "VoidSymbol"
                 ]
             );
@@ -714,6 +760,26 @@ mod tests {
     }
 
     #[test]
+    fn a_desktop_that_offers_the_portal_is_not_warned_about_wtype() {
+        let missing = Some(OsStr::new("/mend-test-no-such-directory"));
+        assert_eq!(key_problem_with(missing, true, true), None);
+        assert_eq!(key_problem_with(missing, false, true), None);
+        assert_eq!(key_problem_with(missing, true, false), Some(WTYPE_MISSING));
+        assert_eq!(key_problem_with(missing, false, false), Some(NO_KEY_PATH));
+
+        let directory =
+            std::env::temp_dir().join(format!("mend-key-problem-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let helper = directory.join("wtype");
+        std::fs::write(&helper, b"").unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let present = Some(directory.as_os_str());
+        assert_eq!(key_problem_with(present, true, false), None);
+        assert_eq!(key_problem_with(present, false, false), Some(NO_KEY_PATH));
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
     fn a_missing_wtype_is_named() {
         assert!(missing_wtype(Some(OsStr::new(
             "/mend-test-no-such-directory"
@@ -729,4 +795,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(directory);
     }
 
+    #[test]
+    fn a_wayland_keep_goes_through_wl_copy_when_it_is_installed() {
+        let directory = std::env::temp_dir().join(format!("mend-keep-path-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let helper = directory.join("wl-copy");
+        std::fs::write(&helper, b"").unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let present = Some(directory.as_os_str());
+
+        assert!(prefers_wl_copy(Selection::Wayland, present));
+        assert!(
+            !prefers_wl_copy(Selection::X11, present),
+            "an X11 clipboard never goes through wl-copy"
+        );
+        assert!(!prefers_wl_copy(
+            Selection::Wayland,
+            Some(OsStr::new("/mend-test-no-such-directory"))
+        ));
+        let _ = std::fs::remove_dir_all(directory);
+    }
 }

@@ -1,14 +1,20 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use mend_core::settings::{self, Settings};
+use mend_core::settings::{self, Loaded, Settings};
 use mend_core::user_words;
 
 use crate::login_item;
 
 pub trait Store: Send {
+    fn report(&self) -> Loaded {
+        Loaded {
+            settings: self.settings(),
+            ..Loaded::default()
+        }
+    }
     fn settings(&self) -> Settings;
-    fn save(&self, settings: &Settings) -> Result<(), String>;
+    fn save(&self, settings: &Settings) -> Result<Vec<String>, String>;
     fn words(&self) -> Vec<String>;
     fn add_word(&self, word: &str) -> Result<bool, String>;
     fn remove_word(&self, word: &str) -> Result<bool, String>;
@@ -21,20 +27,33 @@ pub trait Store: Send {
 pub struct Disk;
 
 impl Store for Disk {
-    fn settings(&self) -> Settings {
-        settings::default_path()
-            .map(|path| settings::load(&path))
-            .transpose()
-            .ok()
-            .flatten()
-            .unwrap_or_default()
+    fn report(&self) -> Loaded {
+        let Some(path) = settings::default_path() else {
+            return Loaded {
+                settings: Settings::default(),
+                warnings: Vec::new(),
+                error: Some("could not find your settings folder".to_string()),
+            };
+        };
+        match settings::load_report(&path) {
+            Ok(loaded) => loaded,
+            Err(error) => Loaded {
+                settings: Settings::default(),
+                warnings: Vec::new(),
+                error: Some(error.to_string()),
+            },
+        }
     }
 
-    fn save(&self, settings: &Settings) -> Result<(), String> {
+    fn settings(&self) -> Settings {
+        self.report().settings
+    }
+
+    fn save(&self, settings: &Settings) -> Result<Vec<String>, String> {
         let Some(path) = settings::default_path() else {
             return Err("Could not find your settings folder".to_string());
         };
-        settings::save(&path, settings).map_err(|error| error.to_string())
+        settings::save_report(&path, settings).map_err(|error| error.to_string())
     }
 
     fn words(&self) -> Vec<String> {
@@ -78,7 +97,8 @@ impl Store for Disk {
 }
 
 pub struct Memory {
-    settings: RefCell<Settings>,
+    loaded: RefCell<Loaded>,
+    save_notes: RefCell<Vec<String>>,
     words: RefCell<Vec<String>>,
     login: RefCell<Option<bool>>,
     folder: Option<PathBuf>,
@@ -89,7 +109,12 @@ pub struct Memory {
 impl Memory {
     pub fn new(settings: Settings, words: Vec<String>) -> Self {
         Memory {
-            settings: RefCell::new(settings),
+            loaded: RefCell::new(Loaded {
+                settings,
+                warnings: Vec::new(),
+                error: None,
+            }),
+            save_notes: RefCell::new(Vec::new()),
             words: RefCell::new(words),
             login: RefCell::new(Some(true)),
             folder: Some(PathBuf::from("/home/user/.config/mend")),
@@ -100,6 +125,20 @@ impl Memory {
 
     pub fn without_login(mut self) -> Self {
         self.login = RefCell::new(None);
+        self
+    }
+
+    pub fn reporting(self, warnings: Vec<String>, error: Option<String>) -> Self {
+        {
+            let mut loaded = self.loaded.borrow_mut();
+            loaded.warnings = warnings;
+            loaded.error = error;
+        }
+        self
+    }
+
+    pub fn saving_notes(self, notes: Vec<String>) -> Self {
+        *self.save_notes.borrow_mut() = notes;
         self
     }
 
@@ -121,16 +160,20 @@ impl Default for Memory {
 }
 
 impl Store for Memory {
-    fn settings(&self) -> Settings {
-        self.settings.borrow().clone()
+    fn report(&self) -> Loaded {
+        self.loaded.borrow().clone()
     }
 
-    fn save(&self, settings: &Settings) -> Result<(), String> {
+    fn settings(&self) -> Settings {
+        self.loaded.borrow().settings.clone()
+    }
+
+    fn save(&self, settings: &Settings) -> Result<Vec<String>, String> {
         if let Some(message) = self.fail_save.borrow().clone() {
             return Err(message);
         }
-        *self.settings.borrow_mut() = settings.clone();
-        Ok(())
+        self.loaded.borrow_mut().settings = settings.clone();
+        Ok(self.save_notes.borrow().clone())
     }
 
     fn words(&self) -> Vec<String> {
@@ -143,7 +186,10 @@ impl Store for Memory {
             return Ok(false);
         }
         let mut words = self.words.borrow_mut();
-        if words.iter().any(|kept| kept.to_lowercase() == word.to_lowercase()) {
+        if words
+            .iter()
+            .any(|kept| kept.to_lowercase() == word.to_lowercase())
+        {
             return Ok(false);
         }
         words.push(word.to_string());
@@ -163,7 +209,9 @@ impl Store for Memory {
     }
 
     fn login_enabled(&self) -> Result<bool, String> {
-        self.login.borrow().ok_or_else(|| "launch at login is unavailable".to_string())
+        self.login
+            .borrow()
+            .ok_or_else(|| "launch at login is unavailable".to_string())
     }
 
     fn set_login(&self, on: bool) -> Result<(), String> {

@@ -12,7 +12,7 @@ const WORDS: [&str; 5] = ["Ansible", "Gazebo", "Kubernetes", "Pedrinho", "Tmux"]
 
 const PROBLEMS: [&str; 2] = [
     "The primary selection is unavailable on this desktop",
-    "Pasting needs a portal that this session does not offer",
+    "no way to send keys on this desktop: install wtype, or use a desktop with the RemoteDesktop portal",
 ];
 
 const SAMPLE: &str = "I have 25 years and the people is happy";
@@ -35,12 +35,18 @@ fn general_light(ui: &mut Ui) {
 
 fn general_problems(ui: &mut Ui) {
     fixture(ui, true, Pane::General, Owner::Hyprland);
-    ui.problems = PROBLEMS.iter().map(|problem| (*problem).to_string()).collect();
+    ui.problems = PROBLEMS
+        .iter()
+        .map(|problem| (*problem).to_string())
+        .collect();
 }
 
 fn general_problems_light(ui: &mut Ui) {
     fixture(ui, false, Pane::General, Owner::Hyprland);
-    ui.problems = PROBLEMS.iter().map(|problem| (*problem).to_string()).collect();
+    ui.problems = PROBLEMS
+        .iter()
+        .map(|problem| (*problem).to_string())
+        .collect();
 }
 
 fn writing(ui: &mut Ui) {

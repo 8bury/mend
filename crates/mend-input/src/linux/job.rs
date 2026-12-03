@@ -1,6 +1,6 @@
 use crate::Error;
-use crate::job::{ClipboardJob, capture_job, cancel_job, replace_job};
-use crate::linux::clipboard::Snapshot;
+use crate::job::{ClipboardJob, cancel_job, capture_job, replace_job};
+use crate::linux::clipboard::{self, Snapshot};
 use crate::linux::paste::Job;
 
 use super::Held;
@@ -14,6 +14,10 @@ impl ClipboardJob for Job {
 
     fn clear(&mut self) -> Result<(), Error> {
         Job::clear(self)
+    }
+
+    fn can_clear(&mut self) -> bool {
+        Job::can_clear(self)
     }
 
     fn select_all(&mut self) -> Result<bool, Error> {
@@ -42,6 +46,7 @@ impl ClipboardJob for Job {
 }
 
 pub(super) fn capture() -> Result<(String, Held), Error> {
+    clipboard::begin_capture();
     let mut job = Job::new()?;
     let selection = job.selection();
     let (text, snapshot) = capture_job(&mut job, crate::job::TIMING)?;

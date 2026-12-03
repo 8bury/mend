@@ -51,10 +51,26 @@ fn base_form(word: &str) -> Option<String> {
     if let Some(stem) = lower.strip_suffix('s') {
         candidates.push(stem.to_owned());
     }
-    candidates.into_iter().find(|candidate| is_verb_lemma(candidate))
+    candidates
+        .into_iter()
+        .find(|candidate| is_verb_lemma(candidate))
+}
+
+fn all_caps(original: &str) -> bool {
+    let mut seen = false;
+    for letter in original.chars().filter(|c| c.is_alphabetic()) {
+        seen = true;
+        if letter.is_lowercase() {
+            return false;
+        }
+    }
+    seen
 }
 
 fn keeps_case(original: &str, replacement: &str) -> String {
+    if all_caps(original) {
+        return replacement.to_uppercase();
+    }
     let capitalized = original.chars().next().is_some_and(char::is_uppercase);
     if !capitalized {
         return replacement.to_owned();
@@ -66,17 +82,17 @@ fn keeps_case(original: &str, replacement: &str) -> String {
     }
 }
 
-fn negation_end(tokens: &[Token], source: &[char], index: usize) -> Option<usize> {
+fn negation_end(tokens: &[Token], source: &[char], index: usize) -> Option<(usize, usize)> {
     let word = text(&tokens[index], source);
     if NEGATIONS.contains(&word.as_str()) {
-        return Some(index);
+        return Some((index, index));
     }
     if !AUXILIARIES.contains(&word.as_str()) {
         return None;
     }
     let not = next_word(tokens, index)?;
     if text(&tokens[not], source) == "not" {
-        Some(not)
+        Some((index, not))
     } else {
         None
     }
@@ -91,13 +107,16 @@ impl Linter for DoesntVerbs {
                 if !sentence[index].kind.is_word() {
                     continue;
                 }
-                let Some(negation) = negation_end(sentence, source, index) else {
+                let Some((negation_start, negation)) = negation_end(sentence, source, index) else {
                     continue;
                 };
                 let Some(verb) = next_word(sentence, negation) else {
                     continue;
                 };
-                if !sentence[verb].kind.is_verb_third_person_singular_present_form() {
+                if !sentence[verb]
+                    .kind
+                    .is_verb_third_person_singular_present_form()
+                {
                     continue;
                 }
                 let word = sentence[verb].get_str(source);
@@ -107,13 +126,22 @@ impl Linter for DoesntVerbs {
                 if base == word.to_lowercase() {
                     continue;
                 }
+                let negator = if negation_start == negation {
+                    text(&sentence[negation], source)
+                } else {
+                    format!(
+                        "{} {}",
+                        text(&sentence[negation_start], source),
+                        text(&sentence[negation], source)
+                    )
+                };
                 lints.push(Lint {
                     span: sentence[verb].span,
                     lint_kind: LintKind::Grammar,
                     suggestions: vec![Suggestion::ReplaceWith(
                         keeps_case(&word, &base).chars().collect(),
                     )],
-                    message: format!("`{}` already carries the `-s`; use the base verb `{}`.", text(&sentence[negation], source), base),
+                    message: format!("after `{negator}`, use the base verb `{base}`."),
                     ..Default::default()
                 });
             }
@@ -136,7 +164,23 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut DoesntVerbs, text), 0, "DoesntVerbs fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut DoesntVerbs, text),
+            0,
+            "DoesntVerbs fired on {text:?}"
+        );
+    }
+
+    fn messages(text: &str) -> Vec<String> {
+        use harper_core::Document;
+        use harper_core::linting::Linter;
+        let document = Document::new_plain_english_curated(text);
+        let mut linter = DoesntVerbs;
+        linter
+            .lint(&document)
+            .into_iter()
+            .map(|lint| lint.message)
+            .collect()
     }
 
     #[test]
@@ -162,6 +206,35 @@ mod tests {
     #[test]
     fn keeps_the_capital() {
         assert_eq!(fixes("Doesn't knows how"), ["Doesn't know how"]);
+    }
+
+    #[test]
+    fn keeps_the_shouted_case() {
+        assert_eq!(
+            fixes("SHE DOES NOT WANTS TO GO"),
+            ["SHE DOES NOT WANT TO GO"]
+        );
+        assert_eq!(fixes("IT DOESNT SEEMS RIGHT"), ["IT DOESNT SEEM RIGHT"]);
+    }
+
+    #[test]
+    fn the_message_names_the_negation() {
+        assert_eq!(
+            messages("she does not wants to go"),
+            ["after `does not`, use the base verb `want`."]
+        );
+        assert_eq!(
+            messages("they did not likes it"),
+            ["after `did not`, use the base verb `like`."]
+        );
+        assert_eq!(
+            messages("she didn't likes it"),
+            ["after `didn't`, use the base verb `like`."]
+        );
+        assert_eq!(
+            messages("it doesn't knows how"),
+            ["after `doesn't`, use the base verb `know`."]
+        );
     }
 
     #[test]

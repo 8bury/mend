@@ -6,15 +6,21 @@ pub struct ThirdPersonS;
 
 const SUBJECTS: &[&str] = &["this", "it", "he", "she"];
 const BLOCKERS: &[&str] = &[
-    "do", "does", "did", "done", "doing", "can", "could", "will", "would", "should", "shall", "may",
-    "might", "must", "to", "let", "lets", "letting", "make", "makes", "made", "making", "help", "helps",
-    "helped", "helping", "see", "sees", "saw", "seen", "seeing", "watch", "watches", "watched",
-    "watching", "hear", "hears", "heard", "hearing", "feel", "feels", "felt", "feeling", "have", "has",
-    "had", "having", "get", "gets", "got", "gotten", "getting", "is", "are", "am", "was", "were", "be",
-    "been", "being",
+    "do", "does", "did", "done", "doing", "can", "could", "will", "would", "should", "shall",
+    "may", "might", "must", "to", "let", "lets", "letting", "make", "makes", "made", "making",
+    "help", "helps", "helped", "helping", "see", "sees", "saw", "seen", "seeing", "watch",
+    "watches", "watched", "watching", "hear", "hears", "heard", "hearing", "feel", "feels", "felt",
+    "feeling", "have", "has", "had", "having", "get", "gets", "got", "gotten", "getting", "is",
+    "are", "am", "was", "were", "be", "been", "being",
 ];
 const OBJECT_PRONOUNS: &[&str] = &["me", "you", "him", "her", "us", "them", "it"];
-const PARTICLES: &[&str] = &["away", "up", "out", "back", "off", "down", "about", "around", "along", "through", "over"];
+const PARTICLES: &[&str] = &[
+    "away", "up", "out", "back", "off", "down", "about", "around", "along", "through", "over",
+];
+const COORDINATORS: &[&str] = &["and", "but", "nor", "or", "plus", "vs", "yet"];
+const CLAUSE_OPENERS: &[&str] = &[
+    "because", "how", "if", "that", "what", "when", "where", "whether", "which", "who", "why",
+];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -59,7 +65,10 @@ fn blocked_before(tokens: &[Token], source: &[char], index: usize) -> bool {
 }
 
 fn is_base_verb(token: &Token) -> bool {
-    token.kind.is_verb() && token.kind.is_verb_lemma() && !token.kind.is_auxiliary_verb() && !token.kind.is_adverb()
+    token.kind.is_verb()
+        && token.kind.is_verb_lemma()
+        && !token.kind.is_auxiliary_verb()
+        && !token.kind.is_adverb()
 }
 
 fn ends_with_consonant_y(word: &str) -> bool {
@@ -97,6 +106,9 @@ fn is_third_person(word: &str) -> bool {
 }
 
 fn keeps_case(original: &str, replacement: &str) -> String {
+    if original.chars().all(|character| !character.is_lowercase()) {
+        return replacement.to_uppercase();
+    }
     let capitalized = original.chars().next().is_some_and(char::is_uppercase);
     if !capitalized {
         return replacement.to_owned();
@@ -112,12 +124,20 @@ fn modifies_a_verb(tokens: &[Token], index: usize) -> bool {
     next_word(tokens, index).is_some_and(|next| tokens[next].kind.is_verb())
 }
 
-fn this_reads_as_a_subject(tokens: &[Token], source: &[char], verb: usize) -> bool {
+fn follows_a_finite_verb(tokens: &[Token], index: usize) -> bool {
+    let Some(previous) = previous_non_space(tokens, index) else {
+        return false;
+    };
+    let kind = &tokens[previous].kind;
+    kind.is_verb() && !kind.is_verb_progressive_form()
+}
+
+fn this_reads_as_a_subject(tokens: &[Token], source: &[char], subject: usize, verb: usize) -> bool {
     let Some(after) = next_word(tokens, verb) else {
         return false;
     };
     let word = text(&tokens[after], source);
-    if PARTICLES.contains(&word.as_str()) {
+    if PARTICLES.contains(&word.as_str()) || COORDINATORS.contains(&word.as_str()) {
         return false;
     }
     if OBJECT_PRONOUNS.contains(&word.as_str()) {
@@ -127,7 +147,10 @@ fn this_reads_as_a_subject(tokens: &[Token], source: &[char], verb: usize) -> bo
     if kind.is_adverb() && modifies_a_verb(tokens, after) {
         return false;
     }
-    kind.is_conjunction() || kind.is_adjective()
+    if kind.is_verb() || follows_a_finite_verb(tokens, subject) {
+        return false;
+    }
+    CLAUSE_OPENERS.contains(&word.as_str()) || kind.is_conjunction() || kind.is_adjective()
 }
 
 impl Linter for ThirdPersonS {
@@ -154,7 +177,7 @@ impl Linter for ThirdPersonS {
                 }
                 if subject == "this"
                     && sentence[verb].kind.is_noun()
-                    && !this_reads_as_a_subject(sentence, source, verb)
+                    && !this_reads_as_a_subject(sentence, source, index, verb)
                 {
                     continue;
                 }
@@ -169,7 +192,10 @@ impl Linter for ThirdPersonS {
                     suggestions: vec![Suggestion::ReplaceWith(
                         keeps_case(&word, &form).chars().collect(),
                     )],
-                    message: format!("A subject like `{}` takes the `-s` form: `{}`.", subject, form),
+                    message: format!(
+                        "A subject like `{}` takes the `-s` form: `{}`.",
+                        subject, form
+                    ),
                     ..Default::default()
                 });
             }
@@ -192,7 +218,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut ThirdPersonS, text), 0, "ThirdPersonS fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut ThirdPersonS, text),
+            0,
+            "ThirdPersonS fired on {text:?}"
+        );
     }
 
     #[test]
@@ -202,7 +232,10 @@ mod tests {
             fixes("which is kinda sad bc this show how unequal it is"),
             ["which is kinda sad bc this shows how unequal it is"]
         );
-        assert_eq!(fixes("commenting hoping this become true"), ["commenting hoping this becomes true"]);
+        assert_eq!(
+            fixes("commenting hoping this become true"),
+            ["commenting hoping this becomes true"]
+        );
         assert_eq!(fixes("she want to go"), ["she wants to go"]);
         assert_eq!(fixes("it make no sense"), ["it makes no sense"]);
     }
@@ -272,9 +305,43 @@ mod tests {
         allows("ngl this update kinda slaps");
         allows("this design really works");
         allows("this build just broke");
-        assert_eq!(fixes("this show how unequal it is"), ["this shows how unequal it is"]);
+        assert_eq!(
+            fixes("this show how unequal it is"),
+            ["this shows how unequal it is"]
+        );
         assert_eq!(fixes("this give me hope"), ["this gives me hope"]);
-        assert_eq!(fixes("this make me so happy lol"), ["this makes me so happy lol"]);
-        assert_eq!(fixes("commenting hoping this become true"), ["commenting hoping this becomes true"]);
+        assert_eq!(
+            fixes("this make me so happy lol"),
+            ["this makes me so happy lol"]
+        );
+        assert_eq!(
+            fixes("commenting hoping this become true"),
+            ["commenting hoping this becomes true"]
+        );
+    }
+
+    #[test]
+    fn a_coordinating_conjunction_keeps_this_a_determiner() {
+        allows("i really liked this talk and the q&a");
+        allows("we can use this change and keep the rest");
+        allows("this show or that one");
+        allows("this design but not the logo");
+        allows("this report vs that report");
+    }
+
+    #[test]
+    fn a_verb_around_the_noun_keeps_this_a_determiner() {
+        allows("i really liked this show last night");
+        allows("we need this change now");
+        allows("i bought this phone used");
+        allows("the whole thing this guy said");
+        allows("we should ship this work today");
+        allows("i loved this design so much");
+    }
+
+    #[test]
+    fn an_all_caps_verb_keeps_its_case() {
+        assert_eq!(fixes("SHE GO HOME"), ["SHE GOES HOME"]);
+        assert_eq!(fixes("THIS MAKE ME SO HAPPY"), ["THIS MAKES ME SO HAPPY"]);
     }
 }

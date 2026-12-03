@@ -1,8 +1,8 @@
-use rune::{El, col, el, icon, row, text};
+use rune::{Color, El, Tx, col, el, icon, row, text};
 use rune_kit::{Button, SegmentedControl, Switch, TextArea};
 
-use super::layout::{self, Paint};
 use super::Ui;
+use super::layout::{self, Paint};
 use crate::popup::view::diff_el;
 use crate::popup::word_diff;
 use mend_core::model::ModelId;
@@ -10,13 +10,25 @@ use mend_core::settings::DIALECTS;
 use mend_core::{Dialect, Tone};
 
 const DOT: f32 = 8.0;
+const TRY_MAX: usize = 240;
 
 const TONES: [(Tone, &str, &str); 2] = [
-    (Tone::Casual, "Casual", "Leaves lowercase, slang like btw and style suggestions alone."),
-    (Tone::Formal, "Formal", "Also checks capitalization, slang and style."),
+    (
+        Tone::Casual,
+        "Casual",
+        "Leaves lowercase, slang like btw and style suggestions alone.",
+    ),
+    (
+        Tone::Formal,
+        "Formal",
+        "Also checks capitalization, slang and style.",
+    ),
 ];
 
-const VARIANTS: [(Dialect, &str); 2] = [(Dialect::American, "American"), (Dialect::British, "British")];
+const VARIANTS: [(Dialect, &str); 2] = [
+    (Dialect::American, "American"),
+    (Dialect::British, "British"),
+];
 
 pub fn pane(ui: &Ui, p: Paint) -> El {
     layout::page("writing-pane")
@@ -29,21 +41,29 @@ fn checking_section(ui: &Ui, p: Paint) -> El {
         p,
         "checking",
         "Checking",
-        vec![tone_row(ui, p), english_row(ui, p), brazilian_row(ui, p), model_row(ui, p)],
+        vec![
+            tone_row(ui, p),
+            english_row(ui, p),
+            brazilian_row(ui, p),
+            model_row(ui, p),
+        ],
     )
 }
 
 fn tone_row(ui: &Ui, p: Paint) -> El {
-    let selected = TONES.iter().position(|(tone, ..)| *tone == ui.tone()).unwrap_or(0);
+    let selected = TONES
+        .iter()
+        .position(|(tone, ..)| *tone == ui.tone())
+        .unwrap_or(0);
     let labels: Vec<&str> = TONES.iter().map(|(_, label, _)| *label).collect();
     let description = TONES[selected].2;
-    let mut segments = SegmentedControl::new(&labels, Some(selected)).fit().on_pick(
-        |ui: &mut Ui, index: usize, _| {
+    let mut segments = SegmentedControl::new(&labels, Some(selected))
+        .fit()
+        .on_pick(|ui: &mut Ui, index: usize, _| {
             if let Some((tone, ..)) = TONES.get(index) {
                 ui.set_tone(*tone);
             }
-        },
-    );
+        });
     for (index, (_, label, _)) in TONES.iter().enumerate() {
         segments = segments.controls(index, format!("tone-{}", label.to_lowercase()));
     }
@@ -57,7 +77,10 @@ fn tone_row(ui: &Ui, p: Paint) -> El {
 }
 
 fn english_row(ui: &Ui, p: Paint) -> El {
-    let selected = DIALECTS.iter().position(|dialect| *dialect == ui.dialect()).unwrap_or(0);
+    let selected = DIALECTS
+        .iter()
+        .position(|dialect| *dialect == ui.dialect())
+        .unwrap_or(0);
     let labels: Vec<&str> = DIALECTS
         .iter()
         .map(|dialect| {
@@ -68,8 +91,9 @@ fn english_row(ui: &Ui, p: Paint) -> El {
                 .unwrap_or("American")
         })
         .collect();
-    let mut segments =
-        SegmentedControl::new(&labels, Some(selected)).fit().on_pick(|ui: &mut Ui, index: usize, _| {
+    let mut segments = SegmentedControl::new(&labels, Some(selected))
+        .fit()
+        .on_pick(|ui: &mut Ui, index: usize, _| {
             if let Some(dialect) = DIALECTS.get(index) {
                 ui.set_dialect(*dialect);
             }
@@ -81,7 +105,10 @@ fn english_row(ui: &Ui, p: Paint) -> El {
         p,
         "english-row",
         "English",
-        vec![layout::description(p, "Color or colour, favorite or favourite.")],
+        vec![layout::description(
+            p,
+            "Color or colour, favorite or favourite.",
+        )],
         segments.build(p.k).key("variant"),
     )
 }
@@ -106,19 +133,13 @@ fn brazilian_row(ui: &Ui, p: Paint) -> El {
 
 fn model_row(ui: &Ui, p: Paint) -> El {
     let id = ui.saved.model;
-    let installed = ui.model_installed(id);
-    let dot = match (id, installed) {
-        (ModelId::RulesOnly, _) => p.muted(),
-        (_, true) => p.success(),
-        (_, false) => p.warning(),
-    };
+    let dot = model_dot(p, id, ui.model_installed(id), ui.model_error.is_some());
     let control = row()
         .key("model-control")
         .gap(8.0)
         .center_y()
         .child(
-            el()
-                .key("model-dot")
+            el().key("model-dot")
                 .w(DOT)
                 .h(DOT)
                 .radius(DOT / 2.0)
@@ -138,13 +159,35 @@ fn model_row(ui: &Ui, p: Paint) -> El {
                 .build(p.k)
                 .key("model-change"),
         );
-    layout::plain_row(
-        p,
-        "model-row",
-        "Grammar model",
-        vec![layout::description(p, model_words(ui))],
-        control,
-    )
+    let mut lines = vec![layout::description(p, model_words(ui))];
+    if let Some(error) = &ui.model_error {
+        lines.push(layout::error_text(p.danger(), load_error_words(error)));
+    }
+    layout::plain_row(p, "model-row", "Grammar model", lines, control)
+}
+
+fn model_dot(p: Paint, id: ModelId, installed: bool, failed: bool) -> Color {
+    if id == ModelId::RulesOnly {
+        return p.muted();
+    }
+    if failed || !installed {
+        return p.warning();
+    }
+    p.success()
+}
+
+pub fn model_failure(id: ModelId, installed: bool) -> Option<String> {
+    if id == ModelId::RulesOnly || !installed {
+        return None;
+    }
+    mend_core::model::load_error()
+}
+
+fn load_error_words(message: &str) -> String {
+    match message.split_once(" is unavailable: ") {
+        Some((_, reason)) => format!("The model could not be loaded: {reason}."),
+        None => message.to_string(),
+    }
 }
 
 fn model_words(ui: &Ui) -> String {
@@ -166,9 +209,22 @@ fn try_section(ui: &Ui, p: Paint) -> El {
         .label("Text to check")
         .placeholder("I have 25 years and the people is happy")
         .on_edit(|ui: &mut Ui| &mut ui.try_edit)
+        .on_change(|ui: &mut Ui, _: &mut Tx| {
+            if let Some(kept) = capped(&ui.try_edit.text) {
+                ui.try_edit.replace_text(kept);
+            }
+        })
         .build(p.k)
         .key("try-input");
-    layout::section(p, "try", "Try", vec![layout::stack("try-block", vec![input, result(ui, p)])])
+    let mut block = vec![input];
+    if ui.try_edit.text.chars().count() >= TRY_MAX {
+        block.push(layout::description(
+            p,
+            format!("The card checks {TRY_MAX} characters at a time."),
+        ));
+    }
+    block.push(result(ui, p));
+    layout::section(p, "try", "Try", vec![layout::stack("try-block", block)])
 }
 
 fn result(ui: &Ui, p: Paint) -> El {
@@ -181,7 +237,8 @@ fn result(ui: &Ui, p: Paint) -> El {
         .py(8.0)
         .gap(6.0)
         .radius(p.k.radius.sm)
-        .fill(p.k.c.layer_01);
+        .fill(p.k.c.bg_base)
+        .border(p.hair, p.k.c.border_weak);
     match &ui.attempt {
         Some(attempt) if attempt.input == typed => {
             if attempt.changes == 0 {
@@ -204,20 +261,19 @@ fn result(ui: &Ui, p: Paint) -> El {
                         ),
                 );
             }
-            box_
-                .child(diff_el(
-                    "fixed",
-                    &word_diff(&attempt.input, &attempt.fixed),
-                    p.k.ty.ui.lh(18.0),
-                    p.text(),
-                    p.k,
-                ))
-                .child(
-                    text(changes(attempt.changes))
-                        .key("changes")
-                        .font(layout::DESCRIPTION)
-                        .color(p.faint()),
-                )
+            box_.child(diff_el(
+                "fixed",
+                &word_diff(&attempt.input, &attempt.fixed),
+                p.k.ty.ui.lh(18.0),
+                p.text(),
+                p.k,
+            ))
+            .child(
+                text(changes(attempt.changes))
+                    .key("changes")
+                    .font(layout::DESCRIPTION)
+                    .color(p.faint()),
+            )
         }
         _ if typed.is_empty() => box_.child(
             text("Type a sentence to see what Mend would send back.")
@@ -238,9 +294,147 @@ fn result(ui: &Ui, p: Paint) -> El {
     }
 }
 
+fn capped(text: &str) -> Option<String> {
+    let over = text.chars().count() > TRY_MAX;
+    over.then(|| text.chars().take(TRY_MAX).collect())
+}
+
 fn changes(count: usize) -> String {
     match count {
         1 => "1 change".to_string(),
         count => format!("{count} changes"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::{Pane, Ui, view};
+    use rune::{Env, Runtime};
+
+    fn frame() -> Runtime<Ui> {
+        let mut state = Ui::detached();
+        state.pane = Pane::Writing;
+        state.dark = Some(true);
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (860.0, 620.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        rt
+    }
+
+    fn hint(rt: &Runtime<Ui>) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("description"))
+            })
+            .filter_map(|e| e.text)
+            .find(|text| text.starts_with("The card checks"))
+    }
+
+    #[test]
+    fn the_try_input_takes_one_or_two_sentences_and_says_so() {
+        let mut rt = frame();
+        assert_eq!(hint(&rt), None, "a short text says nothing");
+        assert_eq!(
+            capped(&"word ".repeat(40)),
+            None,
+            "a sentence or two is left alone"
+        );
+        let kept = capped(&"word ".repeat(100)).expect("a paragraph is cut to the cap");
+        assert_eq!(kept.chars().count(), TRY_MAX);
+        rt.update(|ui, _| ui.try_edit.replace_text(kept));
+        rt.frame(0.0);
+        assert!(hint(&rt).is_some(), "the card says why it stopped");
+    }
+
+    #[test]
+    fn only_an_installed_model_can_report_a_load_failure() {
+        assert_eq!(model_failure(ModelId::RulesOnly, true), None);
+        assert_eq!(
+            model_failure(ModelId::GecT5Small, false),
+            None,
+            "a model that was never downloaded has no load failure"
+        );
+        assert_eq!(
+            model_failure(ModelId::GecT5Small, true),
+            mend_core::model::load_error()
+        );
+    }
+
+    #[test]
+    fn a_model_that_failed_to_load_says_why_under_its_row() {
+        let mut state = Ui::detached();
+        state.pane = Pane::Writing;
+        state.dark = Some(true);
+        state.model_error = Some(
+            "the grammar model in /home/user/.local/share/mend/models/gec-t5-small-fp32 is unavailable: encoder.onnx could not be found"
+                .to_string(),
+        );
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (860.0, 620.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        let error = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.path.contains("model-row") && e.role == "alert")
+            .find_map(|e| e.text)
+            .expect("the row says why the model is not used");
+        assert!(error.contains("encoder.onnx could not be found"), "{error}");
+        assert!(
+            !error.contains("/home/user"),
+            "the folder path stays out of the row: {error}"
+        );
+        assert!(
+            rt.find("model-row/copy/description").is_some(),
+            "the usual line stays above it"
+        );
+    }
+
+    #[test]
+    fn a_model_that_failed_to_load_shows_no_in_use_dot() {
+        let p = Paint::new(true, 1.0);
+        assert_eq!(
+            model_dot(p, ModelId::GecT5Small, true, false),
+            p.success(),
+            "a model that is loaded and in use keeps the green dot"
+        );
+        assert_eq!(
+            model_dot(p, ModelId::GecT5Small, true, true),
+            p.warning(),
+            "a model that failed to load is not in use"
+        );
+        assert_eq!(model_dot(p, ModelId::GecT5Small, false, false), p.warning());
+        assert_eq!(model_dot(p, ModelId::RulesOnly, true, true), p.muted());
+    }
+
+    #[test]
+    fn a_load_error_keeps_wording_it_does_not_understand() {
+        assert_eq!(
+            load_error_words(
+                "the grammar model in /m is unavailable: tokenizer.json could not be found"
+            ),
+            "The model could not be loaded: tokenizer.json could not be found."
+        );
+        assert_eq!(
+            load_error_words("onnx runtime refused the model"),
+            "onnx runtime refused the model"
+        );
     }
 }

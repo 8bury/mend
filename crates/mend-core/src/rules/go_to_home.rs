@@ -4,16 +4,128 @@ use harper_core::{Document, Span, Token, TokenStringExt};
 pub struct GoToHome;
 
 const VERBS: &[&str] = &[
-    "go", "goes", "went", "going", "gone", "come", "comes", "came", "coming", "get", "gets", "got",
-    "getting", "arrive", "arrives", "arrived", "arriving", "return", "returns", "returned",
+    "go",
+    "goes",
+    "went",
+    "going",
+    "gone",
+    "come",
+    "comes",
+    "came",
+    "coming",
+    "get",
+    "gets",
+    "got",
+    "getting",
+    "arrive",
+    "arrives",
+    "arrived",
+    "arriving",
+    "return",
+    "returns",
+    "returned",
     "returning",
+    "walk",
+    "walks",
+    "walked",
+    "walking",
+    "drive",
+    "drives",
+    "drove",
+    "driving",
+    "head",
+    "heads",
+    "headed",
+    "heading",
+    "take",
+    "takes",
+    "took",
+    "taking",
+    "bring",
+    "brings",
+    "brought",
+    "bringing",
+    "move",
+    "moves",
+    "moved",
+    "moving",
+    "travel",
+    "travels",
+    "travelled",
+    "traveled",
+    "travelling",
+    "traveling",
+    "fly",
+    "flies",
+    "flew",
+    "flying",
+    "run",
+    "runs",
+    "ran",
+    "running",
+    "cycle",
+    "cycles",
+    "cycled",
+    "cycling",
+    "send",
+    "sends",
+    "sent",
+    "sending",
 ];
 const PREPOSITIONS: &[&str] = &["to", "in"];
 const HOME_NOUNS: &[&str] = &[
-    "page", "pages", "screen", "screens", "folder", "folders", "directory", "directory", "dir",
-    "dashboard", "menu", "tab", "link", "button", "router", "wifi", "network", "server", "laptop",
-    "machine", "office", "device", "app", "assistant", "brew", "lab",
+    "page",
+    "pages",
+    "screen",
+    "screens",
+    "folder",
+    "folders",
+    "directory",
+    "directories",
+    "dir",
+    "dashboard",
+    "menu",
+    "tab",
+    "link",
+    "button",
+    "router",
+    "wifi",
+    "network",
+    "server",
+    "laptop",
+    "machine",
+    "office",
+    "device",
+    "app",
+    "assistant",
+    "brew",
+    "lab",
+    "game",
+    "games",
+    "team",
+    "teams",
+    "plate",
+    "base",
+    "town",
+    "row",
+    "key",
+    "keys",
+    "loan",
+    "seller",
+    "kit",
+    "court",
+    "ground",
+    "grounds",
+    "stadium",
+    "match",
+    "matches",
+    "address",
+    "addresses",
+    "visit",
+    "care",
 ];
+const CONTINUATIONS: &[&str] = &["in", "on", "into"];
+const OBJECTS: &[&str] = &["me", "us", "him", "her", "them", "it"];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -66,7 +178,9 @@ impl Linter for GoToHome {
                 let Some(verb) = next_word_backwards(sentence, index) else {
                     continue;
                 };
-                if !VERBS.contains(&text(&sentence[verb], source).as_str()) {
+                if !VERBS.contains(&text(&sentence[verb], source).as_str())
+                    && !an_object_after_a_verb(sentence, source, verb)
+                {
                     continue;
                 }
                 let Some(home) = next_token(sentence, index) else {
@@ -76,9 +190,7 @@ impl Linter for GoToHome {
                 if !home_word.eq_ignore_ascii_case("home") || is_capitalized(&home_word) {
                     continue;
                 }
-                if let Some(following) = next_word(sentence, home)
-                    && HOME_NOUNS.contains(&text(&sentence[following], source).as_str())
-                {
+                if starts_a_compound(sentence, source, home) {
                     continue;
                 }
                 lints.push(Lint {
@@ -112,6 +224,34 @@ fn next_word_backwards(tokens: &[Token], index: usize) -> Option<usize> {
     None
 }
 
+fn starts_a_compound(tokens: &[Token], source: &[char], home: usize) -> bool {
+    let Some(after) = next_word(tokens, home) else {
+        return false;
+    };
+    let word = text(&tokens[after], source);
+    if HOME_NOUNS.contains(&word.as_str()) || CONTINUATIONS.contains(&word.as_str()) {
+        return true;
+    }
+    let kind = &tokens[after].kind;
+    kind.is_noun()
+        && !kind.is_verb()
+        && !kind.is_adverb()
+        && !kind.is_adjective()
+        && !kind.is_preposition()
+        && !kind.is_conjunction()
+        && !kind.is_determiner()
+        && !kind.is_pronoun()
+        && !kind.is_number()
+}
+
+fn an_object_after_a_verb(tokens: &[Token], source: &[char], object: usize) -> bool {
+    if !OBJECTS.contains(&text(&tokens[object], source).as_str()) {
+        return false;
+    }
+    next_word_backwards(tokens, object)
+        .is_some_and(|verb| VERBS.contains(&text(&tokens[verb], source).as_str()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::GoToHome;
@@ -122,16 +262,26 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut GoToHome, text), 0, "GoToHome fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut GoToHome, text),
+            0,
+            "GoToHome fired on {text:?}"
+        );
     }
 
     #[test]
     fn drops_the_preposition_before_home() {
         assert_eq!(fixes("I want to go to home."), ["I want to go home."]);
         assert_eq!(fixes("We arrived in home late."), ["We arrived home late."]);
-        assert_eq!(fixes("She is coming to home now."), ["She is coming home now."]);
+        assert_eq!(
+            fixes("She is coming to home now."),
+            ["She is coming home now."]
+        );
         assert_eq!(fixes("Get in home and sleep."), ["Get home and sleep."]);
-        assert_eq!(fixes("They got to home at noon."), ["They got home at noon."]);
+        assert_eq!(
+            fixes("They got to home at noon."),
+            ["They got home at noon."]
+        );
     }
 
     #[test]
@@ -144,5 +294,31 @@ mod tests {
         allows("We went to the office.");
         allows("Set the path to home directory.");
         allows("The script returns to the home directory.");
+    }
+
+    #[test]
+    fn leaves_home_compounds_alone() {
+        allows("I go to home games every week.");
+        allows("She went to home plate.");
+        allows("The bus returns to home base at six.");
+        allows("We arrived in home office mode.");
+        allows("He drove to home town on sunday.");
+        allows("The plan is very close to home for me.");
+        allows("We want to home in on the bug.");
+    }
+
+    #[test]
+    fn drops_the_preposition_after_common_verbs() {
+        assert_eq!(
+            fixes("I walk to home every day."),
+            ["I walk home every day."]
+        );
+        assert_eq!(
+            fixes("I drive to home after work."),
+            ["I drive home after work."]
+        );
+        assert_eq!(fixes("Take me to home."), ["Take me home."]);
+        assert_eq!(fixes("Bring them in home."), ["Bring them home."]);
+        assert_eq!(fixes("We head to home at six."), ["We head home at six."]);
     }
 }

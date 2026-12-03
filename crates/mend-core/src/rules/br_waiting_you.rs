@@ -4,7 +4,7 @@ use harper_core::{Document, Span, Token, TokenStringExt};
 pub struct WaitingYou;
 
 const WAITING: &[&str] = &["wait", "waits", "waited", "waiting"];
-const OBJECT_PRONOUNS: &[&str] = &["me", "you", "him", "her", "us", "them", "it"];
+const OBJECT_PRONOUNS: &[&str] = &["me", "you", "him", "us", "them", "it"];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -42,9 +42,9 @@ impl Linter for WaitingYou {
                 if !OBJECT_PRONOUNS.contains(&text(&sentence[pronoun], source).as_str()) {
                     continue;
                 }
-                if next_word(sentence, pronoun)
-                    .is_some_and(|after| text(&sentence[after], source) == "out")
-                {
+                if next_word(sentence, pronoun).is_some_and(|after| {
+                    text(&sentence[after], source) == "out" || sentence[after].kind.is_verb()
+                }) {
                     continue;
                 }
                 let waiting = sentence[index].get_str(source);
@@ -78,7 +78,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut WaitingYou, text), 0, "WaitingYou fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut WaitingYou, text),
+            0,
+            "WaitingYou fired on {text:?}"
+        );
     }
 
     #[test]
@@ -103,5 +107,17 @@ mod tests {
         allows("wait here");
         allows("we waited until dawn");
         allows("waiting on a friend");
+    }
+
+    #[test]
+    fn a_pronoun_that_starts_its_own_clause_stays_alone() {
+        allows("wait it works now");
+        allows("wait you know the best part");
+        allows("wait, it works now");
+    }
+
+    #[test]
+    fn a_possessive_her_stays_alone() {
+        allows("she waited her turn in line");
     }
 }

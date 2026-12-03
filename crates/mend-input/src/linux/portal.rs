@@ -29,6 +29,49 @@ pub(crate) enum Event {
     Closed,
 }
 
+#[derive(Debug)]
+pub(crate) struct Refused {
+    message: String,
+    dismissed: bool,
+}
+
+impl Refused {
+    pub(crate) fn failed(message: String) -> Self {
+        Self {
+            message,
+            dismissed: false,
+        }
+    }
+
+    pub(crate) fn dismissed(message: String) -> Self {
+        Self {
+            message,
+            dismissed: true,
+        }
+    }
+
+    pub(crate) fn is_dismissed(&self) -> bool {
+        self.dismissed
+    }
+}
+
+impl From<Refused> for Error {
+    fn from(refused: Refused) -> Self {
+        Error::Failed(refused.message)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct SessionCloser {
+    connection: Connection,
+}
+
+impl SessionCloser {
+    pub(crate) fn close(&self, session: &str) {
+        close_session(&self.connection, session);
+    }
+}
+
 enum Signal {
     Session(String, Event),
     Response(String, u32, Results),
@@ -191,30 +234,38 @@ impl PortalBus {
         method: &str,
         body: impl FnOnce(&str) -> B,
         timeout: Duration,
-    ) -> Result<Results, Error>
+    ) -> Result<Results, Refused>
     where
         B: serde::Serialize + Type,
     {
         let token = self.token();
-        let path = format!("{DESKTOP_PATH}/request/{}/{token}", self.sender);
+        let guessed = format!("{DESKTOP_PATH}/request/{}/{token}", self.sender);
         let interface = self.interface;
-        if let Err(error) =
-            self.call::<_, OwnedObjectPath>(DESKTOP_PATH, interface, method, &body(&token))
-        {
-            return Err(Error::Failed(format!(
-                "the {interface} portal refused {method}: {error}"
-            )));
-        }
+        let handle = match self.connection.call_method(
+            Some(DESKTOP),
+            DESKTOP_PATH,
+            Some(interface),
+            method,
+            &body(&token),
+        ) {
+            Ok(reply) => reply.body().deserialize::<OwnedObjectPath>().ok(),
+            Err(error) => {
+                return Err(Refused::failed(format!(
+                    "the {interface} portal refused {method}: {error}"
+                )));
+            }
+        };
+        let path = answered_path(handle, guessed);
         let deadline = Instant::now() + timeout;
         loop {
             match self.signals.recv_timeout(WAIT_POLL) {
                 Ok(Signal::Response(answered, code, results)) if answered == path => {
                     return match code {
                         0 => Ok(results),
-                        1 => Err(Error::Failed(format!(
+                        1 => Err(Refused::dismissed(format!(
                             "the {interface} request {method} was dismissed"
                         ))),
-                        _ => Err(Error::Failed(format!(
+                        _ => Err(Refused::failed(format!(
                             "the {interface} portal could not complete {method}"
                         ))),
                     };
@@ -222,11 +273,11 @@ impl PortalBus {
                 Ok(Signal::Session(session, event)) => self.pending.push_back((session, event)),
                 Ok(Signal::Response(..)) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err(Error::Failed("the portal connection closed".into()));
+                    return Err(Refused::failed("the portal connection closed".into()));
                 }
             }
             if Instant::now() >= deadline {
-                return Err(Error::Failed(format!(
+                return Err(Refused::failed(format!(
                     "the {interface} portal did not answer {method}"
                 )));
             }
@@ -258,7 +309,7 @@ impl PortalBus {
         &mut self,
         session: &OwnedObjectPath,
         restore: Option<&str>,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Refused> {
         let persists = self.version >= 2;
         self.request(
             "SelectDevices",
@@ -279,7 +330,7 @@ impl PortalBus {
         Ok(())
     }
 
-    pub(crate) fn start(&mut self, session: &OwnedObjectPath) -> Result<Results, Error> {
+    pub(crate) fn start(&mut self, session: &OwnedObjectPath) -> Result<Results, Refused> {
         self.request(
             "Start",
             |token| {
@@ -294,10 +345,12 @@ impl PortalBus {
     }
 
     pub(crate) fn close_session(&self, session: &str) {
-        match self.call::<_, ()>(session, SESSION, "Close", &()) {
-            Ok(()) => {}
-            Err(error) if unknown(&error) => {}
-            Err(_) => {}
+        close_session(&self.connection, session);
+    }
+
+    pub(crate) fn closer(&self) -> SessionCloser {
+        SessionCloser {
+            connection: self.connection.clone(),
         }
     }
 
@@ -308,9 +361,53 @@ impl PortalBus {
     }
 }
 
+fn answered_path(handle: Option<OwnedObjectPath>, guessed: String) -> String {
+    match handle {
+        Some(handle) => handle.as_str().to_owned(),
+        None => guessed,
+    }
+}
+
+fn close_session(connection: &Connection, session: &str) {
+    match connection.call_method(Some(DESKTOP), session, Some(SESSION), "Close", &()) {
+        Ok(_) => {}
+        Err(error) if unknown(&error) => {}
+        Err(_) => {}
+    }
+}
+
 fn session_event(signal: Signal) -> Option<(String, Event)> {
     match signal {
         Signal::Session(session, event) => Some((session, event)),
         Signal::Response(..) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_request_path_is_the_handle_the_portal_returned() {
+        let handle = OwnedObjectPath::try_from(
+            "/org/freedesktop/portal/desktop/request/1_42/portal_chose_this".to_owned(),
+        )
+        .unwrap();
+        let guessed = "/org/freedesktop/portal/desktop/request/1_42/mend123_1".to_owned();
+        assert_eq!(
+            answered_path(Some(handle), guessed.clone()),
+            "/org/freedesktop/portal/desktop/request/1_42/portal_chose_this"
+        );
+        assert_eq!(answered_path(None, guessed.clone()), guessed);
+    }
+
+    #[test]
+    fn a_dismissed_request_is_told_apart_from_a_failed_one() {
+        assert!(!Refused::failed("could not complete".into()).is_dismissed());
+        assert!(Refused::dismissed("was dismissed".into()).is_dismissed());
+        assert_eq!(
+            Error::from(Refused::dismissed("was dismissed".into())).to_string(),
+            "was dismissed"
+        );
     }
 }

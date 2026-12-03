@@ -34,20 +34,8 @@ const DURATIVE: &[(&str, &str)] = &[
 ];
 const PERFECT_AUXILIARIES: &[&str] = &["have", "has", "had", "been"];
 const BOUNDARIES: &[&str] = &[
-    "and",
-    "but",
-    "because",
-    "so",
-    "which",
-    "who",
-    "that",
-    "when",
-    "while",
-    "although",
-    "though",
-    "if",
-    "then",
-    "plus",
+    "and", "but", "because", "so", "which", "who", "that", "when", "while", "although", "though",
+    "if", "then", "plus",
 ];
 const POINTS_IN_TIME: &[&str] = &[
     "last",
@@ -84,6 +72,13 @@ const MONTHS: &[&str] = &[
     "december",
 ];
 const ANCHORS: &[&str] = &["beginning", "start", "end", "first", "day", "middle"];
+const CLAUSE_VERBS: &[&str] = &[
+    "was", "were", "is", "are", "am", "had", "has", "did", "does",
+];
+const ADVERBS: &[&str] = &[
+    "not", "never", "always", "often", "usually", "still", "already", "just", "also", "both",
+    "ever",
+];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -162,6 +157,11 @@ fn since_in_clause(tokens: &[Token], source: &[char], index: usize) -> Option<us
     None
 }
 
+fn starts_a_clause(tokens: &[Token], source: &[char], point: usize) -> bool {
+    next_word(tokens, point)
+        .is_some_and(|after| CLAUSE_VERBS.contains(&text(&tokens[after], source).as_str()))
+}
+
 fn starts_a_time(tokens: &[Token], source: &[char], since: usize) -> bool {
     let Some(point) = next_token(tokens, since) else {
         return false;
@@ -177,12 +177,15 @@ fn starts_a_time(tokens: &[Token], source: &[char], since: usize) -> bool {
         || WEEKDAYS.contains(&word.as_str())
         || MONTHS.contains(&word.as_str())
     {
-        return true;
+        return !starts_a_clause(tokens, source, point);
     }
     if word != "the" {
         return false;
     }
-    next_word(tokens, point).is_some_and(|anchor| ANCHORS.contains(&text(&tokens[anchor], source).as_str()))
+    next_word(tokens, point).is_some_and(|anchor| {
+        ANCHORS.contains(&text(&tokens[anchor], source).as_str())
+            && !starts_a_clause(tokens, source, anchor)
+    })
 }
 
 fn continues_to_now(tokens: &[Token], source: &[char], index: usize) -> bool {
@@ -203,10 +206,56 @@ fn naturally(subject: &str) -> &'static str {
     }
 }
 
+fn negative_have(subject: &str) -> &'static str {
+    match subject {
+        "he" | "she" | "it" => "hasn't",
+        _ => "haven't",
+    }
+}
+
+fn adverb_after(tokens: &[Token], source: &[char], index: usize) -> Option<usize> {
+    next_word(tokens, index)
+        .filter(|after| ADVERBS.contains(&text(&tokens[*after], source).as_str()))
+}
+
+fn been_span(
+    tokens: &[Token],
+    source: &[char],
+    subject: usize,
+    aux: usize,
+) -> Option<(Span<char>, Vec<char>)> {
+    let Some(adverb) = adverb_after(tokens, source, aux) else {
+        let replacement = contract(&tokens[subject], source);
+        return Some((
+            Span::new(tokens[subject].span.start, tokens[aux].span.end),
+            replacement.chars().collect(),
+        ));
+    };
+    let word = text(&tokens[adverb], source);
+    if word == "not" && adverb_after(tokens, source, adverb).is_some() {
+        return None;
+    }
+    let original = tokens[subject].get_str(source);
+    let lower = original.to_lowercase();
+    let replacement = if word == "not" {
+        format!("{original} {} been", negative_have(&lower))
+    } else {
+        format!("{original}{} {word} been", naturally(&lower))
+    };
+    Some((
+        Span::new(tokens[subject].span.start, tokens[adverb].span.end),
+        replacement.chars().collect(),
+    ))
+}
+
 fn contract(subject: &Token, source: &[char]) -> String {
     let original = subject.get_str(source);
     let lower = original.to_lowercase();
-    let verb = if lower == "i" { "'ve been" } else { been(&lower) };
+    let verb = if lower == "i" {
+        "'ve been"
+    } else {
+        been(&lower)
+    };
     format!("{original}{verb}")
 }
 
@@ -235,12 +284,11 @@ fn been_lint(tokens: &[Token], source: &[char], aux: usize) -> Option<Lint> {
     if !continues_to_now(tokens, source, aux) {
         return None;
     }
+    let (span, replacement) = been_span(tokens, source, subject, aux)?;
     Some(Lint {
-        span: Span::new(tokens[subject].span.start, tokens[aux].span.end),
+        span,
         lint_kind: LintKind::Grammar,
-        suggestions: vec![Suggestion::ReplaceWith(
-            contract(&tokens[subject], source).chars().collect(),
-        )],
+        suggestions: vec![Suggestion::ReplaceWith(replacement)],
         message: "Something that started in the past and continues takes `have been`.".to_owned(),
         ..Default::default()
     })
@@ -248,19 +296,18 @@ fn been_lint(tokens: &[Token], source: &[char], aux: usize) -> Option<Lint> {
 
 fn progressive_lint(tokens: &[Token], source: &[char], aux: usize) -> Option<Lint> {
     let subject = subject_before(tokens, source, aux)?;
-    let gerund = next_word(tokens, aux)?;
+    let gerund = next_word(tokens, adverb_after(tokens, source, aux).unwrap_or(aux))?;
     if !tokens[gerund].kind.is_verb_progressive_form() {
         return None;
     }
     if !continues_to_now(tokens, source, aux) {
         return None;
     }
+    let (span, replacement) = been_span(tokens, source, subject, aux)?;
     Some(Lint {
-        span: Span::new(tokens[subject].span.start, tokens[aux].span.end),
+        span,
         lint_kind: LintKind::Grammar,
-        suggestions: vec![Suggestion::ReplaceWith(
-            contract(&tokens[subject], source).chars().collect(),
-        )],
+        suggestions: vec![Suggestion::ReplaceWith(replacement)],
         message: "Something that started in the past and continues takes `have been`.".to_owned(),
         ..Default::default()
     })
@@ -306,8 +353,9 @@ fn durative_lint(tokens: &[Token], source: &[char], verb: usize, participle: &st
                     .chars()
                     .collect(),
             )],
-            message: "Something that started in the past and continues takes `have` plus the participle."
-                .to_owned(),
+            message:
+                "Something that started in the past and continues takes `have` plus the participle."
+                    .to_owned(),
             ..Default::default()
         });
     }
@@ -320,9 +368,7 @@ fn durative_lint(tokens: &[Token], source: &[char], verb: usize, participle: &st
     Some(Lint {
         span: tokens[verb].span,
         lint_kind: LintKind::Grammar,
-        suggestions: vec![Suggestion::ReplaceWith(
-            format!("has {participle}").chars().collect(),
-        )],
+        suggestions: vec![Suggestion::ReplaceWith(format!("has {participle}").chars().collect())],
         message: "A singular subject that started in the past and continues takes `has` plus the participle."
             .to_owned(),
         ..Default::default()
@@ -370,7 +416,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut WasSince, text), 0, "WasSince fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut WasSince, text),
+            0,
+            "WasSince fired on {text:?}"
+        );
     }
 
     #[test]
@@ -379,12 +429,30 @@ mod tests {
             fixes("I was a claude code user since the end of 2025."),
             ["I've been a claude code user since the end of 2025."]
         );
-        assert_eq!(fixes("We were friends since childhood."), ["We've been friends since childhood."]);
-        assert_eq!(fixes("She was a teacher since 2019."), ["She's been a teacher since 2019."]);
-        assert_eq!(fixes("They were here since monday."), ["They've been here since monday."]);
-        assert_eq!(fixes("He was sick since last week."), ["He's been sick since last week."]);
-        assert_eq!(fixes("i was waiting since the beginning."), ["i've been waiting since the beginning."]);
-        assert_eq!(fixes("You were away since january."), ["You've been away since january."]);
+        assert_eq!(
+            fixes("We were friends since childhood."),
+            ["We've been friends since childhood."]
+        );
+        assert_eq!(
+            fixes("She was a teacher since 2019."),
+            ["She's been a teacher since 2019."]
+        );
+        assert_eq!(
+            fixes("They were here since monday."),
+            ["They've been here since monday."]
+        );
+        assert_eq!(
+            fixes("He was sick since last week."),
+            ["He's been sick since last week."]
+        );
+        assert_eq!(
+            fixes("i was waiting since the beginning."),
+            ["i've been waiting since the beginning."]
+        );
+        assert_eq!(
+            fixes("You were away since january."),
+            ["You've been away since january."]
+        );
     }
 
     #[test]
@@ -393,17 +461,26 @@ mod tests {
             fixes("i am learning english since last year"),
             ["i've been learning english since last year"]
         );
-        assert_eq!(fixes("he is working here since 2020"), ["he's been working here since 2020"]);
+        assert_eq!(
+            fixes("he is working here since 2020"),
+            ["he's been working here since 2020"]
+        );
         assert_eq!(
             fixes("we are waiting since the beginning"),
             ["we've been waiting since the beginning"]
         );
-        assert_eq!(fixes("i live here since 2020"), ["i've lived here since 2020"]);
+        assert_eq!(
+            fixes("i live here since 2020"),
+            ["i've lived here since 2020"]
+        );
         assert_eq!(
             fixes("they work at the shop since 2019"),
             ["they've worked at the shop since 2019"]
         );
-        assert_eq!(fixes("i know her since childhood"), ["i've known her since childhood"]);
+        assert_eq!(
+            fixes("i know her since childhood"),
+            ["i've known her since childhood"]
+        );
     }
 
     #[test]
@@ -433,6 +510,42 @@ mod tests {
         allows("It was raining when I arrived.");
         allows("I am a user since 2025.");
         allows("i am a developer since 2025.");
+        allows("I was tired since yesterday was a hard day.");
+        assert_eq!(
+            fixes("I was tired since yesterday."),
+            ["I've been tired since yesterday."]
+        );
+    }
+
+    #[test]
+    fn moves_a_frequency_or_negation_adverb_before_been() {
+        assert_eq!(
+            fixes("I was always a big fan since the first album."),
+            ["I've always been a big fan since the first album."]
+        );
+        assert_eq!(
+            fixes("I was never there since then."),
+            ["I've never been there since then."]
+        );
+        assert_eq!(
+            fixes("I was not feeling well since Monday."),
+            ["I haven't been feeling well since Monday."]
+        );
+        assert_eq!(
+            fixes("We were both there since the beginning."),
+            ["We've both been there since the beginning."]
+        );
+        assert_eq!(
+            fixes("She was always late since 2019."),
+            ["She's always been late since 2019."]
+        );
+        assert_eq!(
+            fixes("I am not working here since 2020"),
+            ["I haven't been working here since 2020"]
+        );
+        assert_eq!(
+            fixes("I was really happy since last week."),
+            ["I've been really happy since last week."]
+        );
     }
 }
-

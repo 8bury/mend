@@ -18,17 +18,19 @@ use mend_core::model::ModelId;
 use mend_core::settings::Settings as Saved;
 use mend_core::{Dialect, Options, Tone};
 use rune::{
-    App, AppSpec, Cx, El, KeyEvent, ScrollSpec, Shortcut, ShortcutError, TextEdit, Tx,
-    WindowSpec, col, el, row, text,
+    App, AppSpec, Cx, El, KeyEvent, ScrollSpec, Shortcut, ShortcutError, TextEdit, Tx, WindowSpec,
+    col, el, row, text,
 };
 use rune_kit::{Keybind, ShortcutRecorder, ShortcutRecorderState, shortcut_error_message};
 
 use crate::controller::{Attempt, Effect};
 use crate::shortcut::{self, Keys, Owner};
-use layout::{NAV_GAP, ROW_H_COMPACT, SIDEBAR_W, Paint};
+use layout::{NAV_GAP, Paint, ROW_H_COMPACT, SIDEBAR_W};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TRY_DELAY: f64 = 0.18;
+const KEY_TICK: Duration = Duration::from_millis(400);
+const DOWNLOAD_TICK: Duration = Duration::from_millis(80);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
@@ -77,11 +79,17 @@ pub struct TryLink {
 
 impl TryLink {
     pub fn live(jobs: Sender<Effect>) -> Self {
-        TryLink { jobs: Some(jobs), results: Arc::new(Mutex::new(Vec::new())) }
+        TryLink {
+            jobs: Some(jobs),
+            results: Arc::new(Mutex::new(Vec::new())),
+        }
     }
 
     pub fn detached() -> Self {
-        TryLink { jobs: None, results: Arc::new(Mutex::new(Vec::new())) }
+        TryLink {
+            jobs: None,
+            results: Arc::new(Mutex::new(Vec::new())),
+        }
     }
 
     pub fn ask(&self, text: &str) -> bool {
@@ -104,7 +112,16 @@ impl TryLink {
     }
 
     pub fn take(&self) -> Option<Attempt> {
-        self.results.lock().ok().and_then(|mut results| results.pop())
+        self.results
+            .lock()
+            .ok()
+            .and_then(|mut results| results.pop())
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut results) = self.results.lock() {
+            results.clear();
+        }
     }
 }
 
@@ -115,6 +132,9 @@ pub struct Ui {
     pub saved: Saved,
     pub words: Vec<String>,
     pub problems: Vec<String>,
+    pub file_error: Option<String>,
+    pub file_warnings: Vec<String>,
+    pub model_error: Option<String>,
     pub recorder: ShortcutRecorderState,
     pub shortcut_error: Option<String>,
     pub login_supported: bool,
@@ -128,10 +148,13 @@ pub struct Ui {
     pub asked: String,
     pub picker: PickerState,
     due: Option<(String, f64)>,
+    persisted: Saved,
+    download_pick: Option<ModelId>,
     installed: bool,
     store: Box<dyn Store>,
     keys: Arc<dyn Keys>,
     link: TryLink,
+    quit: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl Ui {
@@ -142,8 +165,13 @@ impl Ui {
         problems: Vec<String>,
         owner: Owner,
     ) -> Self {
-        let saved = store.settings();
+        let loaded = store.report();
+        let saved = loaded.settings;
+        let file_error = loaded.error;
+        let file_warnings = loaded.warnings;
+        let model_error = writing::model_failure(saved.model, saved.model.is_installed());
         let words = store.words();
+        let persisted = saved.clone();
         let login_supported = store.login_supported();
         let (login_on, login_error) = if login_supported {
             match store.login_enabled() {
@@ -160,6 +188,9 @@ impl Ui {
             saved,
             words,
             problems,
+            file_error,
+            file_warnings,
+            model_error,
             recorder: ShortcutRecorderState::new(Some(keys.shortcut())),
             shortcut_error: None,
             login_supported,
@@ -173,11 +204,26 @@ impl Ui {
             asked: String::new(),
             picker: PickerState::default(),
             due: None,
+            persisted,
+            download_pick: None,
             installed: false,
             store,
             keys,
             link,
+            quit: None,
         }
+    }
+
+    pub fn on_quit(&mut self, ask: impl Fn() + Send + Sync + 'static) {
+        self.quit = Some(Arc::new(ask));
+    }
+
+    pub fn quit(&self) -> bool {
+        let Some(ask) = &self.quit else {
+            return false;
+        };
+        ask();
+        true
     }
 
     pub fn detached() -> Self {
@@ -200,7 +246,8 @@ impl Ui {
 
     pub fn show(&mut self, pane: Pane) {
         self.pane = pane;
-        self.note = None;
+        self.words = self.store.words();
+        self.refresh();
     }
 
     pub fn tone(&self) -> Tone {
@@ -255,11 +302,15 @@ impl Ui {
             return;
         }
         match self.store.add_word(&word) {
-            Ok(_) => {
+            Ok(true) => {
                 self.word_edit.replace_text(String::new());
                 self.word_error = None;
                 self.words = self.store.words();
                 self.refresh();
+            }
+            Ok(false) => {
+                self.word_edit.replace_text(String::new());
+                self.word_error = Some(format!("{word} is already in your dictionary."));
             }
             Err(message) => self.word_error = Some(message),
         }
@@ -278,7 +329,9 @@ impl Ui {
 
     pub fn change_shortcut(&mut self, next: Option<&Shortcut>) -> Result<(), ShortcutError> {
         let Some(next) = next else {
-            return Err(ShortcutError::InvalidAccelerator("Mend keeps a shortcut".to_string()));
+            return Err(ShortcutError::InvalidAccelerator(
+                "Mend keeps a shortcut".to_string(),
+            ));
         };
         self.keys.change(next).map_err(ShortcutError::Backend)?;
         self.shortcut_error = None;
@@ -365,6 +418,7 @@ impl Ui {
             cancel,
             events: Some(received),
         });
+        self.download_pick = Some(self.saved.model);
     }
 
     pub fn cancel_download(&mut self) {
@@ -374,11 +428,31 @@ impl Ui {
     }
 
     fn commit(&mut self) {
-        self.note = match self.store.save(&self.saved) {
-            Ok(()) => None,
-            Err(message) => Some(format!("Could not save: {message}")),
-        };
-        self.refresh();
+        match self.store.save(&self.saved) {
+            Ok(notes) => {
+                let changed = self.persisted != self.saved;
+                self.persisted = self.saved.clone();
+                self.file_error = None;
+                self.file_warnings.clear();
+                self.note = save_note(&notes);
+                self.refresh();
+                if changed {
+                    self.rerun();
+                }
+            }
+            Err(message) => {
+                self.saved = self.persisted.clone();
+                self.note = Some(format!("Could not save: {message}"));
+            }
+        }
+    }
+
+    fn rerun(&mut self) {
+        let typed = self.try_edit.text.trim().to_string();
+        self.attempt = None;
+        self.due = None;
+        self.link.clear();
+        self.ask(&typed);
     }
 
     fn refresh(&mut self) {
@@ -402,10 +476,6 @@ impl Ui {
     }
 }
 
-fn type_key(p: Paint, words: &str) -> El {
-    text(words).key("type").font(layout::DESCRIPTION).color(p.faint())
-}
-
 fn sidebar(ui: &Ui, p: Paint) -> El {
     let mut nav = col().key("nav").w_full().gap(NAV_GAP);
     for pane in Pane::ALL {
@@ -422,14 +492,6 @@ fn sidebar(ui: &Ui, p: Paint) -> El {
         .child(nav)
         .child(el().key("spacer").grow(1.0))
         .child(quit_row(p))
-        .child(
-            row()
-                .key("version")
-                .h(24.0)
-                .px(6.0)
-                .center_y()
-                .child(type_key(p, &format!("Version {VERSION}"))),
-        )
 }
 
 fn nav_row(ui: &Ui, p: Paint, pane: Pane) -> El {
@@ -453,7 +515,11 @@ fn nav_row(ui: &Ui, p: Paint, pane: Pane) -> El {
     slot.child(
         rune::icon(pane.icon(), 16.0)
             .key("icon")
-            .color(if on { p.k.c.icon_base } else { p.k.c.icon_muted })
+            .color(if on {
+                p.k.c.icon_base
+            } else {
+                p.k.c.icon_muted
+            })
             .a11y_hidden(),
     )
     .child(
@@ -477,20 +543,36 @@ fn quit_row(p: Paint) -> El {
         .radius(p.k.radius.sm)
         .hover(p.k.c.hover)
         .press(p.k.c.pressed)
-        .on_press_tx(|_: &mut Ui, tx: &mut Tx| tx.quit())
-        .child(text("Quit Mend").key("label").font(p.k.ty.ui).color(p.muted()).truncate())
+        .on_press_tx(|ui: &mut Ui, tx: &mut Tx| {
+            if !ui.quit() {
+                tx.quit();
+            }
+        })
+        .child(
+            text("Quit Mend")
+                .key("label")
+                .font(p.k.ty.ui)
+                .color(p.muted())
+                .truncate(),
+        )
 }
 
 fn shortcut_control(ui: &Ui, p: Paint) -> El {
     let recording = ui.recorder.is_recording();
     let change: &str = if recording { "Cancel" } else { "Change" };
-    let recorder = ShortcutRecorder::new("shortcut-recorder", &ui.recorder, |ui: &mut Ui| &mut ui.recorder)
-        .label("Check selection")
-        .width(132.0)
-        .error_message(shortcut_words)
-        .on_change(|ui: &mut Ui, next: Option<&Shortcut>, _: &mut Tx| ui.change_shortcut(next))
-        .build(p.k);
-    let mut row = row().key("shortcut-control").gap(8.0).center_y().child(recorder);
+    let recorder = ShortcutRecorder::new("shortcut-recorder", &ui.recorder, |ui: &mut Ui| {
+        &mut ui.recorder
+    })
+    .label("Check selection")
+    .width(132.0)
+    .error_message(shortcut_words)
+    .on_change(|ui: &mut Ui, next: Option<&Shortcut>, _: &mut Tx| ui.change_shortcut(next))
+    .build(p.k);
+    let mut row = row()
+        .key("shortcut-control")
+        .gap(8.0)
+        .center_y()
+        .child(recorder);
     let toggle = rune_kit::Button::new(change)
         .on_press_tx(move |ui: &mut Ui, tx: &mut Tx| {
             if ui.recorder.is_recording() {
@@ -509,13 +591,34 @@ fn shortcut_control(ui: &Ui, p: Paint) -> El {
 fn shortcut_words(error: &ShortcutError, next: Option<&Shortcut>) -> String {
     match (next, error) {
         (None, _) => "Mend always keeps a shortcut. Record another one.".to_string(),
-        (Some(_), ShortcutError::Backend(message)) => message.clone(),
+        (Some(shortcut), ShortcutError::Backend(message)) => backend_words(Some(shortcut), message),
         (_, other) => shortcut_error_message(other, next),
     }
 }
 
+fn backend_words(shortcut: Option<&Shortcut>, message: &str) -> String {
+    let kind = match message {
+        "shortcut is already registered" => Some(ShortcutError::Conflict),
+        "global shortcuts are unsupported in this desktop session" => {
+            Some(ShortcutError::Unsupported)
+        }
+        "shortcut permission was declined" => Some(ShortcutError::PermissionDenied),
+        _ => None,
+    };
+    match kind {
+        Some(error) => shortcut_error_message(&error, shortcut),
+        None => message.to_string(),
+    }
+}
+
 fn keycaps(ui: &Ui, p: Paint) -> El {
-    Keybind::new(&ui.recorder.keycaps()).build(p.k).key("keycaps")
+    Keybind::new(&ui.recorder.keycaps())
+        .build(p.k)
+        .key("keycaps")
+}
+
+fn save_note(notes: &[String]) -> Option<String> {
+    (!notes.is_empty()).then(|| format!("Saved, but {}.", notes.join(" ")))
 }
 
 fn panel(ui: &Ui, p: Paint) -> El {
@@ -565,7 +668,13 @@ fn panel(ui: &Ui, p: Paint) -> El {
                         .color(p.text()),
                 ),
         )
-        .child(el().key("header-rule").w_full().h(p.hair).fill(p.k.c.border_weak).a11y_hidden())
+        .child(
+            el().key("header-rule")
+                .w_full()
+                .h(p.hair)
+                .fill(p.k.c.border_weak)
+                .a11y_hidden(),
+        )
         .child(
             col()
                 .key("body")
@@ -598,16 +707,22 @@ fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
     if !ui.installed {
         ui.installed = true;
         if let Err(message) = ui.keys.install() {
-            ui.shortcut_error = Some(message);
+            ui.recorder.mark_unregistered();
+            ui.shortcut_error = Some(backend_words(ui.recorder.shortcut(), &message));
             changed = true;
         }
+    }
+    if ui.shortcut_error.is_none() && !ui.keys.resolved() {
+        tx.wake_after(KEY_TICK);
     }
     if let Some(attempt) = ui.link.take() {
         ui.adopt(attempt);
         ui.due = None;
         changed = true;
     }
-    if drain_download(ui, tx) {
+    changed |= settle_shortcut(ui);
+    changed |= settle_model(ui);
+    if drain_download(ui) {
         changed = true;
     }
     let typed = ui.try_edit.text.trim().to_string();
@@ -630,12 +745,42 @@ fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
             }
         }
     }
+    if ui.picker.download.is_some() {
+        tx.wake_after(DOWNLOAD_TICK);
+    }
     changed
 }
 
-fn drain_download(ui: &mut Ui, tx: &mut Tx) -> bool {
+fn settle_shortcut(ui: &mut Ui) -> bool {
+    let Some(message) = ui.keys.problem() else {
+        return false;
+    };
+    let words = backend_words(ui.recorder.shortcut(), &message);
+    if ui.shortcut_error.as_deref() == Some(words.as_str()) {
+        return false;
+    }
+    ui.recorder.mark_unregistered();
+    ui.shortcut_error = Some(words);
+    true
+}
+
+fn settle_model(ui: &mut Ui) -> bool {
+    let id = ui.saved.model;
+    let next = writing::model_failure(id, ui.model_installed(id));
+    if ui.model_error == next {
+        return false;
+    }
+    ui.model_error = next;
+    true
+}
+
+fn drain_download(ui: &mut Ui) -> bool {
     let mut events: Vec<DownloadEvent> = Vec::new();
-    if let Some(receiver) = ui.picker.download.as_ref().and_then(|download| download.events.as_ref())
+    if let Some(receiver) = ui
+        .picker
+        .download
+        .as_ref()
+        .and_then(|download| download.events.as_ref())
     {
         while let Ok(event) = receiver.try_recv() {
             events.push(event);
@@ -653,17 +798,22 @@ fn drain_download(ui: &mut Ui, tx: &mut Tx) -> bool {
                 download.bytes_total = total;
                 download.fraction =
                     (total > 0).then(|| (done as f32 / total as f32).clamp(0.0, 1.0));
-                tx.wake_after(Duration::from_millis(80));
             }
             DownloadEvent::Done => {
                 ui.picker.download = None;
-                ui.select_model(model);
+                if ui.download_pick.take() == Some(ui.saved.model) {
+                    ui.select_model(model);
+                }
             }
             DownloadEvent::Failed(message) => {
                 ui.picker.download = None;
+                ui.download_pick = None;
                 ui.picker.error = Some(message);
             }
-            DownloadEvent::Cancelled => ui.picker.download = None,
+            DownloadEvent::Cancelled => {
+                ui.picker.download = None;
+                ui.download_pick = None;
+            }
         }
         changed = true;
     }
@@ -690,14 +840,26 @@ pub fn spec() -> AppSpec<Ui> {
 }
 
 const FLOATING_DESKTOPS: &[&str] = &[
-    "KDE", "GNOME", "XFCE", "X-Cinnamon", "Cinnamon", "MATE", "LXQt", "LXDE", "Budgie", "Pantheon",
-    "Unity", "Deepin",
+    "KDE",
+    "GNOME",
+    "XFCE",
+    "X-Cinnamon",
+    "Cinnamon",
+    "MATE",
+    "LXQt",
+    "LXDE",
+    "Budgie",
+    "Pantheon",
+    "Unity",
+    "Deepin",
 ];
 
 fn desktop_floats_windows(desktops: &str) -> bool {
-    desktops
-        .split(':')
-        .any(|desktop| FLOATING_DESKTOPS.iter().any(|floating| desktop.eq_ignore_ascii_case(floating)))
+    desktops.split(':').any(|desktop| {
+        FLOATING_DESKTOPS
+            .iter()
+            .any(|floating| desktop.eq_ignore_ascii_case(floating))
+    })
 }
 
 pub fn window_spec(ui: Ui) -> WindowSpec<Ui> {
@@ -706,7 +868,10 @@ pub fn window_spec(ui: Ui) -> WindowSpec<Ui> {
     if !desktop_floats_windows(&desktops) {
         app = app.float_on_open();
     }
-    let options = rune::WindowOptions { visible: false, ..rune::WindowOptions::default() };
+    let options = rune::WindowOptions {
+        visible: false,
+        ..rune::WindowOptions::default()
+    };
     WindowSpec::from_app("settings", app).options(options)
 }
 
@@ -735,8 +900,31 @@ mod tests {
         )
     }
 
+    #[test]
+    fn the_quit_button_goes_through_the_shell_that_holds_the_clipboard() {
+        use std::sync::atomic::AtomicUsize;
+
+        let asked = Arc::new(AtomicUsize::new(0));
+        let mut state = ui();
+        let count = asked.clone();
+        state.on_quit(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(state.quit(), "the shell takes the quit");
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "the shell was asked once");
+        assert!(!ui().quit(), "a ui without a shell quits itself");
+    }
+
     fn frame(state: Ui) -> Runtime<Ui> {
-        let mut rt = Runtime::new(state, view, (860.0, 620.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (860.0, 620.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
         rt.poll = Some(poll);
         rt.on_key = Some(on_key);
         rt.frame(0.0);
@@ -757,7 +945,10 @@ mod tests {
     }
 
     fn escape(rt: &mut Runtime<Ui>) {
-        rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: rune::Mods::default(),
+        });
         rt.frame(1.0 / 60.0);
     }
 
@@ -766,19 +957,32 @@ mod tests {
         let mut rt = frame(picker_ui());
         rt.update(|ui, _| ui.pane = Pane::Writing);
         rt.frame(1.0);
-        assert!(rt.find("model-row").is_some(), "the row sits under Checking");
+        assert!(
+            rt.find("model-row").is_some(),
+            "the row sits under Checking"
+        );
         assert!(rt.find("model-change").is_some());
         assert!(rt.find("picker").is_none(), "the picker starts closed");
         press(&mut rt, "model-change");
         assert!(rt.state.picker.open);
         assert!(rt.find("picker").is_some());
-        assert!(rt.find("picker-col-gec-t5-small").is_some(), "every model is a column");
+        assert!(
+            rt.find("picker-col-gec-t5-small").is_some(),
+            "every model is a column"
+        );
         assert!(rt.find("picker-col-gec-t5-small-fp32").is_some());
         press(&mut rt, "picker");
-        assert!(rt.state.picker.open, "a press inside the sheet leaves it open");
+        assert!(
+            rt.state.picker.open,
+            "a press inside the sheet leaves it open"
+        );
         press(&mut rt, "general");
         assert!(!rt.state.picker.open, "a press outside the sheet closes it");
-        assert_eq!(rt.state.pane, Pane::Writing, "and does not reach what it covered");
+        assert_eq!(
+            rt.state.pane,
+            Pane::Writing,
+            "and does not reach what it covered"
+        );
         rt.update(|ui, _| ui.open_picker());
         rt.frame(1.0);
         escape(&mut rt);
@@ -800,7 +1004,10 @@ mod tests {
         assert_eq!(rt.state.saved.model, ModelId::RulesOnly);
         assert_eq!(rt.state.store().settings().model, ModelId::RulesOnly);
         assert_eq!(rt.state.options().model, None, "rules only loads no model");
-        assert!(rt.find("download-gec-t5-small-fp32").is_some(), "a missing model offers a download");
+        assert!(
+            rt.find("download-gec-t5-small-fp32").is_some(),
+            "a missing model offers a download"
+        );
     }
 
     #[test]
@@ -816,10 +1023,16 @@ mod tests {
         assert!(rt.find("confirm-gec-t5-small-delete").is_none());
         press(&mut rt, "delete-gec-t5-small");
         assert_eq!(rt.state.picker.armed_delete, Some(ModelId::GecT5Small));
-        assert!(rt.find("confirm-gec-t5-small-delete").is_some(), "the first click arms it");
+        assert!(
+            rt.find("confirm-gec-t5-small-delete").is_some(),
+            "the first click arms it"
+        );
         press(&mut rt, "cancel-gec-t5-small-delete");
         assert_eq!(rt.state.picker.armed_delete, None);
-        assert!(rt.find("delete-gec-t5-small").is_some(), "cancelling puts the row back");
+        assert!(
+            rt.find("delete-gec-t5-small").is_some(),
+            "cancelling puts the row back"
+        );
     }
 
     #[test]
@@ -833,7 +1046,11 @@ mod tests {
         let error = rt.state.picker.error.clone().expect("the failure is kept");
         assert!(error.contains("rules-only"), "{error}");
         assert!(rt.find("picker-error").is_some());
-        assert_eq!(rt.state.saved.model, ModelId::GecT5Small, "the choice stands");
+        assert_eq!(
+            rt.state.saved.model,
+            ModelId::GecT5Small,
+            "the choice stands"
+        );
     }
 
     #[test]
@@ -842,6 +1059,7 @@ mod tests {
         let mut rt = frame(picker_ui());
         rt.update(move |ui, _| {
             ui.open_picker();
+            ui.download_pick = Some(ui.saved.model);
             ui.picker.download = Some(DownloadState {
                 model: ModelId::GecT5SmallFull,
                 fraction: Some(0.0),
@@ -851,16 +1069,96 @@ mod tests {
                 events: Some(received),
             });
         });
-        events.send(DownloadEvent::Progress(50, 100)).expect("the download reports progress");
+        events
+            .send(DownloadEvent::Progress(50, 100))
+            .expect("the download reports progress");
         rt.frame(1.0);
-        let fraction = rt.state.picker.download.as_ref().and_then(|download| download.fraction);
+        let fraction = rt
+            .state
+            .picker
+            .download
+            .as_ref()
+            .and_then(|download| download.fraction);
         assert_eq!(fraction, Some(0.5));
         assert!(rt.find("cancel-download").is_some());
-        events.send(DownloadEvent::Done).expect("the download finishes");
+        assert!(
+            rt.wake_deadline().is_some(),
+            "the download keeps the window polling"
+        );
+        events
+            .send(DownloadEvent::Done)
+            .expect("the download finishes");
         rt.frame(1.0);
         assert!(rt.state.picker.download.is_none());
         assert_eq!(rt.state.saved.model, ModelId::GecT5SmallFull);
         assert_eq!(rt.state.store().settings().model, ModelId::GecT5SmallFull);
+    }
+
+    #[test]
+    fn a_download_is_processed_without_any_input() {
+        let (events, received) = std::sync::mpsc::channel();
+        let mut state = picker_ui();
+        let chosen = state.saved.model;
+        state.download_pick = Some(chosen);
+        state.picker.download = Some(DownloadState {
+            model: ModelId::GecT5SmallFull,
+            fraction: Some(0.1),
+            bytes_done: 10,
+            bytes_total: 100,
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            events: Some(received),
+        });
+        let mut rt = frame(state);
+        rt.frame(1.0);
+        assert!(
+            rt.wake_deadline().is_some(),
+            "an idle window with a download asks for a frame"
+        );
+        events
+            .send(DownloadEvent::Done)
+            .expect("the download finishes");
+        rt.frame(1.2);
+        assert!(
+            rt.state.picker.download.is_none(),
+            "the done event is seen without a pointer move"
+        );
+        assert!(
+            rt.wake_deadline().is_none(),
+            "and the window goes idle once it is over"
+        );
+        assert_eq!(rt.state.saved.model, ModelId::GecT5SmallFull);
+    }
+
+    #[test]
+    fn a_download_does_not_override_a_model_picked_meanwhile() {
+        let (events, received) = std::sync::mpsc::channel();
+        let mut state = picker_ui();
+        let chosen = state.saved.model;
+        state.download_pick = Some(chosen);
+        state.picker.download = Some(DownloadState {
+            model: ModelId::GecT5SmallFull,
+            fraction: Some(0.4),
+            bytes_done: 40,
+            bytes_total: 100,
+            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            events: Some(received),
+        });
+        let mut rt = frame(state);
+        rt.update(|ui, _| ui.open_picker());
+        rt.frame(1.0);
+        press(&mut rt, "use-rules-only");
+        assert_eq!(rt.state.saved.model, ModelId::RulesOnly);
+        events
+            .send(DownloadEvent::Done)
+            .expect("the download finishes");
+        rt.frame(1.2);
+        assert!(rt.state.picker.download.is_none());
+        assert_eq!(
+            rt.state.saved.model,
+            ModelId::RulesOnly,
+            "the choice made during it stands"
+        );
+        assert_eq!(rt.state.store().settings().model, ModelId::RulesOnly);
     }
 
     #[test]
@@ -878,17 +1176,24 @@ mod tests {
                 events: Some(received),
             });
         });
-        events.send(DownloadEvent::Failed("the network went away".to_string())).expect("it fails");
+        events
+            .send(DownloadEvent::Failed("the network went away".to_string()))
+            .expect("it fails");
         rt.frame(1.0);
         assert!(rt.state.picker.download.is_none());
-        assert_eq!(rt.state.picker.error.as_deref(), Some("the network went away"));
+        assert_eq!(
+            rt.state.picker.error.as_deref(),
+            Some("the network went away")
+        );
         assert_eq!(rt.state.saved.model, ModelId::GecT5Small);
     }
 
     #[test]
     fn the_sidebar_switches_panes() {
         let mut rt = frame(ui());
-        let (x, y) = rt.find("writing").expect("the writing row is in the sidebar");
+        let (x, y) = rt
+            .find("writing")
+            .expect("the writing row is in the sidebar");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
@@ -916,7 +1221,10 @@ mod tests {
         rt.frame(1.0);
         rt.update(|ui, _| ui.word_edit.replace_text("Gazebo".to_string()));
         rt.update(|ui, _| ui.add_word());
-        assert_eq!(rt.state.words, vec!["Gazebo".to_string(), "Pedrinho".to_string()]);
+        assert_eq!(
+            rt.state.words,
+            vec!["Gazebo".to_string(), "Pedrinho".to_string()]
+        );
         rt.update(|ui, _| ui.remove_word("Pedrinho"));
         assert_eq!(rt.state.words, vec!["Gazebo".to_string()]);
         assert_eq!(rt.state.store().words(), vec!["Gazebo".to_string()]);
@@ -930,7 +1238,11 @@ mod tests {
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
         assert!(rt.state.recorder.is_recording());
-        let mods = rune::Mods { ctrl: true, alt: true, ..rune::Mods::default() };
+        let mods = rune::Mods {
+            ctrl: true,
+            alt: true,
+            ..rune::Mods::default()
+        };
         rt.physical_input(rune::PhysicalInput::Key {
             key: rune::PhysicalKeyCode::KeyJ,
             mods,
@@ -942,7 +1254,10 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.recorder.is_recording());
         assert_eq!(rt.state.saved.shortcut.as_deref(), Some("ctrl+alt+j"));
-        assert_eq!(rt.state.store().settings().shortcut.as_deref(), Some("ctrl+alt+j"));
+        assert_eq!(
+            rt.state.store().settings().shortcut.as_deref(),
+            Some("ctrl+alt+j")
+        );
     }
 
     #[test]
@@ -987,7 +1302,15 @@ mod tests {
             Vec::new(),
             Owner::App,
         );
-        let mut rt = Runtime::new(state, view, (860.0, 620.0), Env { system_dark: true, scale: 1.0 });
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (860.0, 620.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
         rt.update(|ui, _| ui.pane = Pane::Writing);
         rt.update(|ui, _| ui.try_edit.replace_text("I have 25 years".to_string()));
         rt.frame(0.0);
@@ -1005,7 +1328,10 @@ mod tests {
         poll(&mut rt.state, 0.8, &mut Tx::default());
         rt.frame(0.8);
         assert_eq!(
-            rt.state.attempt.as_ref().map(|attempt| attempt.fixed.as_str()),
+            rt.state
+                .attempt
+                .as_ref()
+                .map(|attempt| attempt.fixed.as_str()),
             Some("I am 25 years old")
         );
         assert!(rt.find("try-result").is_some());
@@ -1019,10 +1345,14 @@ mod tests {
         rt.update(|ui, _| ui.words = vec!["Gazebo".to_string(), "Tmux".to_string()]);
         rt.frame(1.0);
         let ([row_x, _, row_w, _], _) = rt.presented("word-0").expect("the first word row");
-        let ([rule_x, _, rule_w, _], _) =
-            rt.presented("separator-1/rule").expect("the rule above the second word");
+        let ([rule_x, _, rule_w, _], _) = rt
+            .presented("separator-1/rule")
+            .expect("the rule above the second word");
         let inset = layout::ROW_PX;
-        assert!((rule_x - row_x - inset).abs() < 1.0, "the rule starts at the row inset: {rule_x} vs {row_x}");
+        assert!(
+            (rule_x - row_x - inset).abs() < 1.0,
+            "the rule starts at the row inset: {rule_x} vs {row_x}"
+        );
         assert!(
             (row_x + row_w - rule_x - rule_w - inset).abs() < 1.0,
             "the rule stops at the row inset from the card edge: {} vs {}",
@@ -1048,10 +1378,14 @@ mod tests {
         });
         rt.frame(1.0);
         assert!(rt.find("fixed").is_some(), "the fix draws as a diff");
-        assert!(rt.find("changes").is_some(), "the change count follows the diff");
+        assert!(
+            rt.find("changes").is_some(),
+            "the change count follows the diff"
+        );
         assert!(rt.find("clean-label").is_none());
         rt.update(|ui, _| {
-            ui.try_edit.replace_text("This looks good to me.".to_string());
+            ui.try_edit
+                .replace_text("This looks good to me.".to_string());
             ui.attempt = Some(Attempt {
                 input: "This looks good to me.".to_string(),
                 fixed: "This looks good to me.".to_string(),
@@ -1059,7 +1393,10 @@ mod tests {
             });
         });
         rt.frame(1.0);
-        assert!(rt.find("clean-label").is_some(), "no changes says looks good");
+        assert!(
+            rt.find("clean-label").is_some(),
+            "no changes says looks good"
+        );
         assert!(rt.find("clean-mark").is_some(), "with the success check");
         assert!(rt.find("fixed").is_none());
     }
@@ -1076,6 +1413,107 @@ mod tests {
         assert!(rt.find("try-input").is_some());
     }
 
+    fn alert(rt: &Runtime<Ui>, row: &str) -> Option<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| e.path.contains(row) && e.role == "alert")
+            .find_map(|e| e.text)
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_says_so_on_the_general_pane() {
+        let store = Memory::default().reporting(
+            Vec::new(),
+            Some("expected an equals, found a newline at line 2".to_string()),
+        );
+        let state = Ui::new(
+            Box::new(store),
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::detached(),
+            Vec::new(),
+            Owner::App,
+        );
+        let rt = frame(state);
+        let note = alert(&rt, "file-note-0").expect("the pane says the file has a problem");
+        assert!(note.contains("expected an equals"), "{note}");
+        assert!(note.contains("saving will keep a backup"), "{note}");
+        assert!(
+            rt.find("check-selection").is_some(),
+            "the rest of the pane still draws"
+        );
+    }
+
+    #[test]
+    fn a_setting_with_an_invalid_value_is_named_on_the_general_pane() {
+        let store = Memory::default().reporting(
+            vec!["tone must be casual or formal, not \"loud\" (using casual)".to_string()],
+            None,
+        );
+        let state = Ui::new(
+            Box::new(store),
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::detached(),
+            Vec::new(),
+            Owner::App,
+        );
+        let rt = frame(state);
+        let note = alert(&rt, "file-note-0").expect("the pane names the rejected value");
+        assert!(note.contains("tone must be casual or formal"), "{note}");
+        assert!(
+            !note.contains("Mend is using the defaults"),
+            "only a parse error resets everything"
+        );
+    }
+
+    #[test]
+    fn saving_clears_the_file_problem_and_keeps_the_backup_note() {
+        let store = Memory::default()
+            .reporting(Vec::new(), Some("expected an equals".to_string()))
+            .saving_notes(vec![
+                "settings.toml could not be read (line 1); kept a copy in /home/user/.config/mend/settings.toml.bak"
+                    .to_string(),
+            ]);
+        let state = Ui::new(
+            Box::new(store),
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::detached(),
+            Vec::new(),
+            Owner::App,
+        );
+        let mut rt = frame(state);
+        assert!(alert(&rt, "file-note-0").is_some());
+        rt.update(|ui, _| ui.set_tone(Tone::Formal));
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.state.file_error.is_none(),
+            "the file is valid once saved"
+        );
+        assert!(
+            rt.find("file-note-0").is_none(),
+            "so the pane stops warning"
+        );
+        let note = rt.state.note.clone().expect("the backup is kept visible");
+        assert!(note.starts_with("Saved, but "), "{note}");
+        assert!(note.contains("settings.toml.bak"), "{note}");
+        assert!(rt.find("save-error").is_some());
+    }
+
+    #[test]
+    fn the_version_appears_only_on_the_about_pane() {
+        let mut rt = frame(ui());
+        let versioned = |rt: &Runtime<Ui>| {
+            rt.elements()
+                .into_iter()
+                .filter(|e| e.text.as_deref().is_some_and(|text| text.contains(VERSION)))
+                .count()
+        };
+        assert_eq!(versioned(&rt), 0, "the sidebar does not repeat the version");
+        rt.update(|ui, _| ui.pane = Pane::About);
+        rt.frame(1.0);
+        assert_eq!(versioned(&rt), 1, "the about pane names it once");
+        assert!(rt.find("version-value").is_some());
+    }
+
     #[test]
     fn a_failed_save_is_shown_on_the_pane() {
         let store = Memory::default().failing_save("the disk is full");
@@ -1089,8 +1527,363 @@ mod tests {
         let mut rt = frame(state);
         rt.update(|ui, _| ui.set_tone(Tone::Formal));
         rt.frame(1.0 / 60.0);
-        assert_eq!(rt.state.note.as_deref(), Some("Could not save: the disk is full"));
+        assert_eq!(
+            rt.state.note.as_deref(),
+            Some("Could not save: the disk is full")
+        );
         assert!(rt.find("save-error").is_some());
+    }
+
+    #[test]
+    fn a_failed_save_puts_the_pane_back_and_keeps_the_warning() {
+        let (jobs, asked) = std::sync::mpsc::channel();
+        let store = Memory::default().failing_save("the disk is full");
+        let state = Ui::new(
+            Box::new(store),
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::live(jobs),
+            Vec::new(),
+            Owner::App,
+        );
+        let mut rt = frame(state);
+        rt.update(|ui, _| ui.pane = Pane::Writing);
+        rt.frame(1.0);
+        rt.update(|ui, _| ui.set_tone(Tone::Formal));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.tone(),
+            Tone::Casual,
+            "the pane shows what is stored again"
+        );
+        assert_eq!(rt.state.store().settings().tone, Tone::Casual);
+        assert!(
+            asked.try_recv().is_err(),
+            "an unsaved change never reaches the checker"
+        );
+        rt.update(|ui, _| ui.show(Pane::Writing));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(
+            rt.state.note.as_deref(),
+            Some("Could not save: the disk is full")
+        );
+        assert!(
+            rt.find("save-error").is_some(),
+            "reopening the window keeps the warning"
+        );
+    }
+
+    #[test]
+    fn adding_a_word_that_is_already_listed_says_so() {
+        let mut rt = frame(ui());
+        rt.update(|ui, _| ui.pane = Pane::Dictionary);
+        rt.frame(1.0);
+        rt.update(|ui, _| ui.word_edit.replace_text("pedrinho".to_string()));
+        rt.update(|ui, _| ui.add_word());
+        rt.frame(1.0);
+        assert_eq!(
+            rt.state.words,
+            vec!["Pedrinho".to_string()],
+            "the list keeps one entry"
+        );
+        assert_eq!(
+            rt.state.word_error.as_deref(),
+            Some("pedrinho is already in your dictionary.")
+        );
+        assert!(
+            rt.state.word_edit.text.is_empty(),
+            "the field clears either way"
+        );
+        assert!(
+            rt.find("word-0").is_some(),
+            "the existing word is still listed"
+        );
+    }
+
+    #[test]
+    fn showing_the_window_reloads_words_added_meanwhile() {
+        let (jobs, asked) = std::sync::mpsc::channel();
+        let state = Ui::new(
+            Box::new(Memory::new(Saved::default(), vec!["Pedrinho".to_string()])),
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::live(jobs),
+            Vec::new(),
+            Owner::App,
+        );
+        let mut rt = frame(state);
+        rt.state
+            .store()
+            .add_word("Gazebo")
+            .expect("the popup adds a word");
+        rt.update(|ui, _| ui.show(Pane::Dictionary));
+        rt.frame(1.0);
+        assert_eq!(
+            rt.state.words,
+            vec!["Gazebo".to_string(), "Pedrinho".to_string()]
+        );
+        assert!(
+            rt.find("word-0").is_some(),
+            "the word added elsewhere is listed"
+        );
+        match asked.try_recv() {
+            Ok(Effect::Reconfigure(options)) => {
+                assert!(
+                    options.words.contains(&"Gazebo".to_string()),
+                    "the checker keeps it too"
+                )
+            }
+            other => panic!("opening the window repoints the checker: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn changing_a_setting_asks_the_try_card_again() {
+        let (jobs, asked) = std::sync::mpsc::channel();
+        let link = TryLink::live(jobs);
+        let state = Ui::new(
+            Box::new(Memory::default()),
+            Arc::new(shortcut::Fixed::default()),
+            link.clone(),
+            Vec::new(),
+            Owner::App,
+        );
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (860.0, 620.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.update(|ui, _| ui.pane = Pane::Writing);
+        rt.update(|ui, _| ui.try_edit.replace_text("i think we are good.".to_string()));
+        rt.frame(0.0);
+        poll(&mut rt.state, 0.0, &mut Tx::default());
+        poll(&mut rt.state, 0.4, &mut Tx::default());
+        match asked.try_recv() {
+            Ok(Effect::Try(text)) => assert_eq!(text, "i think we are good."),
+            other => panic!("the try card asks for its text: {other:?}"),
+        }
+        link.deliver(Attempt {
+            input: "i think we are good.".to_string(),
+            fixed: "i think we are good.".to_string(),
+            changes: 0,
+        });
+        poll(&mut rt.state, 0.8, &mut Tx::default());
+        assert!(
+            rt.state.attempt.is_some(),
+            "the answer computed before is shown"
+        );
+        rt.update(|ui, _| ui.set_tone(Tone::Formal));
+        assert!(rt.state.attempt.is_none(), "the stale answer goes");
+        match asked.try_recv() {
+            Ok(Effect::Reconfigure(options)) => assert_eq!(options.tone, Tone::Formal),
+            other => panic!("the checker is repointed first: {other:?}"),
+        }
+        match asked.try_recv() {
+            Ok(Effect::Try(text)) => assert_eq!(text, "i think we are good."),
+            other => panic!("the card asks again with the new settings: {other:?}"),
+        }
+    }
+
+    struct RefusingKeys {
+        current: std::sync::Mutex<Shortcut>,
+        registered: std::sync::atomic::AtomicBool,
+    }
+
+    impl RefusingKeys {
+        fn new() -> Self {
+            RefusingKeys {
+                current: std::sync::Mutex::new(shortcut::parse(shortcut::DEFAULT)),
+                registered: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl Keys for RefusingKeys {
+        fn shortcut(&self) -> Shortcut {
+            self.current
+                .lock()
+                .map(|current| current.clone())
+                .unwrap_or_else(|_| shortcut::parse(shortcut::DEFAULT))
+        }
+
+        fn install(&self) -> Result<(), String> {
+            if self.registered.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            Err("shortcut is already registered".to_string())
+        }
+
+        fn change(&self, next: &Shortcut) -> Result<(), String> {
+            if let Ok(mut current) = self.current.lock() {
+                *current = next.clone();
+            }
+            self.registered.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    struct LateKeys {
+        current: std::sync::Mutex<Shortcut>,
+        refused: std::sync::Mutex<Option<String>>,
+    }
+
+    impl LateKeys {
+        fn new() -> Self {
+            LateKeys {
+                current: std::sync::Mutex::new(shortcut::parse(shortcut::DEFAULT)),
+                refused: std::sync::Mutex::new(None),
+            }
+        }
+
+        fn refuse(&self, message: &str) {
+            if let Ok(mut refused) = self.refused.lock() {
+                *refused = Some(message.to_string());
+            }
+        }
+    }
+
+    impl Keys for LateKeys {
+        fn shortcut(&self) -> Shortcut {
+            self.current
+                .lock()
+                .map(|current| current.clone())
+                .unwrap_or_else(|_| shortcut::parse(shortcut::DEFAULT))
+        }
+
+        fn install(&self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn change(&self, next: &Shortcut) -> Result<(), String> {
+            if let Ok(mut current) = self.current.lock() {
+                *current = next.clone();
+            }
+            if let Ok(mut refused) = self.refused.lock() {
+                *refused = None;
+            }
+            Ok(())
+        }
+
+        fn problem(&self) -> Option<String> {
+            self.refused.lock().ok().and_then(|refused| refused.clone())
+        }
+
+        fn resolved(&self) -> bool {
+            self.refused
+                .lock()
+                .map(|refused| refused.is_some())
+                .unwrap_or(true)
+        }
+    }
+
+    #[test]
+    fn a_shortcut_that_fails_after_launch_shows_up_in_the_row() {
+        let keys = Arc::new(LateKeys::new());
+        let state = Ui::new(
+            Box::new(Memory::default()),
+            keys.clone(),
+            TryLink::detached(),
+            Vec::new(),
+            Owner::App,
+        );
+        let mut rt = frame(state);
+        assert!(
+            rt.state.shortcut_error.is_none(),
+            "the window opens before the chord is taken"
+        );
+        assert!(alert(&rt, "check-selection").is_none());
+        assert!(
+            rt.wake_deadline().is_some(),
+            "the window keeps looking until the registration lands"
+        );
+        keys.refuse("shortcut is already registered");
+        rt.frame(1.0);
+        assert_eq!(
+            rt.state.shortcut_error.as_deref(),
+            Some("Ctrl+Alt+M is already in use.")
+        );
+        let note = alert(&rt, "check-selection").expect("the row says why");
+        assert!(note.contains("already in use"), "{note}");
+        rt.frame(1.5);
+        assert!(
+            rt.wake_deadline().is_none(),
+            "and stops polling once the row has something to say"
+        );
+        press(&mut rt, "shortcut-change");
+        rt.physical_input(rune::PhysicalInput::Key {
+            key: rune::PhysicalKeyCode::KeyM,
+            mods: rune::Mods {
+                ctrl: true,
+                alt: true,
+                ..rune::Mods::default()
+            },
+            pressed: true,
+            repeat: false,
+            text: None,
+            consumed_mods: Default::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(
+            rt.state.shortcut_error.is_none(),
+            "recording the same chord clears the warning"
+        );
+        assert_eq!(keys.problem(), None, "and the chord is registered again");
+    }
+
+    #[test]
+    fn a_shortcut_that_failed_at_launch_can_be_recorded_again() {
+        let keys = Arc::new(RefusingKeys::new());
+        let state = Ui::new(
+            Box::new(Memory::default()),
+            keys.clone(),
+            TryLink::detached(),
+            Vec::new(),
+            Owner::App,
+        );
+        let mut rt = frame(state);
+        let chord = rt
+            .state
+            .recorder
+            .shortcut()
+            .cloned()
+            .expect("a chord is recorded");
+        let words = shortcut_error_message(&ShortcutError::Conflict, Some(&chord));
+        assert_eq!(
+            rt.state.shortcut_error.as_deref(),
+            Some(words.as_str()),
+            "the launch failure names the chord"
+        );
+        press(&mut rt, "shortcut-change");
+        assert!(rt.state.recorder.is_recording());
+        rt.physical_input(rune::PhysicalInput::Key {
+            key: rune::PhysicalKeyCode::KeyM,
+            mods: rune::Mods {
+                ctrl: true,
+                alt: true,
+                ..rune::Mods::default()
+            },
+            pressed: true,
+            repeat: false,
+            text: None,
+            consumed_mods: Default::default(),
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.recorder.is_recording());
+        assert!(
+            rt.state.shortcut_error.is_none(),
+            "a retried chord clears the warning"
+        );
+        assert!(
+            keys.registered.load(Ordering::Relaxed),
+            "the same chord was registered again"
+        );
+        assert_eq!(rt.state.saved.shortcut.as_deref(), Some("ctrl+alt+m"));
+        assert_eq!(
+            rt.state.store().settings().shortcut.as_deref(),
+            Some("ctrl+alt+m")
+        );
     }
 
     #[test]

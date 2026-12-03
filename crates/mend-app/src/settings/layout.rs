@@ -22,7 +22,10 @@ pub struct Paint {
 
 impl Paint {
     pub fn new(dark: bool, scale: f32) -> Self {
-        Paint { k: rune_theme_opencode::kit(dark), hair: 1.0 / scale.max(1.0) }
+        Paint {
+            k: rune_theme_opencode::kit(dark),
+            hair: 1.0 / scale.max(1.0),
+        }
     }
 
     pub fn text(self) -> Color {
@@ -81,7 +84,17 @@ pub fn section(p: Paint, key: &str, title: &str, rows: Vec<El>) -> El {
 }
 
 pub fn card(p: Paint, key: &str, rows: Vec<El>) -> El {
-    let mut surface = col().key(key).w_full().fill(p.k.c.bg_base).radius(p.k.radius.lg);
+    let fill = if p.k.dark {
+        p.k.c.layer_01
+    } else {
+        p.k.c.layer_02
+    };
+    let mut surface = col()
+        .key(key)
+        .w_full()
+        .fill(fill)
+        .radius(p.k.radius.lg)
+        .border(p.hair, p.k.c.border_weak);
     for shadow in &p.k.elevation.raised {
         surface = surface.box_shadow(*shadow);
     }
@@ -99,12 +112,19 @@ fn separator(p: Paint, index: usize) -> El {
     el().key(format!("separator-{index}"))
         .w_full()
         .px(ROW_PX)
-        .child(el().key("rule").w_full().h(p.hair).fill(p.k.c.border_muted).a11y_hidden())
+        .child(
+            el().key("rule")
+                .w_full()
+                .h(p.hair)
+                .fill(p.k.c.border_muted)
+                .a11y_hidden(),
+        )
         .a11y_hidden()
 }
 
 pub fn setting_row(p: Paint, key: &str, name: &str, lead: El, lines: Vec<El>, control: El) -> El {
-    let height = if lines.is_empty() { ROW_H } else { ROW_H_DESCRIBED };
+    let described = !lines.is_empty();
+    let height = if described { ROW_H_DESCRIBED } else { ROW_H };
     let copy = col()
         .key("copy")
         .min_w(100.0)
@@ -113,20 +133,33 @@ pub fn setting_row(p: Paint, key: &str, name: &str, lead: El, lines: Vec<El>, co
         .gap(2.0)
         .child(lead)
         .children(lines);
-    row()
+    let slot = if described {
+        row()
+            .key("control")
+            .h(p.k.ty.ui.line_px())
+            .center_y()
+            .child(control)
+    } else {
+        row().key("control").child(control)
+    };
+    let row = row()
         .key(key)
         .w_full()
         .min_h(height)
         .px(ROW_PX)
         .py(8.0)
         .gaps(8.0, 24.0)
-        .center_y()
         .justify_between()
         .flex_wrap()
         .radius(p.k.radius.md)
         .label(name)
         .child(copy)
-        .child(control)
+        .child(slot);
+    if described {
+        row.items_start()
+    } else {
+        row.center_y()
+    }
 }
 
 pub fn plain_row(p: Paint, key: &str, title: &str, lines: Vec<El>, control: El) -> El {
@@ -134,30 +167,148 @@ pub fn plain_row(p: Paint, key: &str, title: &str, lines: Vec<El>, control: El) 
 }
 
 pub fn title_text(p: Paint, words: &str) -> El {
-    text(words).key("label").font(p.k.ty.ui).color(p.text()).a11y_hidden()
+    text(words)
+        .key("label")
+        .font(p.k.ty.ui)
+        .color(p.text())
+        .a11y_hidden()
 }
 
 pub fn icon_title(p: Paint, glyph: &'static Icon, color: Color, words: &str) -> El {
     row()
         .key("title")
+        .w_full()
         .gap(6.0)
-        .center_y()
-        .child(icon(glyph, 13.0).key("icon").color(color).a11y_hidden())
-        .child(text(words).key("label").font(p.k.ty.ui).color(p.text()).a11y_hidden())
+        .items_start()
+        .child(
+            row()
+                .key("icon-slot")
+                .h(p.k.ty.ui.line_px())
+                .center_y()
+                .child(icon(glyph, 13.0).key("icon").color(color).a11y_hidden()),
+        )
+        .child(
+            text(words)
+                .key("label")
+                .font(p.k.ty.ui)
+                .color(p.text())
+                .wrap()
+                .grow(1.0)
+                .shrink()
+                .a11y_hidden(),
+        )
 }
 
 pub fn description(p: Paint, words: impl Into<String>) -> El {
-    text(words.into()).key("description").font(DESCRIPTION).color(p.muted()).wrap().a11y_hidden()
+    text(words.into())
+        .key("description")
+        .font(DESCRIPTION)
+        .color(p.muted())
+        .wrap()
+        .a11y_hidden()
 }
 
-pub fn tinted(paint: Color, words: impl Into<String>) -> El {
-    text(words.into()).key("description").font(DESCRIPTION).color(paint).wrap().a11y_hidden()
+pub fn error_text(paint: Color, words: impl Into<String>) -> El {
+    text(words.into())
+        .key("error")
+        .role("alert")
+        .font(DESCRIPTION)
+        .color(paint)
+        .wrap()
 }
 
 pub fn mono(p: Paint, words: impl Into<String>) -> El {
-    text(words.into()).key("code").font(p.k.ty.mono).color(p.text()).wrap()
+    text(words.into())
+        .key("code")
+        .font(p.k.ty.mono)
+        .color(p.text())
+        .wrap()
 }
 
 pub fn stack(key: &str, children: Vec<El>) -> El {
-    col().key(key).w_full().px(ROW_PX).py(12.0).gap(8.0).children(children)
+    col()
+        .key(key)
+        .w_full()
+        .px(ROW_PX)
+        .py(12.0)
+        .gap(8.0)
+        .children(children)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::settings::{Pane, Ui, view};
+    use rune::{Env, Runtime};
+
+    fn frame(dark: bool) -> Runtime<Ui> {
+        let mut state = Ui::detached();
+        state.pane = Pane::About;
+        state.dark = Some(dark);
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (860.0, 620.0),
+            Env {
+                system_dark: dark,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        rt
+    }
+
+    fn rect(rt: &Runtime<Ui>, key: &str) -> [f32; 4] {
+        rt.presented(key)
+            .unwrap_or_else(|| panic!("{key} is on screen"))
+            .0
+    }
+
+    #[test]
+    fn a_card_sits_on_a_surface_apart_from_the_pane_in_both_themes() {
+        for dark in [true, false] {
+            let rt = frame(dark);
+            let k = rune_theme_opencode::kit(dark);
+            let card = rect(&rt, "mend/card");
+            let panel = rect(&rt, "panel");
+            assert!(card[2] < panel[2], "the card is inset in the pane");
+            let surface = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("card") && e.path.contains("mend"))
+                .expect("the mend card paints");
+            assert_eq!(
+                surface.fill,
+                if dark { k.c.layer_01 } else { k.c.layer_02 },
+                "cards use their own surface"
+            );
+            assert_ne!(surface.fill, k.c.bg_base, "and not the panel's");
+            assert_eq!(
+                surface.border_color,
+                Some(k.c.border_weak),
+                "with a hairline of their own"
+            );
+        }
+    }
+
+    #[test]
+    fn a_control_shares_the_title_line_of_a_described_row() {
+        let rt = frame(true);
+        let title = rect(&rt, "credit-0/copy/label");
+        let control = rect(&rt, "credit-0/control/licence");
+        let described = rect(&rt, "credit-0/copy/description");
+        assert!(
+            described[1] > title[1] + title[3],
+            "the row has a description under its title"
+        );
+        let (title_centre, control_centre) =
+            (title[1] + title[3] / 2.0, control[1] + control[3] / 2.0);
+        assert!(
+            (title_centre - control_centre).abs() < 1.5,
+            "the control sits on the title line: {title_centre} vs {control_centre}"
+        );
+        assert!(
+            control_centre < described[1] + described[3] / 2.0,
+            "and not between the title and its description"
+        );
+    }
 }

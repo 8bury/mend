@@ -3,17 +3,30 @@ use harper_core::{Document, Token, TokenStringExt};
 
 pub struct FocusIn;
 
-const FOCUS_FORMS: &[&str] = &["focus", "focuses", "focused", "focusing", "focussed", "focussing"];
+const FOCUS_FORMS: &[&str] = &[
+    "focus",
+    "focuses",
+    "focused",
+    "focusing",
+    "focussed",
+    "focussing",
+];
 const HEADS: &[&str] = &[
     "a", "an", "the", "my", "your", "his", "her", "its", "our", "their", "this", "that", "these",
     "those", "some",
 ];
-const DEPENDENTS: &[&str] = &["a", "an", "the", "these", "those", "this", "that"];
-const TIME: &[&str] = &[
+const TRIGGERS: &[&str] = &[
+    "i", "you", "he", "she", "it", "we", "they", "to", "can", "could", "will", "would", "should",
+    "shall", "may", "might", "must", "cannot", "can't", "won't", "am", "is", "are", "was", "were",
+    "be", "been", "being", "do", "does", "did", "don't", "dont", "doesn't", "didn't", "let's",
+    "lets",
+];
+const ADJUNCTS: &[&str] = &[
     "morning",
     "afternoon",
     "evening",
     "night",
+    "nights",
     "week",
     "weeks",
     "weekend",
@@ -22,6 +35,14 @@ const TIME: &[&str] = &[
     "months",
     "year",
     "years",
+    "hour",
+    "hours",
+    "day",
+    "days",
+    "minute",
+    "minutes",
+    "quarter",
+    "quarters",
     "spring",
     "summer",
     "autumn",
@@ -31,7 +52,34 @@ const TIME: &[&str] = &[
     "past",
     "beginning",
     "end",
+    "middle",
     "moment",
+    "dark",
+    "light",
+    "rain",
+    "snow",
+    "cold",
+    "heat",
+    "shade",
+    "sun",
+    "sunlight",
+    "shadow",
+    "fog",
+    "office",
+    "room",
+    "house",
+    "home",
+    "background",
+    "foreground",
+    "distance",
+    "corner",
+    "side",
+    "crowd",
+    "water",
+    "mirror",
+];
+const COPULAS: &[&str] = &[
+    "is", "are", "was", "were", "seem", "seems", "sound", "sounds",
 ];
 
 fn text(token: &Token, source: &[char]) -> String {
@@ -66,14 +114,45 @@ fn next_word(tokens: &[Token], index: usize) -> Option<usize> {
     None
 }
 
-fn object_noun(tokens: &[Token], source: &[char], head: usize, word: &str) -> bool {
-    let Some(object) = next_word(tokens, head) else {
-        return false;
-    };
-    if TIME.contains(&text(&tokens[object], source).as_str()) {
+fn verb_context(tokens: &[Token], source: &[char], focus: usize) -> bool {
+    let mut cursor = focus;
+    loop {
+        let Some(before) = previous_word(tokens, cursor) else {
+            return true;
+        };
+        let token = &tokens[before];
+        if token.kind.is_adverb() && !token.kind.is_adjective() {
+            cursor = before;
+            continue;
+        }
+        return TRIGGERS.contains(&text(token, source).as_str());
+    }
+}
+
+fn topic_phrase(tokens: &[Token], source: &[char], head: usize) -> bool {
+    let mut cursor = head;
+    let mut nouns = 0;
+    while let Some(index) = next_word(tokens, cursor) {
+        let token = &tokens[index];
+        if ADJUNCTS.contains(&text(token, source).as_str()) {
+            return false;
+        }
+        if token.kind.is_preposition() || token.kind.is_conjunction() {
+            break;
+        }
+        if token.kind.is_verb() && !token.kind.is_noun() && !token.kind.is_adjective() {
+            break;
+        }
+        if token.kind.is_noun() {
+            nouns += 1;
+        }
+        cursor = index;
+    }
+    if nouns == 0 {
         return false;
     }
-    DEPENDENTS.contains(&word) || tokens[object].kind.is_noun()
+    !next_word(tokens, cursor)
+        .is_some_and(|index| COPULAS.contains(&text(&tokens[index], source).as_str()))
 }
 
 impl Linter for FocusIn {
@@ -91,16 +170,14 @@ impl Linter for FocusIn {
                 if !FOCUS_FORMS.contains(&text(&sentence[verb], source).as_str()) {
                     continue;
                 }
-                if let Some(before) = previous_word(sentence, verb)
-                    && HEADS.contains(&text(&sentence[before], source).as_str())
-                {
+                if !verb_context(sentence, source, verb) {
                     continue;
                 }
                 let Some(head) = next_word(sentence, index) else {
                     continue;
                 };
                 let word = text(&sentence[head], source);
-                if !HEADS.contains(&word.as_str()) || !object_noun(sentence, source, head, &word) {
+                if !HEADS.contains(&word.as_str()) || !topic_phrase(sentence, source, head) {
                     continue;
                 }
                 let original = sentence[index].get_ch(source);
@@ -117,7 +194,7 @@ impl Linter for FocusIn {
     }
 
     fn description(&self) -> &str {
-        "Changes `focus in` to `focus on` when a determiner and noun follow."
+        "Changes `focus in` to `focus on` when a verb `focus` is followed by a topic."
     }
 }
 
@@ -131,7 +208,19 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut FocusIn, text), 0, "FocusIn fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut FocusIn, text),
+            0,
+            "FocusIn fired on {text:?}"
+        );
+    }
+
+    #[test]
+    fn keeps_the_shouted_case() {
+        assert_eq!(
+            fixes("WE MUST FOCUS IN THE ROADMAP"),
+            ["WE MUST FOCUS ON THE ROADMAP"]
+        );
     }
 
     #[test]
@@ -144,7 +233,10 @@ mod tests {
             fixes("I want to focus in the product roadmap."),
             ["I want to focus on the product roadmap."]
         );
-        assert_eq!(fixes("She focuses in her thesis."), ["She focuses on her thesis."]);
+        assert_eq!(
+            fixes("She focuses in her thesis."),
+            ["She focuses on her thesis."]
+        );
         assert_eq!(
             fixes("We are focusing in this bug today."),
             ["We are focusing on this bug today."]
@@ -153,15 +245,41 @@ mod tests {
             fixes("He focused in the wrong metric."),
             ["He focused on the wrong metric."]
         );
+        assert_eq!(
+            fixes("We should really focus in this release."),
+            ["We should really focus on this release."]
+        );
+        assert_eq!(
+            fixes("Focus in the product roadmap."),
+            ["Focus on the product roadmap."]
+        );
     }
 
     #[test]
-    fn leaves_the_phrasal_and_noun_uses_alone() {
-        allows("I will focus in on the details later.");
+    fn the_noun_focus_keeps_in() {
+        allows("Our main focus in this quarter is revenue.");
+        allows("The company's focus in the market changed.");
+        allows("Our strongest focus in this release is speed.");
+        allows("The core focus in this release is speed.");
+        allows("Everything is in focus in this shot.");
+        allows("The subject stayed in focus in the middle of the frame.");
         allows("The focus in this book is clear.");
         allows("My focus in life is my family.");
         allows("A focus in the market is what we need.");
+    }
+
+    #[test]
+    fn time_and_place_adjuncts_keep_in() {
+        allows("I like to focus in the early morning.");
+        allows("We usually focus in the first hour of the day.");
+        allows("The camera cannot focus in the dark.");
+        allows("The camera will not focus in this light, so use a tripod.");
         allows("I like to focus in the morning.");
+    }
+
+    #[test]
+    fn leaves_the_phrasal_uses_alone() {
+        allows("I will focus in on the details later.");
         allows("We should focus on the roadmap.");
         allows("Focus on what matters.");
         allows("I want to focus in depth on that.");

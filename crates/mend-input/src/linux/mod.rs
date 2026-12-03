@@ -25,6 +25,10 @@ pub fn cancel(held: Held) -> Result<(), Error> {
     job::cancel(held)
 }
 
+pub fn keep(text: &str) -> Result<(), Error> {
+    paste::keep(text)
+}
+
 pub fn problems() -> Vec<String> {
     paste::problems()
 }

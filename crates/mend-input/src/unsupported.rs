@@ -18,6 +18,12 @@ pub fn cancel(_held: Held) -> Result<(), Error> {
     Ok(())
 }
 
+pub fn keep(_text: &str) -> Result<(), Error> {
+    Err(Error::Unsupported(
+        "writing the clipboard is not implemented on this platform yet".into(),
+    ))
+}
+
 pub fn problems() -> Vec<String> {
     Vec::new()
 }

@@ -1,0 +1,80 @@
+[[case]]
+input = "The people is happy."
+expected = "The people are happy."
+note = "the people takes a plural verb"
+
+[[case]]
+input = "I have 25 years."
+expected = "I am 25 years old."
+note = "age is a form of to be"
+
+[[case]]
+input = "Yesterday I go to the meetup."
+expected = "Yesterday I went to the meetup."
+note = "yesterday needs the past tense"
+
+[[case]]
+input = "he dont care"
+expected = "he doesn't care"
+note = "third person does not"
+
+[[case]]
+input = "i recieve teh file"
+expected = "i receive the file"
+note = "two near misses in one short sentence"
+
+[[case]]
+input = "Can I make a question?"
+expected = "Can I ask a question?"
+note = "make a question is the classic calque"
+
+[[case]]
+input = "We discuss about the architecture."
+expected = "We discuss the architecture."
+note = "discuss takes a direct object"
+
+[[case]]
+input = "I am agree with you."
+expected = "I agree with you."
+note = "agree is the verb, not the adjective"
+
+[[case]]
+input = "I am waiting you."
+expected = "I am waiting for you."
+note = "wait needs for"
+
+[[case]]
+input = "I go to home now."
+expected = "I go home now."
+note = "home needs no preposition"
+
+[[case]]
+input = "I depend of my team."
+expected = "I depend on my team."
+note = "depend takes on"
+
+[[case]]
+input = "I has two years of experience."
+expected = "I have two years of experience."
+note = "I has"
+
+[[case]]
+input = "There is so much people here."
+expected = "There is so many people here."
+note = "countable plural takes many"
+
+[[case]]
+input = "Can you explain me how it works?"
+expected = "Can you explain to me how it works?"
+note = "explain takes to me"
+
+[[case]]
+input = "I work here since 2019."
+expected = "I've worked here since 2019."
+note = "since needs the perfect tense"
+
+[[case]]
+input = "The people is happy."
+expected = "The people is happy."
+brazilian = false
+note = "the same line is left alone with the pack off"

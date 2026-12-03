@@ -26,6 +26,10 @@ pub fn cancel(held: Held) -> Result<(), Error> {
     cancel_job(&mut job, held.snapshot)
 }
 
+pub fn keep(text: &str) -> Result<(), Error> {
+    clipboard::set_text(text)
+}
+
 pub fn problems() -> Vec<String> {
     Vec::new()
 }

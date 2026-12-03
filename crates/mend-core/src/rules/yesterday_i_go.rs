@@ -4,7 +4,10 @@ use harper_core::{Document, Punctuation, Token, TokenKind, TokenStringExt};
 pub struct YesterdayIGo;
 
 const PRONOUNS: &[&str] = &["i", "you", "he", "she", "we", "they", "it"];
-const LAST_PARTS: &[&str] = &["night", "week", "month", "year"];
+const LAST_PARTS: &[&str] = &[
+    "night", "week", "month", "year", "weekend", "summer", "sprint",
+];
+const ADVERBS: &[&str] = &["also", "still", "then", "just"];
 const VERBS: &[(&str, &str)] = &[
     ("go", "went"),
     ("do", "did"),
@@ -62,6 +65,9 @@ fn starts_clause(tokens: &[Token], index: usize) -> bool {
     while cursor > 0 {
         cursor -= 1;
         let kind = &tokens[cursor].kind;
+        if matches!(kind, TokenKind::Newline(_)) {
+            return true;
+        }
         if kind.is_whitespace() {
             continue;
         }
@@ -121,7 +127,13 @@ impl Linter for YesterdayIGo {
                 if !PRONOUNS.contains(&text(&sentence[pronoun], source).as_str()) {
                     continue;
                 }
-                let Some(verb) = next_word(sentence, pronoun) else {
+                let mut current = pronoun;
+                if let Some(adverb) = next_word(sentence, current)
+                    && ADVERBS.contains(&text(&sentence[adverb], source).as_str())
+                {
+                    current = adverb;
+                }
+                let Some(verb) = next_word(sentence, current) else {
                     continue;
                 };
                 let word = text(&sentence[verb], source);
@@ -131,12 +143,10 @@ impl Linter for YesterdayIGo {
                 lints.push(Lint {
                     span: sentence[verb].span,
                     lint_kind: LintKind::Grammar,
-                    suggestions: vec![Suggestion::replace_with_match_case_str(
-                        past,
-                        sentence[verb].get_ch(source),
-                    )],
-                    message: "A finished time like `yesterday` takes the past tense: `yesterday I went`."
-                        .to_owned(),
+                    suggestions: vec![Suggestion::ReplaceWith(past.chars().collect())],
+                    message:
+                        "A finished time like `yesterday` takes the past tense: `yesterday I went`."
+                            .to_owned(),
                     ..Default::default()
                 });
             }
@@ -172,10 +182,22 @@ mod tests {
             fixes("Yesterday I go to the conference."),
             ["Yesterday I went to the conference."]
         );
-        assert_eq!(fixes("Last week I see the bug."), ["Last week I saw the bug."]);
-        assert_eq!(fixes("Last night I eat pizza."), ["Last night I ate pizza."]);
-        assert_eq!(fixes("Yesterday, we take the train."), ["Yesterday, we took the train."]);
-        assert_eq!(fixes("Last month she make a cake."), ["Last month she made a cake."]);
+        assert_eq!(
+            fixes("Last week I see the bug."),
+            ["Last week I saw the bug."]
+        );
+        assert_eq!(
+            fixes("Last night I eat pizza."),
+            ["Last night I ate pizza."]
+        );
+        assert_eq!(
+            fixes("Yesterday, we take the train."),
+            ["Yesterday, we took the train."]
+        );
+        assert_eq!(
+            fixes("Last month she make a cake."),
+            ["Last month she made a cake."]
+        );
     }
 
     #[test]
@@ -187,5 +209,41 @@ mod tests {
         allows("Today I go to the office.");
         allows("Last year I worked at Google.");
         allows("The last week of the sprint is busy.");
+    }
+
+    #[test]
+    fn reads_each_line_of_a_pasted_fragment_on_its_own() {
+        assert_eq!(
+            fixes("I asked something\nYesterday I go to the meetup."),
+            ["I asked something\nYesterday I went to the meetup."]
+        );
+        assert_eq!(
+            fixes("the notes are here\nLast week I see the bug."),
+            ["the notes are here\nLast week I saw the bug."]
+        );
+    }
+
+    #[test]
+    fn writes_the_past_tense_in_lowercase() {
+        assert_eq!(
+            fixes("Yesterday I Go to the store."),
+            ["Yesterday I went to the store."]
+        );
+    }
+
+    #[test]
+    fn reads_the_verb_past_an_adverb_or_a_new_last_part() {
+        assert_eq!(
+            fixes("Yesterday I also go to the gym."),
+            ["Yesterday I also went to the gym."]
+        );
+        assert_eq!(
+            fixes("Last weekend I just watch movies."),
+            ["Last weekend I just watched movies."]
+        );
+        assert_eq!(
+            fixes("Last summer we take the train."),
+            ["Last summer we took the train."]
+        );
     }
 }

@@ -1,6 +1,8 @@
-expr main <(in the weekend), in>
+expr right [NOUN, PROPN, ADJ]
 
-let message "In English you say `on the weekend`, not `in the weekend`."
+expr main [<(in the weekend[., ?, ,]), in>, <(in the weekend !@right), in>]
+
+let message "English says `on the weekend` (US) or `at the weekend` (UK), not `in the weekend`."
 let description "Changes `in the weekend` to `on the weekend`."
 let kind "Usage"
 let becomes "on"
@@ -10,7 +12,13 @@ test "We met in the weekend to plan the sprint." "We met on the weekend to plan 
 test "See you in the weekend." "See you on the weekend."
 test "What did you do in the weekend?" "What did you do on the weekend?"
 test "The deploy happened in the weekend." "The deploy happened on the weekend."
+test "In the weekend we slept in." "On the weekend we slept in."
+test "In the weekend, we slept." "On the weekend, we slept."
 
+allows "Revenue drops in the weekend hours."
+allows "In the weekend edition of the paper, they covered it."
+allows "There was a crash in the weekend traffic."
+allows "The build ran in the weekend batch."
 allows "I rest on the weekend."
 allows "See you at the weekend."
 allows "We met in a weekend workshop."

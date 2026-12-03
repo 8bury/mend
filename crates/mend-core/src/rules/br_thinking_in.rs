@@ -5,6 +5,17 @@ pub struct ThinkingIn;
 
 const THINKING: &[&str] = &["think", "thinks", "thinking", "thought"];
 const MIN_GERUND: usize = 5;
+const IN_ING_NOUNS: &[&str] = &[
+    "accounting",
+    "coding",
+    "consulting",
+    "engineering",
+    "keeping",
+    "marketing",
+    "passing",
+    "programming",
+    "writing",
+];
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -38,11 +49,18 @@ fn next_word(tokens: &[Token], index: usize) -> Option<usize> {
     None
 }
 
-fn is_gerund(word: &str) -> bool {
-    word.len() >= MIN_GERUND && word.ends_with("ing")
+fn is_gerund(token: &Token, source: &[char]) -> bool {
+    if !token.kind.is_verb() {
+        return false;
+    }
+    let word = text(token, source);
+    word.len() >= MIN_GERUND && word.ends_with("ing") && !IN_ING_NOUNS.contains(&word.as_str())
 }
 
 fn keeps_case(original: &str, replacement: &str) -> String {
+    if original.chars().all(|character| !character.is_lowercase()) {
+        return replacement.to_uppercase();
+    }
     let capitalized = original.chars().next().is_some_and(char::is_uppercase);
     if !capitalized {
         return replacement.to_owned();
@@ -72,7 +90,7 @@ impl Linter for ThinkingIn {
                 let Some(gerund) = next_word(sentence, index) else {
                     continue;
                 };
-                if !is_gerund(&text(&sentence[gerund], source)) {
+                if !is_gerund(&sentence[gerund], source) {
                     continue;
                 }
                 let word = sentence[index].get_str(source);
@@ -105,7 +123,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut ThinkingIn, text), 0, "ThinkingIn fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut ThinkingIn, text),
+            0,
+            "ThinkingIn fired on {text:?}"
+        );
     }
 
     #[test]
@@ -114,7 +136,10 @@ mod tests {
             fixes("i'm thinking in switching careers"),
             ["i'm thinking about switching careers"]
         );
-        assert_eq!(fixes("thinking in moving abroad"), ["thinking about moving abroad"]);
+        assert_eq!(
+            fixes("thinking in moving abroad"),
+            ["thinking about moving abroad"]
+        );
         assert_eq!(
             fixes("she thinks in buying a house"),
             ["she thinks about buying a house"]
@@ -123,7 +148,10 @@ mod tests {
             fixes("he thought in going there yesterday"),
             ["he thought about going there yesterday"]
         );
-        assert_eq!(fixes("Thinking in learning rust"), ["Thinking about learning rust"]);
+        assert_eq!(
+            fixes("Thinking in learning rust"),
+            ["Thinking about learning rust"]
+        );
     }
 
     #[test]
@@ -134,5 +162,24 @@ mod tests {
         allows("thinking in the morning");
         allows("thinking about moving");
         allows("thinking in public");
+    }
+
+    #[test]
+    fn a_field_noun_or_an_idiom_stays_in() {
+        allows("thinking in engineering");
+        allows("i was thinking in marketing terms");
+        allows("thinking in accounting");
+        allows("thinking in programming");
+        allows("he thought in passing that it was fine");
+        allows("thinking in keeping with the rules");
+        allows("i am thinking in writing today");
+    }
+
+    #[test]
+    fn an_all_caps_in_keeps_its_case() {
+        assert_eq!(
+            fixes("I AM THINKING IN SWITCHING CAREERS"),
+            ["I AM THINKING ABOUT SWITCHING CAREERS"]
+        );
     }
 }

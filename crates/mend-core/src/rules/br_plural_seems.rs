@@ -12,14 +12,48 @@ const VERBS: &[(&str, &str)] = &[
     ("was", "were"),
 ];
 const SINGULAR_IN_S: &[&str] = &[
-    "analysis", "apparatus", "atlas", "basis", "bonus", "bus", "campus", "canvas", "chaos", "crisis",
-    "diabetes", "economics", "ethics", "gas", "hypothesis", "lens", "maths", "mathematics", "means",
-    "measles", "news", "parenthesis", "physics", "politics", "series", "species", "statistics", "status",
-    "thesis", "thus", "virus", "yes", "always", "sometimes", "whereas", "plus",
+    "analysis",
+    "apparatus",
+    "atlas",
+    "basis",
+    "bonus",
+    "bus",
+    "campus",
+    "canvas",
+    "chaos",
+    "crisis",
+    "diabetes",
+    "economics",
+    "ethics",
+    "gas",
+    "hypothesis",
+    "lens",
+    "maths",
+    "mathematics",
+    "means",
+    "measles",
+    "news",
+    "parenthesis",
+    "physics",
+    "politics",
+    "series",
+    "species",
+    "statistics",
+    "status",
+    "thesis",
+    "thus",
+    "virus",
+    "yes",
+    "always",
+    "sometimes",
+    "whereas",
+    "plus",
 ];
 const PREPOSITIONS: &[&str] = &["in", "on", "at", "for", "with", "from", "of"];
-const HEAD_PREPOSITIONS: &[&str] =
-    &["of", "with", "for", "in", "on", "to", "from", "about", "by"];
+const HEAD_PREPOSITIONS: &[&str] = &[
+    "of", "with", "for", "in", "on", "to", "from", "about", "by", "between", "across", "among",
+    "over", "under", "behind", "per", "during", "after", "before", "within", "without", "against",
+];
 const POSSESSIVES: &[&str] = &["my", "our", "your", "his", "her", "their", "its", "one's"];
 const MAX_GAP: usize = 3;
 const MAX_HEAD_GAP: usize = 2;
@@ -102,6 +136,9 @@ fn agreeing_verb(tokens: &[Token], source: &[char], subject: usize) -> Option<us
         if kind.is_conjunction() || kind.is_pronoun() || kind.is_determiner() {
             return None;
         }
+        if kind.is_noun() && !kind.is_plural_noun() && !preposition && !kind.is_preposition() {
+            return None;
+        }
         if kind.is_verb() && !kind.is_verb_lemma() {
             return None;
         }
@@ -137,7 +174,7 @@ fn inside_a_prepositional_phrase(tokens: &[Token], source: &[char], noun: usize)
             return false;
         };
         let word = text(&tokens[previous], source);
-        if HEAD_PREPOSITIONS.contains(&word.as_str()) {
+        if HEAD_PREPOSITIONS.contains(&word.as_str()) || tokens[previous].kind.is_preposition() {
             return true;
         }
         let kind = &tokens[previous].kind;
@@ -149,16 +186,29 @@ fn inside_a_prepositional_phrase(tokens: &[Token], source: &[char], noun: usize)
     false
 }
 
+fn names_a_proper_name(tokens: &[Token], source: &[char], index: usize) -> bool {
+    let capitalized = tokens[index]
+        .get_str(source)
+        .chars()
+        .next()
+        .is_some_and(char::is_uppercase);
+    capitalized && previous_word(tokens, index).is_some()
+}
+
 impl Linter for PluralSeems {
     fn lint(&mut self, document: &Document) -> Vec<Lint> {
         let source = document.get_source();
         let mut lints = Vec::new();
         for sentence in document.get_tokens().iter_sentences() {
             for index in 0..sentence.len() {
-                if !sentence[index].kind.is_word() || !is_plural_candidate(&sentence[index], source) {
+                if !sentence[index].kind.is_word() || !is_plural_candidate(&sentence[index], source)
+                {
                     continue;
                 }
                 if inside_a_prepositional_phrase(sentence, source, index) {
+                    continue;
+                }
+                if names_a_proper_name(sentence, source, index) {
                     continue;
                 }
                 let Some(verb) = agreeing_verb(sentence, source, index) else {
@@ -179,7 +229,11 @@ impl Linter for PluralSeems {
                     suggestions: vec![Suggestion::ReplaceWith(
                         keeps_case(&word, base).chars().collect(),
                     )],
-                    message: format!("`{}` is plural, so the verb is `{}`.", text(&sentence[index], source), base),
+                    message: format!(
+                        "`{}` is plural, so the verb is `{}`.",
+                        text(&sentence[index], source),
+                        base
+                    ),
                     ..Default::default()
                 });
             }
@@ -202,16 +256,26 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut PluralSeems, text), 0, "PluralSeems fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut PluralSeems, text),
+            0,
+            "PluralSeems fired on {text:?}"
+        );
     }
 
     #[test]
     fn a_plural_subject_takes_the_plural_verb() {
         assert_eq!(fixes("the limits seems low"), ["the limits seem low"]);
         assert_eq!(fixes("the tests looks fine"), ["the tests look fine"]);
-        assert_eq!(fixes("the numbers sounds wrong"), ["the numbers sound wrong"]);
+        assert_eq!(
+            fixes("the numbers sounds wrong"),
+            ["the numbers sound wrong"]
+        );
         assert_eq!(fixes("my legs feels tired"), ["my legs feel tired"]);
-        assert_eq!(fixes("my friends was at the party"), ["my friends were at the party"]);
+        assert_eq!(
+            fixes("my friends was at the party"),
+            ["my friends were at the party"]
+        );
     }
 
     #[test]
@@ -227,7 +291,37 @@ mod tests {
             fixes("usage limits in cc today seems to be lower"),
             ["usage limits in cc today seem to be lower"]
         );
-        assert_eq!(fixes("the tests on main looks broken"), ["the tests on main look broken"]);
+        assert_eq!(
+            fixes("the tests on main looks broken"),
+            ["the tests on main look broken"]
+        );
+    }
+
+    #[test]
+    fn a_head_noun_hides_a_plural_modifier() {
+        allows("the settings window looks way better");
+        allows("the docs page seems out of date");
+        allows("my tests folder looks fine");
+        allows("the config files list looks complete");
+    }
+
+    #[test]
+    fn other_prepositional_heads_hide_the_subject() {
+        allows("the gap between the tests seems small.");
+        allows("the average across the runs seems stable.");
+        allows("the difference among the builds looks huge.");
+        allows("the latency over the requests looks flat.");
+        allows("the cost per the units seems high.");
+        allows("the bug under the tests looks obvious.");
+        allows("the log behind the crashes seems unreadable.");
+    }
+
+    #[test]
+    fn plural_proper_names_take_a_singular_verb() {
+        allows("the United States seems unstable.");
+        allows("the Philippines looks great.");
+        allows("the Bahamas looks beautiful.");
+        allows("The United States Was fine.");
     }
 
     #[test]

@@ -3,20 +3,22 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use rune::{
-    AnyWindowSpec, App, AppHandle, AppSpec, Cx, El, OverlayHandle, RunOptions, Tray, TrayEvent,
-    TrayIcon, TrayItem, TraySpec, Tx, WindowSpec, col, run_windows_with, text,
+    AnyWindowSpec, App, AppHandle, AppSpec, Cx, El, OverlayHandle, RunOptions, Shortcut, Tray,
+    TrayEvent, TrayIcon, TrayItem, TraySpec, Tx, WindowSpec, col, run_windows_with, text,
 };
 
 use crate::controller::{Controller, Effect, Event};
-use crate::native::{HarperRules, PlatformInput, saved_settings};
+use crate::native::{HarperRules, PlatformInput, first_launch, saved_settings};
 use crate::overlay::{self, Card};
-use crate::popup::State;
+use crate::popup::{Outcome, State};
 use crate::settings::{self, Pane, TryLink, Ui};
 use crate::shortcut::{self, Keys, Live};
 use crate::worker;
 
 const BUSY_TICK: Duration = Duration::from_millis(25);
 const IDLE_TICK: Duration = Duration::from_millis(200);
+const QUIT_GRACE: Duration = Duration::from_secs(3);
+const STOPPED: &str = "the checker is not responding, reopen Mend";
 const ICON: u32 = 32;
 
 pub struct Shell {
@@ -27,18 +29,22 @@ pub struct Shell {
     inbox: Receiver<Event>,
     tray: Option<Tray>,
     problems: Vec<String>,
-    app: AppHandle<Shell>,
+    app: Option<AppHandle<Shell>>,
+    settings: Option<AppHandle<Ui>>,
     started: Instant,
     keys: bool,
     registry: Arc<dyn Keys>,
     tries: TryLink,
-    installed: bool,
+    tooltip: Option<String>,
+    greeting: bool,
+    quitting: Option<Instant>,
+    released: bool,
     errors: Vec<String>,
 }
 
 impl Shell {
-    fn new(
-        app: AppHandle<Shell>,
+    fn build(
+        app: Option<AppHandle<Shell>>,
         press: Sender<Event>,
         jobs: Sender<Effect>,
         inbox: Receiver<Event>,
@@ -55,13 +61,31 @@ impl Shell {
             tray: None,
             problems,
             app,
+            settings: None,
             started: Instant::now(),
             keys: false,
             registry,
             tries,
-            installed: false,
+            tooltip: None,
+            greeting: false,
+            quitting: None,
+            released: false,
             errors: Vec::new(),
         }
+    }
+
+    fn detached() -> Self {
+        let (press, inbox) = channel::<Event>();
+        let (jobs, _) = channel::<Effect>();
+        Shell::build(
+            None,
+            press,
+            jobs,
+            inbox,
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::detached(),
+            Vec::new(),
+        )
     }
 
     pub fn press(&self) -> Sender<Event> {
@@ -70,13 +94,28 @@ impl Shell {
 
     pub fn trigger(&mut self) -> bool {
         let changed = self.deliver(Event::Trigger);
-        self.app.wake();
+        self.wake();
         changed
+    }
+
+    fn wake(&self) {
+        if let Some(app) = &self.app {
+            app.wake();
+        }
+    }
+
+    fn stop(&self) {
+        if let Some(app) = &self.app {
+            app.quit();
+        }
     }
 
     fn deliver(&mut self, event: Event) -> bool {
         if let Event::Tried(attempt) = &event {
             self.tries.deliver(attempt.clone());
+        }
+        if let Event::Released = &event {
+            self.released = true;
         }
         let mut changed = false;
         for effect in self.controller.event(event) {
@@ -89,15 +128,17 @@ impl Shell {
         match effect {
             Effect::Show { state, keys } => self.show(state, keys),
             Effect::Hide => self.hide(),
-            work => {
-                let _ = self.jobs.send(work);
-                false
-            }
+            work => match self.jobs.send(work) {
+                Ok(()) => false,
+                Err(_) => self.deliver(Event::Unavailable(STOPPED.to_string())),
+            },
         }
     }
 
     fn show(&mut self, state: State, keys: bool) -> bool {
-        let Some(overlay) = self.overlay.clone() else { return false };
+        let Some(overlay) = self.overlay.clone() else {
+            return false;
+        };
         overlay.update(move |card, _| card.state = state);
         overlay.show();
         if keys {
@@ -126,14 +167,16 @@ impl Shell {
     }
 
     fn interval(&self) -> Duration {
-        if self.controller.busy() { BUSY_TICK } else { IDLE_TICK }
+        if self.controller.busy() || self.quitting.is_some() {
+            BUSY_TICK
+        } else {
+            IDLE_TICK
+        }
     }
 
     fn tick(&mut self) -> bool {
-        if !self.installed {
-            self.installed = true;
-            self.install();
-        }
+        self.install();
+        self.refresh_tooltip();
         let mut events: Vec<Event> = Vec::new();
         while let Ok(event) = self.inbox.try_recv() {
             events.push(event);
@@ -143,25 +186,95 @@ impl Shell {
         for event in events {
             changed |= self.deliver(event);
         }
+        if std::mem::take(&mut self.greeting) {
+            self.open_settings(Pane::General);
+        }
+        if let Some(requested) = self.quitting
+            && (self.released || requested.elapsed() >= QUIT_GRACE)
+        {
+            self.quitting = None;
+            self.stop();
+        }
         changed
     }
 
     fn install(&mut self) {
-        if let Err(message) = self.registry.install() {
-            self.errors = vec![format!("check-selection unavailable: {message}")];
-            if let Some(tray) = &self.tray {
-                tray.set_menu(menu(&self.problems, &self.errors));
+        let errors = match self.registry.install() {
+            Ok(()) => Vec::new(),
+            Err(message) => vec![format!("check-selection unavailable: {message}")],
+        };
+        if errors == self.errors {
+            return;
+        }
+        self.errors = errors;
+        if let Some(tray) = &self.tray {
+            tray.set_menu(menu(&self.problems, &self.errors));
+        }
+    }
+
+    fn refresh_tooltip(&mut self) {
+        let shortcut = self.registry.shortcut();
+        let wanted = tooltip(&shortcut);
+        if self.tooltip.as_deref() == Some(wanted.as_str()) {
+            return;
+        }
+        if let Some(tray) = &self.tray {
+            tray.set_tooltip(wanted.clone());
+        }
+        crate::popup::view::set_chord(&shortcut::chord(&shortcut));
+        self.tooltip = Some(wanted);
+    }
+
+    fn open_settings(&mut self, pane: Pane) {
+        if let Some(settings) = &self.settings {
+            open(settings, pane);
+        }
+    }
+
+    fn quit(&mut self) {
+        if self.quitting.is_some() {
+            return;
+        }
+        self.restore();
+        if self.controller.reviewing() {
+            self.deliver(Event::Outcome(Outcome::Cancel));
+        }
+        self.quitting = Some(Instant::now());
+        self.wake();
+    }
+
+    fn restore(&mut self) {
+        self.released = false;
+        let _ = self.jobs.send(Effect::Release);
+    }
+
+    fn restore_and_wait(&mut self) {
+        if self.quitting.is_none() {
+            self.restore();
+            self.quitting = Some(Instant::now());
+        }
+        let deadline = Instant::now() + QUIT_GRACE;
+        while !self.released {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            match self.inbox.recv_timeout(left) {
+                Ok(Event::Released) => self.released = true,
+                Ok(_) => {}
+                Err(_) => return,
             }
         }
     }
 }
 
 fn view(_: &Shell, _: &mut Cx<Shell>) -> El {
-    col().w_full().h_full().padding(24.0).center().child(text("Mend is in the tray"))
-}
-
-fn placeholder() -> Shell {
-    panic!("mend builds its shell through App::init")
+    col()
+        .w_full()
+        .h_full()
+        .padding(24.0)
+        .center()
+        .child(text("Mend is in the tray"))
 }
 
 fn poll(shell: &mut Shell, _t: f64, tx: &mut Tx) -> bool {
@@ -170,41 +283,86 @@ fn poll(shell: &mut Shell, _t: f64, tx: &mut Tx) -> bool {
     changed
 }
 
+fn tooltip(shortcut: &Shortcut) -> String {
+    format!(
+        "Mend: select text, then press {}",
+        shortcut::chord(shortcut)
+    )
+}
+
+fn reopened(shell: &mut Shell, _visible: bool, _tx: &mut Tx) -> bool {
+    shell.open_settings(Pane::General);
+    true
+}
+
+fn quit_hook(shell: &mut Shell, _tx: &mut Tx) {
+    shell.restore_and_wait();
+}
+
 pub fn window(problems: Vec<String>) -> AnyWindowSpec {
     let mut app = App::new(AppSpec {
         poll: Some(poll),
-        ..AppSpec::new("Mend", (360.0, 200.0), placeholder, view)
+        ..AppSpec::new("Mend", (360.0, 200.0), Shell::detached, view)
     });
     let handle = app.handle();
     let (press, inbox) = channel::<Event>();
-    let jobs = worker::spawn(PlatformInput, HarperRules::new, press.clone());
+    let jobs = worker::spawn(PlatformInput::new(), HarperRules::new, press.clone());
     let tries = TryLink::live(jobs.clone());
-    let accelerator = saved_settings().shortcut.unwrap_or_else(|| shortcut::DEFAULT.to_string());
-    let registry: Arc<dyn Keys> =
-        Arc::new(Live::new(handle.clone(), press.clone(), shortcut::parse(&accelerator)));
-    let ui = Ui::new(
+    let accelerator = saved_settings()
+        .shortcut
+        .unwrap_or_else(|| shortcut::DEFAULT.to_string());
+    let registry: Arc<dyn Keys> = Arc::new(Live::new(
+        handle.clone(),
+        press.clone(),
+        shortcut::parse(&accelerator),
+    ));
+    let mut ui = Ui::new(
         Box::new(settings::Disk),
         registry.clone(),
         tries.clone(),
         problems.clone(),
         shortcut::owner(),
     );
+    let quitting = handle.clone();
+    ui.on_quit(move || {
+        quitting.update(|shell, _| shell.quit());
+        quitting.wake();
+    });
     let (window, _) = app.window(settings::window_spec(ui));
-    let mut shell =
-        Shell::new(handle.clone(), press.clone(), jobs, inbox, registry, tries, problems.clone());
-    match tray(handle.clone(), press, window, &problems, &accelerator) {
+    let chord = shortcut::parse(&accelerator);
+    let tip = tooltip(&chord);
+    crate::popup::view::set_chord(&shortcut::chord(&chord));
+    let mut shell = Shell::build(
+        Some(handle.clone()),
+        press.clone(),
+        jobs,
+        inbox,
+        registry,
+        tries,
+        problems.clone(),
+    );
+    shell.settings = Some(window.clone());
+    shell.greeting = first_launch();
+    shell.tooltip = Some(tip.clone());
+    match tray(handle.clone(), press, window, &problems, tip) {
         Ok(tray) => shell.tray = Some(tray),
         Err(error) => eprintln!("mend: the tray icon is unavailable: {error}"),
     }
     let card = app.overlay(overlay::spec(), Card::new(shell.press()));
     handle.update(move |shell, _| shell.overlay = Some(card));
     handle.update(|_, tx| tx.wake_after(BUSY_TICK));
-    let app = app.windowless().init(move || shell);
+    let app = app
+        .windowless()
+        .on_reopen(reopened)
+        .on_quit(quit_hook)
+        .init(move || shell);
     WindowSpec::from_app("mend", app).boxed()
 }
 
 pub fn run(problems: Vec<String>) {
-    run_windows_with(RunOptions { accessory: true }, move |_| vec![window(problems.clone())]);
+    run_windows_with(RunOptions { accessory: true }, move |_| {
+        vec![window(problems.clone())]
+    });
 }
 
 fn tray(
@@ -212,9 +370,8 @@ fn tray(
     press: Sender<Event>,
     settings: AppHandle<Ui>,
     problems: &[String],
-    accelerator: &str,
+    tooltip: String,
 ) -> Result<Tray, rune::TrayError> {
-    let tooltip = format!("Mend: select text, then press {accelerator}");
     let spec = TraySpec::new("dev.mend.app", "Mend", icon())
         .tooltip(tooltip)
         .menu(menu(problems, &[]));
@@ -230,7 +387,10 @@ fn tray(
             }
             "settings" => open(&general, Pane::General),
             "try" => open(&writing, Pane::Writing),
-            "quit" => quit.quit(),
+            "quit" => {
+                quit.update(|shell, _| shell.quit());
+                quit.wake();
+            }
             _ => {}
         },
         TrayEvent::Activate { token } => match token {
@@ -311,6 +471,21 @@ fn segment(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
 mod tests {
     use super::*;
 
+    fn quiet() -> (Shell, Receiver<Effect>) {
+        let (press, inbox) = channel::<Event>();
+        let (jobs, effects) = channel::<Effect>();
+        let shell = Shell::build(
+            None,
+            press,
+            jobs,
+            inbox,
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::detached(),
+            Vec::new(),
+        );
+        (shell, effects)
+    }
+
     #[test]
     fn the_menu_lists_the_actions_and_the_problems() {
         let items = menu(&["the primary selection is unavailable".to_string()], &[]);
@@ -353,6 +528,135 @@ mod tests {
         let alpha = |x: u32, y: u32| pixels[((y * ICON + x) * 4 + 3) as usize];
         assert!(alpha(16, 2) > 200, "the disc is solid at the top");
         assert_eq!(alpha(0, 0), 0, "the corner stays clear");
-        assert!(alpha(16, 19) < alpha(16, 12), "the check is cut out of the disc");
+        assert!(
+            alpha(16, 19) < alpha(16, 12),
+            "the check is cut out of the disc"
+        );
+    }
+
+    #[test]
+    fn the_tooltip_names_the_chord_the_user_presses() {
+        let text = tooltip(&shortcut::parse("ctrl+alt+j"));
+        assert_eq!(
+            text,
+            format!(
+                "Mend: select text, then press {}",
+                shortcut::chord(&shortcut::parse("ctrl+alt+j"))
+            )
+        );
+        if !cfg!(target_os = "macos") {
+            assert_eq!(text, "Mend: select text, then press Ctrl+Alt+J");
+        }
+    }
+
+    #[test]
+    fn quitting_a_review_releases_the_clipboard_before_the_process_ends() {
+        let (mut shell, effects) = quiet();
+        shell.deliver(Event::Trigger);
+        let session = shell.controller.session();
+        shell.deliver(Event::Captured(session, Ok("I apreciate it".to_string())));
+        shell.deliver(Event::Checked(
+            session,
+            crate::fake::issues("I apreciate it"),
+        ));
+        assert!(shell.controller.reviewing(), "a review is open");
+        shell.quit();
+        let mut asked: Vec<Effect> = Vec::new();
+        while let Ok(effect) = effects.try_recv() {
+            asked.push(effect);
+        }
+        let last = asked
+            .iter()
+            .rev()
+            .find(|effect| !matches!(effect, Effect::Record(_)));
+        assert_eq!(last, Some(&Effect::Release), "{asked:?}");
+        assert!(shell.quitting.is_some(), "the quit waits for the release");
+        assert_eq!(
+            shell.interval(),
+            BUSY_TICK,
+            "the wait is polled at the busy interval"
+        );
+    }
+
+    #[test]
+    fn a_second_quit_keeps_the_first_wait() {
+        let (mut shell, _effects) = quiet();
+        shell.quit();
+        let first = shell.quitting;
+        shell.quit();
+        assert_eq!(shell.quitting, first, "the wait does not restart");
+    }
+
+    #[test]
+    fn the_quit_waits_for_the_worker_to_acknowledge_the_release() {
+        let (mut shell, _effects) = quiet();
+        shell.quit();
+        shell.tick();
+        assert!(
+            shell.quitting.is_some(),
+            "an unacknowledged release holds the quit"
+        );
+        shell.deliver(Event::Released);
+        shell.tick();
+        assert!(
+            shell.quitting.is_none(),
+            "the acknowledgement lets the quit go"
+        );
+    }
+
+    #[test]
+    fn a_release_that_never_answers_still_lets_the_quit_go() {
+        let (mut shell, _effects) = quiet();
+        shell.quit();
+        shell.quitting = Instant::now().checked_sub(QUIT_GRACE);
+        shell.tick();
+        assert!(shell.quitting.is_none(), "the wait is capped");
+    }
+
+    #[test]
+    fn an_os_quit_restores_the_clipboard_before_the_process_ends() {
+        let (mut shell, effects) = quiet();
+        let press = shell.press();
+        let ack = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            let _ = press.send(Event::Released);
+        });
+        shell.restore_and_wait();
+        ack.join().expect("the acknowledgement thread ends");
+        assert!(shell.released, "the quit waited for the release");
+        let mut asked: Vec<Effect> = Vec::new();
+        while let Ok(effect) = effects.try_recv() {
+            asked.push(effect);
+        }
+        assert_eq!(
+            asked,
+            [Effect::Release],
+            "the clipboard is put back on any quit"
+        );
+    }
+
+    #[test]
+    fn a_worker_that_is_gone_says_so_instead_of_dropping_the_job() {
+        let (press, inbox) = channel::<Event>();
+        let (jobs, effects) = channel::<Effect>();
+        drop(effects);
+        let mut shell = Shell::build(
+            None,
+            press,
+            jobs,
+            inbox,
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::detached(),
+            Vec::new(),
+        );
+        shell.deliver(Event::Trigger);
+        assert_eq!(shell.controller.problem(), Some(STOPPED));
+    }
+
+    #[test]
+    fn a_shell_without_a_window_handle_still_ticks() {
+        let mut shell = Shell::detached();
+        assert!(!shell.tick(), "an unwired shell has nothing to show");
+        assert_eq!(shell.interval(), IDLE_TICK);
     }
 }

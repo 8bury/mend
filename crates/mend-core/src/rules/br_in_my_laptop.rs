@@ -1,5 +1,5 @@
 use harper_core::linting::{Lint, LintKind, Linter, Suggestion};
-use harper_core::{Document, Token, TokenStringExt};
+use harper_core::{Document, Token, TokenKind, TokenStringExt};
 
 pub struct InMyLaptop;
 
@@ -23,8 +23,9 @@ const DEVICES: &[&str] = &[
     "monitors",
     "desktop",
     "desktops",
-    "notebook",
-    "notebooks",
+];
+const CONTAINERS: &[&str] = &[
+    "bag", "case", "charger", "cover", "dock", "folder", "holder", "mount", "sleeve", "stand",
 ];
 const POSSESSIVES: &[&str] = &["my", "your", "his", "her", "our", "their", "the"];
 const ACTION_VERBS: &[&str] = &[
@@ -165,6 +166,22 @@ fn next_word(tokens: &[Token], index: usize) -> Option<usize> {
     None
 }
 
+fn previous_content_word(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut cursor = index;
+    while cursor > 0 {
+        cursor -= 1;
+        if tokens[cursor].kind.is_word() {
+            return Some(cursor);
+        }
+        if !tokens[cursor].kind.is_whitespace()
+            && !matches!(tokens[cursor].kind, TokenKind::Punctuation(_))
+        {
+            return None;
+        }
+    }
+    None
+}
+
 fn acts_on_a_device(token: &Token, source: &[char]) -> bool {
     let word = text(token, source);
     if LINKING.contains(&word.as_str()) {
@@ -175,7 +192,7 @@ fn acts_on_a_device(token: &Token, source: &[char]) -> bool {
 }
 
 fn driven_by_a_verb(tokens: &[Token], source: &[char], index: usize) -> bool {
-    let Some(before) = previous_word(tokens, index) else {
+    let Some(before) = previous_content_word(tokens, index) else {
         return false;
     };
     if acts_on_a_device(&tokens[before], source) {
@@ -187,6 +204,18 @@ fn driven_by_a_verb(tokens: &[Token], source: &[char], index: usize) -> bool {
     previous_word(tokens, before).is_some_and(|verb| acts_on_a_device(&tokens[verb], source))
 }
 
+fn starts_a_phrase(tokens: &[Token], index: usize) -> bool {
+    index == 0
+        || tokens[index - 1].kind.is_whitespace()
+        || matches!(tokens[index - 1].kind, TokenKind::Punctuation(_))
+}
+
+fn names_a_container(tokens: &[Token], source: &[char], device: usize) -> bool {
+    next_word(tokens, device).is_some_and(|next| {
+        CONTAINERS.contains(&text(&tokens[next], source).as_str()) || tokens[next].kind.is_noun()
+    })
+}
+
 impl Linter for InMyLaptop {
     fn lint(&mut self, document: &Document) -> Vec<Lint> {
         let source = document.get_source();
@@ -196,7 +225,7 @@ impl Linter for InMyLaptop {
                 if !sentence[index].kind.is_word() || text(&sentence[index], source) != "in" {
                     continue;
                 }
-                if !sentence[index - 1].kind.is_whitespace() {
+                if !starts_a_phrase(sentence, index) {
                     continue;
                 }
                 let Some(determiner) = next_word(sentence, index) else {
@@ -209,6 +238,9 @@ impl Linter for InMyLaptop {
                     continue;
                 };
                 if !DEVICES.contains(&text(&sentence[device], source).as_str()) {
+                    continue;
+                }
+                if names_a_container(sentence, source, device) {
                     continue;
                 }
                 if !driven_by_a_verb(sentence, source, index) {
@@ -242,7 +274,11 @@ mod tests {
     }
 
     fn allows(text: &str) {
-        assert_eq!(support::lint_count(&mut InMyLaptop, text), 0, "InMyLaptop fired on {text:?}");
+        assert_eq!(
+            support::lint_count(&mut InMyLaptop, text),
+            0,
+            "InMyLaptop fired on {text:?}"
+        );
     }
 
     #[test]
@@ -251,12 +287,27 @@ mod tests {
             fixes("choose the best ones to display in my laptop"),
             ["choose the best ones to display on my laptop"]
         );
-        assert_eq!(fixes("i installed it in my pc"), ["i installed it on my pc"]);
+        assert_eq!(
+            fixes("i installed it in my pc"),
+            ["i installed it on my pc"]
+        );
         assert_eq!(fixes("Play it in your phone."), ["Play it on your phone."]);
-        assert_eq!(fixes("I saw it in the screen."), ["I saw it on the screen."]);
-        assert_eq!(fixes("She runs it in her desktop."), ["She runs it on her desktop."]);
-        assert_eq!(fixes("Save it in the computer."), ["Save it on the computer."]);
-        assert_eq!(fixes("Open it in the monitor."), ["Open it on the monitor."]);
+        assert_eq!(
+            fixes("I saw it in the screen."),
+            ["I saw it on the screen."]
+        );
+        assert_eq!(
+            fixes("She runs it in her desktop."),
+            ["She runs it on her desktop."]
+        );
+        assert_eq!(
+            fixes("Save it in the computer."),
+            ["Save it on the computer."]
+        );
+        assert_eq!(
+            fixes("Open it in the monitor."),
+            ["Open it on the monitor."]
+        );
     }
 
     #[test]
@@ -267,6 +318,30 @@ mod tests {
         allows("There is a crack in the screen.");
         allows("The app is in my phone.");
         allows("Put the sticker in my notebook.");
+    }
+
+    #[test]
+    fn containers_and_covers_take_in() {
+        allows("I keep it in my phone case.");
+        allows("I saved it in my notebook folder.");
+        allows("I saved it in my desktop folder.");
+        allows("I keep the cable in my laptop bag.");
+        allows("I keep it in my laptop bag.");
+        allows("I stored it in my phone stand.");
+        allows("I wrote it in my notebook.");
+        allows("I noted it in my notebook.");
         allows("I keep the notes in my phone case.");
+    }
+
+    #[test]
+    fn a_phrase_after_punctuation_still_fires() {
+        assert_eq!(
+            fixes("I saved it (in my laptop)."),
+            ["I saved it (on my laptop)."]
+        );
+        assert_eq!(
+            fixes("I saved it, in my laptop."),
+            ["I saved it, on my laptop."]
+        );
     }
 }

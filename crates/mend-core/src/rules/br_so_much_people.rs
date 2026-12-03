@@ -1,5 +1,5 @@
 use harper_core::linting::{Lint, LintKind, Linter, Suggestion};
-use harper_core::{Document, Token, TokenStringExt};
+use harper_core::{Document, Punctuation, Token, TokenKind, TokenStringExt};
 
 pub struct SoMuchPeople;
 
@@ -55,6 +55,11 @@ const UNCOUNTABLE: &[&str] = &[
     "evidence",
     "experience",
 ];
+const AUXILIARIES: &[&str] = &[
+    "am", "are", "can", "could", "did", "do", "does", "had", "has", "have", "is", "may", "might",
+    "must", "shall", "should", "was", "were", "will", "would",
+];
+const MAX_MODIFIERS: usize = 3;
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
@@ -83,7 +88,38 @@ fn is_uncountable(token: &Token, source: &[char]) -> bool {
 }
 
 fn modifies_a_plural(tokens: &[Token], index: usize) -> bool {
-    next_word(tokens, index).is_some_and(|next| tokens[next].kind.is_plural_noun())
+    let mut steps = 0;
+    let mut hyphen = false;
+    for token in tokens.iter().skip(index + 1) {
+        if token.kind.is_whitespace() {
+            continue;
+        }
+        if matches!(token.kind, TokenKind::Punctuation(Punctuation::Hyphen)) {
+            hyphen = true;
+            continue;
+        }
+        if !token.kind.is_word() {
+            return false;
+        }
+        let kind = &token.kind;
+        if kind.is_plural_noun() {
+            return true;
+        }
+        if !hyphen
+            && (kind.is_conjunction()
+                || kind.is_pronoun()
+                || kind.is_determiner()
+                || kind.is_preposition())
+        {
+            return false;
+        }
+        hyphen = false;
+        steps += 1;
+        if steps > MAX_MODIFIERS {
+            return false;
+        }
+    }
+    false
 }
 
 impl Linter for SoMuchPeople {
@@ -108,6 +144,9 @@ impl Linter for SoMuchPeople {
                         continue;
                     }
                     let kind = &sentence[noun].kind;
+                    if kind.is_auxiliary_verb() || AUXILIARIES.contains(&word.as_str()) {
+                        continue;
+                    }
                     if kind.is_mass_noun() {
                         continue;
                     }
@@ -118,9 +157,12 @@ impl Linter for SoMuchPeople {
                     lints.push(Lint {
                         span: sentence[index].span,
                         lint_kind: LintKind::Agreement,
-                        suggestions: vec![Suggestion::replace_with_match_case_str("many", original)],
-                        message: "A countable plural takes `many`: `so many people`, `too many things`."
-                            .to_owned(),
+                        suggestions: vec![Suggestion::replace_with_match_case_str(
+                            "many", original,
+                        )],
+                        message:
+                            "A countable plural takes `many`: `so many people`, `too many things`."
+                                .to_owned(),
                         ..Default::default()
                     });
                     continue;
@@ -164,16 +206,40 @@ mod tests {
     }
 
     #[test]
+    fn much_before_a_verb_stays_much() {
+        allows("I forgot how much does it cost.");
+        allows("Do you know how much does it cost?");
+        allows("how much does this cost");
+        allows("I wonder how much is left.");
+        allows("Tell me how much was spent.");
+    }
+
+    #[test]
     fn much_becomes_many_before_a_plural() {
         assert_eq!(
             fixes("there's so much people that could help build it"),
             ["there's so many people that could help build it"]
         );
-        assert_eq!(fixes("I have too much things to do."), ["I have too many things to do."]);
-        assert_eq!(fixes("How much friends do you have?"), ["How many friends do you have?"]);
-        assert_eq!(fixes("Much people came to the talk."), ["Many people came to the talk."]);
-        assert_eq!(fixes("So much meetings this week."), ["So many meetings this week."]);
-        assert_eq!(fixes("there's too much emails in my inbox"), ["there's too many emails in my inbox"]);
+        assert_eq!(
+            fixes("I have too much things to do."),
+            ["I have too many things to do."]
+        );
+        assert_eq!(
+            fixes("How much friends do you have?"),
+            ["How many friends do you have?"]
+        );
+        assert_eq!(
+            fixes("Much people came to the talk."),
+            ["Many people came to the talk."]
+        );
+        assert_eq!(
+            fixes("So much meetings this week."),
+            ["So many meetings this week."]
+        );
+        assert_eq!(
+            fixes("there's too much emails in my inbox"),
+            ["there's too many emails in my inbox"]
+        );
     }
 
     #[test]
@@ -203,11 +269,20 @@ mod tests {
 
     #[test]
     fn many_becomes_much_before_an_uncountable() {
-        assert_eq!(fixes("we have many work to do today"), ["we have much work to do today"]);
+        assert_eq!(
+            fixes("we have many work to do today"),
+            ["we have much work to do today"]
+        );
         assert_eq!(fixes("too many money"), ["too much money"]);
-        assert_eq!(fixes("i have many homework today"), ["i have much homework today"]);
+        assert_eq!(
+            fixes("i have many homework today"),
+            ["i have much homework today"]
+        );
         assert_eq!(fixes("Many advice here"), ["Much advice here"]);
-        assert_eq!(fixes("she has too many patience"), ["she has too much patience"]);
+        assert_eq!(
+            fixes("she has too many patience"),
+            ["she has too much patience"]
+        );
     }
 
     #[test]
@@ -219,5 +294,9 @@ mod tests {
         allows("many music festivals");
         allows("many food trucks");
         allows("many people");
+        allows("many coffee shop owners");
+        allows("many time zone conversions");
+        allows("We have many work related tasks.");
+        allows("We need many work-from-home days.");
     }
 }

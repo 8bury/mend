@@ -1,8 +1,13 @@
-use std::sync::mpsc::{Sender, channel};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
+use mend_core::history::Entry;
 use mend_core::{Issue, Options};
 
 use crate::controller::{Attempt, Effect, Event};
+
+const CRASHED: &str = "the checker stopped working, try the check again";
+const UNAVAILABLE: &str = "the checker could not start, reopen Mend";
 
 pub trait Input {
     type Held;
@@ -10,6 +15,9 @@ pub trait Input {
     fn capture(&mut self) -> Result<(String, Self::Held), String>;
     fn replace(&mut self, held: Self::Held, text: &str) -> Result<(), String>;
     fn cancel(&mut self, held: Self::Held);
+    fn keep(&mut self, _text: &str) -> bool {
+        false
+    }
 }
 
 pub trait Rules {
@@ -17,6 +25,7 @@ pub trait Rules {
     fn add_word(&mut self, word: &str) -> Result<(), String>;
     fn attempt(&mut self, text: &str) -> Attempt;
     fn reconfigure(&mut self, options: Options);
+    fn record(&mut self, _entry: &Entry) {}
 }
 
 pub struct Worker<I: Input, R: Rules> {
@@ -27,7 +36,11 @@ pub struct Worker<I: Input, R: Rules> {
 
 impl<I: Input, R: Rules> Worker<I, R> {
     pub fn new(input: I, rules: R) -> Self {
-        Worker { input, rules, selection: None }
+        Worker {
+            input,
+            rules,
+            selection: None,
+        }
     }
 
     pub fn input(&mut self) -> &mut I {
@@ -40,20 +53,24 @@ impl<I: Input, R: Rules> Worker<I, R> {
 
     pub fn perform(&mut self, effect: Effect) -> Option<Event> {
         match effect {
-            Effect::Capture => Some(Event::Captured(self.capture())),
-            Effect::Check => Some(Event::Checked(self.check())),
-            Effect::AddWord(word) => Some(Event::Rechecked(self.add_word(&word))),
-            Effect::Replace(text) => Some(Event::Applied(self.replace(&text))),
+            Effect::Capture(session) => Some(Event::Captured(session, self.capture())),
+            Effect::Check(session) => Some(Event::Checked(session, self.check())),
+            Effect::AddWord(session, word) => Some(Event::Rechecked(session, self.add_word(&word))),
+            Effect::Replace(session, text) => Some(Event::Applied(session, self.replace(&text))),
             Effect::Try(text) => Some(Event::Tried(self.rules.attempt(&text))),
             Effect::Reconfigure(options) => {
                 self.rules.reconfigure(options);
+                None
+            }
+            Effect::Record(entry) => {
+                self.rules.record(&entry);
                 None
             }
             Effect::Release => {
                 if let Some((_, held)) = self.selection.take() {
                     self.input.cancel(held);
                 }
-                None
+                Some(Event::Released)
             }
             Effect::Show { .. } | Effect::Hide => None,
         }
@@ -79,73 +96,208 @@ impl<I: Input, R: Rules> Worker<I, R> {
     }
 
     fn replace(&mut self, text: &str) -> Result<(), String> {
-        let Some((_, held)) = self.selection.take() else { return Ok(()) };
-        self.input.replace(held, text)
+        let Some((_, held)) = self.selection.take() else {
+            return Ok(());
+        };
+        let Err(message) = self.input.replace(held, text) else {
+            return Ok(());
+        };
+        if self.input.keep(text) {
+            return Err(format!(
+                "{message}. Your corrected text is on the clipboard"
+            ));
+        }
+        Err(message)
     }
 }
 
-pub fn spawn<I, R>(input: I, build: impl FnOnce() -> R + Send + 'static, events: Sender<Event>) -> Sender<Effect>
+pub fn spawn<I, R>(
+    input: I,
+    build: impl FnOnce() -> R + Send + 'static,
+    events: Sender<Event>,
+) -> Sender<Effect>
 where
     I: Input + Send + 'static,
     R: Rules + Send + 'static,
     I::Held: Send + 'static,
 {
     let (effects, jobs) = channel::<Effect>();
-    std::thread::Builder::new()
+    let report = events.clone();
+    let running = std::thread::Builder::new()
         .name("mend-worker".to_string())
-        .spawn(move || {
-            let mut worker = Worker::new(input, build());
-            while let Ok(effect) = jobs.recv() {
-                if let Some(event) = worker.perform(effect)
-                    && events.send(event).is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .expect("the worker thread starts");
+        .spawn(move || run(input, build, events, jobs));
+    if let Err(error) = running {
+        let _ = report.send(Event::Unavailable(format!("{UNAVAILABLE} ({error})")));
+    }
     effects
+}
+
+fn run<I, R>(input: I, build: impl FnOnce() -> R, events: Sender<Event>, jobs: Receiver<Effect>)
+where
+    I: Input,
+    R: Rules,
+{
+    let Ok(rules) = catch_unwind(AssertUnwindSafe(build)) else {
+        let _ = events.send(Event::Unavailable(UNAVAILABLE.to_string()));
+        return;
+    };
+    let mut worker = Worker::new(input, rules);
+    while let Ok(effect) = jobs.recv() {
+        let event = match catch_unwind(AssertUnwindSafe(|| worker.perform(effect))) {
+            Ok(event) => event,
+            Err(_) => Some(Event::Failed(CRASHED.to_string())),
+        };
+        if let Some(event) = event
+            && events.send(event).is_err()
+        {
+            break;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::fake::{FakeInput, FakeRules};
+    use std::time::Duration;
+
+    const LIMIT: Duration = Duration::from_secs(10);
 
     #[test]
     fn replacing_takes_the_selection_out_of_the_worker() {
         let mut worker = Worker::new(
-            FakeInput { captures: vec![Ok("teh cat".to_string())], ..FakeInput::default() },
+            FakeInput {
+                captures: vec![Ok("teh cat".to_string())],
+                ..FakeInput::default()
+            },
             FakeRules::default(),
         );
-        assert_eq!(worker.perform(Effect::Capture), Some(Event::Captured(Ok("teh cat".to_string()))));
-        assert_eq!(worker.perform(Effect::Replace("the cat".to_string())), Some(Event::Applied(Ok(()))));
-        assert_eq!(worker.input.replaced, vec![("teh cat".to_string(), "the cat".to_string())]);
-        assert_eq!(worker.perform(Effect::Release), None);
-        assert!(worker.input.cancelled.is_empty(), "the selection is gone after a replace");
+        assert_eq!(
+            worker.perform(Effect::Capture(1)),
+            Some(Event::Captured(1, Ok("teh cat".to_string())))
+        );
+        assert_eq!(
+            worker.perform(Effect::Replace(1, "the cat".to_string())),
+            Some(Event::Applied(1, Ok(())))
+        );
+        assert_eq!(
+            worker.input.replaced,
+            vec![("teh cat".to_string(), "the cat".to_string())]
+        );
+        assert_eq!(worker.perform(Effect::Release), Some(Event::Released));
+        assert!(
+            worker.input.cancelled.is_empty(),
+            "the selection is gone after a replace"
+        );
     }
 
     #[test]
     fn a_captured_selection_is_checked_and_released_on_cancel() {
         let mut worker = Worker::new(
-            FakeInput { captures: vec![Ok("teh cat".to_string())], ..FakeInput::default() },
+            FakeInput {
+                captures: vec![Ok("teh cat".to_string())],
+                ..FakeInput::default()
+            },
             FakeRules::default(),
         );
-        worker.perform(Effect::Capture);
-        assert_eq!(worker.perform(Effect::Check), Some(Event::Checked(Vec::new())));
-        assert_eq!(worker.perform(Effect::Release), None);
+        worker.perform(Effect::Capture(7));
+        assert_eq!(
+            worker.perform(Effect::Check(7)),
+            Some(Event::Checked(7, Vec::new()))
+        );
+        assert_eq!(worker.perform(Effect::Release), Some(Event::Released));
         assert_eq!(worker.input.cancelled, vec!["teh cat".to_string()]);
+    }
+
+    #[test]
+    fn a_release_answers_even_when_nothing_is_held() {
+        let mut worker = Worker::new(FakeInput::default(), FakeRules::default());
+        assert_eq!(worker.perform(Effect::Release), Some(Event::Released));
+        assert!(worker.input.cancelled.is_empty());
     }
 
     #[test]
     fn a_capture_error_reaches_the_controller() {
         let mut worker = Worker::new(
-            FakeInput { captures: vec![Err("Select some text first".to_string())], ..FakeInput::default() },
+            FakeInput {
+                captures: vec![Err("Select some text first".to_string())],
+                ..FakeInput::default()
+            },
             FakeRules::default(),
         );
         assert_eq!(
-            worker.perform(Effect::Capture),
-            Some(Event::Captured(Err("Select some text first".to_string())))
+            worker.perform(Effect::Capture(3)),
+            Some(Event::Captured(
+                3,
+                Err("Select some text first".to_string())
+            ))
+        );
+    }
+
+    #[test]
+    fn a_failed_paste_keeps_the_corrected_text_when_the_input_layer_can() {
+        let mut worker = Worker::new(
+            FakeInput {
+                captures: vec![Ok("teh cat".to_string())],
+                replace_failure: Some(
+                    "the selected text changed, so nothing was replaced".to_string(),
+                ),
+                ..FakeInput::default()
+            },
+            FakeRules::default(),
+        );
+        worker.perform(Effect::Capture(1));
+        let event = worker.perform(Effect::Replace(1, "the cat".to_string()));
+        let Some(Event::Applied(_, Err(message))) = event else {
+            panic!("the paste fails: {event:?}")
+        };
+        assert!(message.contains("clipboard"), "{message}");
+        assert_eq!(worker.input.kept, vec!["the cat".to_string()]);
+    }
+
+    #[test]
+    fn a_panicking_check_reports_a_failure_and_the_worker_keeps_working() {
+        let (events, inbox) = channel::<Event>();
+        let rules = FakeRules {
+            panic: true,
+            ..FakeRules::default()
+        };
+        let input = FakeInput {
+            captures: vec![Ok("teh cat".to_string()), Ok("teh cat".to_string())],
+            ..FakeInput::default()
+        };
+        let jobs = spawn(input, move || rules, events);
+        jobs.send(Effect::Capture(1))
+            .expect("the worker takes the job");
+        assert_eq!(
+            inbox.recv_timeout(LIMIT),
+            Ok(Event::Captured(1, Ok("teh cat".to_string())))
+        );
+        jobs.send(Effect::Check(1))
+            .expect("the worker takes the job");
+        assert_eq!(
+            inbox.recv_timeout(LIMIT),
+            Ok(Event::Failed(CRASHED.to_string()))
+        );
+        jobs.send(Effect::Capture(2))
+            .expect("the worker is still there");
+        assert_eq!(
+            inbox.recv_timeout(LIMIT),
+            Ok(Event::Captured(2, Ok("teh cat".to_string())))
+        );
+    }
+
+    #[test]
+    fn a_checker_that_cannot_start_reports_a_failure() {
+        let (events, inbox) = channel::<Event>();
+        spawn(
+            FakeInput::default(),
+            || -> FakeRules { panic!("the checker is broken") },
+            events,
+        );
+        assert_eq!(
+            inbox.recv_timeout(LIMIT),
+            Ok(Event::Unavailable(UNAVAILABLE.to_string()))
         );
     }
 }

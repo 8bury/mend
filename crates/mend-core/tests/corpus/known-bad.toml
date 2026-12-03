@@ -1,0 +1,11 @@
+[[case]]
+input = "The informations are correct."
+expected = "The information is correct."
+known_bad = true
+note = "the plural is left alone, so the verb still does not agree"
+
+[[case]]
+input = "Yesterday I go to the meetup and I talk with many devs."
+expected = "Yesterday I went to the meetup and I talked with many devs."
+known_bad = true
+note = "only the first past tense is repaired"

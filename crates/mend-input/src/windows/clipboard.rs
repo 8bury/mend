@@ -101,7 +101,9 @@ pub(crate) fn text() -> Result<Option<String>, Error> {
 pub(crate) fn clear() -> Result<(), Error> {
     let _clipboard = Open::new()?;
     if unsafe { EmptyClipboard() } == 0 {
-        return Err(Error::Failed("could not clear the Windows clipboard".into()));
+        return Err(Error::Failed(
+            "could not clear the Windows clipboard".into(),
+        ));
     }
     Ok(())
 }
@@ -114,7 +116,9 @@ pub(crate) fn set_text(text: &str) -> Result<(), Error> {
         .collect::<Vec<u8>>();
     let _clipboard = Open::new()?;
     if unsafe { EmptyClipboard() } == 0 {
-        return Err(Error::Failed("could not clear the Windows clipboard".into()));
+        return Err(Error::Failed(
+            "could not clear the Windows clipboard".into(),
+        ));
     }
     put(u32::from(CF_UNICODETEXT), &bytes)
 }
@@ -122,7 +126,9 @@ pub(crate) fn set_text(text: &str) -> Result<(), Error> {
 pub(crate) fn restore(snapshot: &Snapshot) -> Result<(), Error> {
     let _clipboard = Open::new()?;
     if unsafe { EmptyClipboard() } == 0 {
-        return Err(Error::Failed("could not clear the Windows clipboard".into()));
+        return Err(Error::Failed(
+            "could not clear the Windows clipboard".into(),
+        ));
     }
     for flavor in &snapshot.formats {
         let format = match &flavor.name {
@@ -194,7 +200,8 @@ fn registered_name(format: u32) -> Option<String> {
         return None;
     }
     let mut buffer = [0_u16; 256];
-    let length = unsafe { GetClipboardFormatNameW(format, buffer.as_mut_ptr(), buffer.len() as i32) };
+    let length =
+        unsafe { GetClipboardFormatNameW(format, buffer.as_mut_ptr(), buffer.len() as i32) };
     if length <= 0 {
         return None;
     }

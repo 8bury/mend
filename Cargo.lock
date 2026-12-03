@@ -4006,6 +4006,7 @@ dependencies = [
  "harper-core",
  "ort",
  "serde",
+ "serde_json",
  "tokenizers",
  "toml 1.2.3+spec-1.1.0",
  "ureq",

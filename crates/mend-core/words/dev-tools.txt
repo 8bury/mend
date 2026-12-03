@@ -1,3 +1,4 @@
+abnt2
 actix
 airflow
 alacritty
@@ -23,6 +24,7 @@ benchmark
 benchmarks
 bevy
 bigquery
+bin
 biome
 boilerplate
 bun
@@ -30,10 +32,15 @@ cachyos
 caddy
 capacitor
 cargo
+cd
 celery
+cfg
 changelog
 chatgpt
+chmod
+chown
 chromatic
+ci
 claude
 cli
 clickhouse
@@ -46,6 +53,7 @@ cobol
 cockroachdb
 codebase
 codebases
+codemod
 codex
 colab
 conda
@@ -54,12 +62,15 @@ configs
 coolify
 copilot
 cors
+cpu
 crate
 crates
+crlf
 cron
 cronjob
 csharp
 csrf
+ctrl
 cuda
 cypress
 daemon
@@ -72,6 +83,7 @@ dbt
 deno
 deployment
 deployments
+deps
 deserialization
 dev
 devops
@@ -93,6 +105,7 @@ dotnet
 downstream
 drizzle
 dynamodb
+e2e
 ec2
 editorconfig
 elasticsearch
@@ -131,6 +144,7 @@ fsharp
 fullstack
 fzf
 gatsby
+gcc
 gcp
 gdb
 gemini
@@ -141,6 +155,7 @@ gitignore
 gitlab
 golang
 gpt
+gpu
 gradle
 grafana
 graphql
@@ -177,9 +192,12 @@ inference
 influxdb
 insomnia
 ionic
+ios
+ipados
 jaeger
 javascript
 journalctl
+js
 json
 jsx
 julia
@@ -202,6 +220,8 @@ laravel
 latency
 lazyvim
 lerna
+lf
+lib
 linode
 linter
 linters
@@ -218,12 +238,14 @@ lspconfig
 ltrace
 lua
 lualine
+macos
 makefile
 mariadb
 mason
 matlab
 matplotlib
 maven
+md
 meson
 micromamba
 middleware
@@ -235,6 +257,7 @@ mistral
 mongo
 mongodb
 monorepo
+msg
 mysql
 nats
 neovim
@@ -257,6 +280,7 @@ obsidian
 ocaml
 ollama
 oncall
+onnx
 openai
 openapi
 opencl
@@ -270,9 +294,11 @@ pandas
 paru
 payload
 payloads
+pdf
 perl
 php
 pipewire
+pkg
 playwright
 pnpm
 podman
@@ -289,6 +315,7 @@ prod
 profiling
 prometheus
 protobuf
+prs
 pwsh
 pyenv
 pyproject
@@ -299,6 +326,7 @@ qwik
 rabbitmq
 rails
 railway
+ram
 ratelimit
 rayon
 rds
@@ -315,8 +343,10 @@ regexes
 remix
 repo
 repos
+req
 restful
 ripgrep
+roadmap
 rocket
 rocm
 rofi
@@ -324,6 +354,7 @@ rollback
 rollout
 rollup
 rpc
+rs
 ruby
 rune
 rust
@@ -354,8 +385,10 @@ solidjs
 spark
 springboot
 sprint
+sql
 sqlite
 sqlx
+src
 ssh
 ssrf
 staging
@@ -366,6 +399,7 @@ stdin
 stdout
 storybook
 strace
+sudo
 supabase
 svelte
 sveltekit
@@ -373,6 +407,7 @@ swagger
 sway
 swiftui
 swww
+systemctl
 systemd
 tailscale
 tailwind
@@ -386,6 +421,7 @@ terraform
 thiserror
 throttling
 throughput
+tmp
 tmux
 tokio
 toml
@@ -394,6 +430,7 @@ traefik
 transformers
 treesitter
 trpc
+ts
 tsconfig
 tsx
 tui
@@ -403,6 +440,7 @@ udev
 udp
 upstream
 uptime
+utf8
 uv
 ux
 valgrind
@@ -430,7 +468,9 @@ webpack
 websocket
 websockets
 wezterm
+wget
 whichkey
+wifi
 wireguard
 wofi
 wrangler

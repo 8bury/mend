@@ -3,14 +3,14 @@ mod keymap;
 use std::collections::HashMap;
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use zbus::zvariant::{OwnedObjectPath, Value};
 
 use crate::Error;
 use crate::linux::paste::Chord;
-use crate::linux::portal::{Event, PortalBus};
+use crate::linux::portal::{Event, PortalBus, Refused};
 
 pub(crate) const INTERFACE: &str = "org.freedesktop.portal.RemoteDesktop";
 
@@ -48,33 +48,21 @@ impl RemoteDesktop {
         })?;
         let began = Instant::now();
         let session = bus.create_session()?;
-        let restore = (bus.version >= 2).then(load_restore_token).flatten();
-        bus.select_devices(&session, restore.as_deref())?;
-        let started = bus.start(&session)?;
-        let devices = started
-            .get("devices")
-            .and_then(|devices| u32::try_from(devices).ok())
-            .unwrap_or(0);
-        if devices & 1 == 0 {
-            bus.close_session(session.as_str());
-            return Err(Error::Failed(
-                "the desktop did not allow Mend to use the keyboard".into(),
-            ));
-        }
-        let prompted = restore.is_none() || began.elapsed() >= DIALOG_THRESHOLD;
-        let mut restorable = false;
-        if let Some(token) = started
-            .get("restore_token")
-            .and_then(|token| <&str>::try_from(token).ok())
-            && save_restore_token(token).is_ok()
-        {
-            restorable = true;
-        }
+        let mut live = Live {
+            close: {
+                let closer = bus.closer();
+                move |session: &str| closer.close(session)
+            },
+            session: session.clone(),
+            armed: true,
+        };
+        let grant = grant(&mut bus, &session, began)?;
+        live.keep();
         Ok(Self {
             bus,
             session,
-            restorable,
-            prompted,
+            restorable: grant.restorable,
+            prompted: grant.prompted,
             ended: false,
         })
     }
@@ -117,6 +105,75 @@ impl Drop for RemoteDesktop {
             self.bus.close_session(self.session.as_str());
         }
     }
+}
+
+struct Live<C: Fn(&str)> {
+    close: C,
+    session: OwnedObjectPath,
+    armed: bool,
+}
+
+impl<C: Fn(&str)> Live<C> {
+    fn keep(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl<C: Fn(&str)> Drop for Live<C> {
+    fn drop(&mut self) {
+        if self.armed {
+            (self.close)(self.session.as_str());
+        }
+    }
+}
+
+struct Grant {
+    restorable: bool,
+    prompted: bool,
+}
+
+fn grant(bus: &mut PortalBus, session: &OwnedObjectPath, began: Instant) -> Result<Grant, Error> {
+    let restore = (bus.version >= 2).then(load_restore_token).flatten();
+    select(bus, session, restore.as_deref())?;
+    let started = bus.start(session)?;
+    let devices = started
+        .get("devices")
+        .and_then(|devices| u32::try_from(devices).ok())
+        .unwrap_or(0);
+    if devices & 1 == 0 {
+        return Err(Error::Failed(
+            "the desktop did not allow Mend to use the keyboard".into(),
+        ));
+    }
+    let prompted = restore.is_none() || began.elapsed() >= DIALOG_THRESHOLD;
+    let restorable = started
+        .get("restore_token")
+        .and_then(|token| <&str>::try_from(token).ok())
+        .is_some_and(|token| save_restore_token(token).is_ok());
+    Ok(Grant {
+        restorable,
+        prompted,
+    })
+}
+
+fn select(
+    bus: &mut PortalBus,
+    session: &OwnedObjectPath,
+    restore: Option<&str>,
+) -> Result<(), Error> {
+    let refused = match bus.select_devices(session, restore) {
+        Ok(()) => return Ok(()),
+        Err(refused) => refused,
+    };
+    if restore.is_none() || !stale_grant(&refused) {
+        return Err(refused.into());
+    }
+    forget_restore_token();
+    bus.select_devices(session, None).map_err(Error::from)
+}
+
+fn stale_grant(refused: &Refused) -> bool {
+    !refused.is_dismissed()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -222,6 +279,20 @@ fn load_restore_token() -> Option<String> {
     (!token.is_empty() && token.len() <= 1024).then(|| token.to_owned())
 }
 
+fn forget_restore_token() {
+    if let Ok(path) = restore_token_path() {
+        let _ = forget_restore_token_at(&path);
+    }
+}
+
+fn forget_restore_token_at(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 fn save_restore_token(token: &str) -> Result<(), Error> {
     let path = restore_token_path()?;
     let directory = path
@@ -284,6 +355,55 @@ mod tests {
 
     fn ways() -> [Option<keymap::Groups>; 2] {
         [None, Some(qwerty())]
+    }
+
+    #[test]
+    fn a_session_that_never_finished_is_closed() {
+        let session = OwnedObjectPath::try_from(
+            "/org/freedesktop/portal/desktop/session/1_42/mend".to_owned(),
+        )
+        .unwrap();
+        let closed = std::cell::RefCell::new(Vec::new());
+        {
+            let _live = Live {
+                close: |path: &str| closed.borrow_mut().push(path.to_owned()),
+                session: session.clone(),
+                armed: true,
+            };
+        }
+        assert_eq!(
+            closed.into_inner(),
+            ["/org/freedesktop/portal/desktop/session/1_42/mend".to_owned()]
+        );
+
+        let kept = std::cell::RefCell::new(Vec::new());
+        {
+            let mut live = Live {
+                close: |path: &str| kept.borrow_mut().push(path.to_owned()),
+                session,
+                armed: true,
+            };
+            live.keep();
+        }
+        assert!(kept.into_inner().is_empty());
+    }
+
+    #[test]
+    fn a_rejected_grant_is_retried_without_its_token() {
+        assert!(stale_grant(&Refused::failed("could not complete".into())));
+        assert!(!stale_grant(&Refused::dismissed("was dismissed".into())));
+    }
+
+    #[test]
+    fn forgetting_a_restore_token_removes_it_once() {
+        let directory = std::env::temp_dir().join(format!("mend-grant-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("remote-desktop-token");
+        std::fs::write(&path, b"stale").unwrap();
+        forget_restore_token_at(&path).unwrap();
+        assert!(!path.exists());
+        forget_restore_token_at(&path).unwrap();
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

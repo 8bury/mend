@@ -1,15 +1,22 @@
+use std::cell::RefCell;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::Error;
+use crate::terminal;
 
-const SELECT_SETTLE: Duration = Duration::from_millis(30);
+const SELECT_SETTLE: Duration = Duration::from_millis(120);
 const COPY_SETTLE: Duration = Duration::from_millis(40);
 const COPY_DEADLINE: Duration = Duration::from_millis(600);
 const COPY_POLL: Duration = Duration::from_millis(40);
+const CLEAR_GRACE: Duration = Duration::from_millis(120);
 
 pub(crate) const MODIFIER_WAIT_LIMIT: Duration = Duration::from_secs(2);
-pub(crate) const CLIPBOARD_RESTORE_DELAY: Duration = Duration::from_millis(500);
+pub(crate) const CLIPBOARD_RESTORE_DELAY: Duration = Duration::from_millis(800);
+
+thread_local! {
+    static CAPTURED: RefCell<Option<String>> = const { RefCell::new(None) };
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Timing {
@@ -17,6 +24,7 @@ pub(crate) struct Timing {
     pub(crate) copy_settle: Duration,
     pub(crate) copy_deadline: Duration,
     pub(crate) copy_poll: Duration,
+    pub(crate) clear_grace: Duration,
 }
 
 pub(crate) const TIMING: Timing = Timing {
@@ -24,6 +32,7 @@ pub(crate) const TIMING: Timing = Timing {
     copy_settle: COPY_SETTLE,
     copy_deadline: COPY_DEADLINE,
     copy_poll: COPY_POLL,
+    clear_grace: CLEAR_GRACE,
 };
 
 pub(crate) trait ClipboardJob {
@@ -31,6 +40,9 @@ pub(crate) trait ClipboardJob {
 
     fn begin(&mut self) -> Result<Option<Self::Snapshot>, Error>;
     fn clear(&mut self) -> Result<(), Error>;
+    fn can_clear(&mut self) -> bool {
+        true
+    }
     fn select_all(&mut self) -> Result<bool, Error>;
     fn copy_selection(&mut self) -> Result<(), Error>;
     fn clipboard_text(&mut self) -> Result<Option<String>, Error>;
@@ -39,14 +51,25 @@ pub(crate) trait ClipboardJob {
     fn restore(&mut self, snapshot: Self::Snapshot) -> Result<(), Error>;
 }
 
+pub(crate) fn begin_session() {
+    terminal::forget();
+    forget();
+}
+
 pub(crate) fn capture_job<J: ClipboardJob>(
     job: &mut J,
     timing: Timing,
 ) -> Result<(String, Option<J::Snapshot>), Error> {
     let snapshot = job.begin()?;
-    match capture_selection(job, timing) {
-        Ok(text) => Ok((text, snapshot)),
+    let before = job.clipboard_text().ok().flatten();
+    let before = before.as_deref().filter(|text| !text.trim().is_empty());
+    match capture_selection(job, timing, before) {
+        Ok(text) => {
+            remember(&text);
+            Ok((text, snapshot))
+        }
         Err(error) => {
+            forget();
             if let Some(snapshot) = snapshot {
                 put_back(job, snapshot);
             }
@@ -64,6 +87,7 @@ pub(crate) fn replace_job<J: ClipboardJob>(
 ) -> Result<(), Error> {
     let mut snapshot = snapshot;
     let result = replace_selection(job, original, text, &mut snapshot, timing);
+    forget();
     if let Some(snapshot) = snapshot.take() {
         put_back(job, snapshot);
     }
@@ -74,19 +98,46 @@ pub(crate) fn cancel_job<J: ClipboardJob>(
     job: &mut J,
     snapshot: Option<J::Snapshot>,
 ) -> Result<(), Error> {
+    let ours = match taken() {
+        Some(captured) => match job.clipboard_text() {
+            Ok(Some(current)) => current == captured,
+            _ => true,
+        },
+        None => true,
+    };
     match snapshot {
-        Some(snapshot) => job.restore(snapshot),
-        None => Ok(()),
+        Some(snapshot) if ours => job.restore(snapshot),
+        _ => Ok(()),
     }
 }
 
-fn capture_selection<J: ClipboardJob>(job: &mut J, timing: Timing) -> Result<String, Error> {
+fn remember(text: &str) {
+    CAPTURED.with(|captured| {
+        *captured.borrow_mut() = Some(text.to_owned());
+    });
+}
+
+fn forget() {
+    CAPTURED.with(|captured| {
+        *captured.borrow_mut() = None;
+    });
+}
+
+fn taken() -> Option<String> {
+    CAPTURED.with(|captured| captured.borrow_mut().take())
+}
+
+fn capture_selection<J: ClipboardJob>(
+    job: &mut J,
+    timing: Timing,
+    before: Option<&str>,
+) -> Result<String, Error> {
     let Some(generation) = job.generation()? else {
-        return capture_by_clearing(job, timing);
+        return capture_by_clearing(job, timing, before);
     };
     job.copy_selection()?;
     if let Some(text) = copied_since(job, timing, generation)? {
-        return Ok(text);
+        return accept(job, timing, before, text);
     }
     if !job.select_all()? {
         return Err(Error::NothingSelected);
@@ -94,21 +145,80 @@ fn capture_selection<J: ClipboardJob>(job: &mut J, timing: Timing) -> Result<Str
     thread::sleep(timing.select_settle);
     let generation = job.generation()?.unwrap_or(generation);
     job.copy_selection()?;
-    copied_since(job, timing, generation)?.ok_or(Error::NothingSelected)
+    match copied_since(job, timing, generation)? {
+        Some(text) => accept(job, timing, before, text),
+        None => Err(Error::NothingSelected),
+    }
 }
 
-fn capture_by_clearing<J: ClipboardJob>(job: &mut J, timing: Timing) -> Result<String, Error> {
-    clear(job, "before copying the selection")?;
-    job.copy_selection()?;
-    if let Some(text) = copied_text(job, timing)? {
+fn accept<J: ClipboardJob>(
+    job: &mut J,
+    timing: Timing,
+    before: Option<&str>,
+    text: String,
+) -> Result<String, Error> {
+    if before != Some(text.as_str()) {
+        return Ok(text);
+    }
+    capture_by_clearing(job, timing, before)
+}
+
+fn capture_by_clearing<J: ClipboardJob>(
+    job: &mut J,
+    timing: Timing,
+    before: Option<&str>,
+) -> Result<String, Error> {
+    if !job.can_clear() {
+        return capture_without_clearing(job, timing, before);
+    }
+    if let Some(text) = cleared_copy(job, timing)? {
         return Ok(text);
     }
     if !job.select_all()? {
         return Err(Error::NothingSelected);
     }
     thread::sleep(timing.select_settle);
+    cleared_copy(job, timing)?.ok_or(Error::NothingSelected)
+}
+
+fn capture_without_clearing<J: ClipboardJob>(
+    job: &mut J,
+    timing: Timing,
+    before: Option<&str>,
+) -> Result<String, Error> {
+    if let Some(text) = copied_besides(job, timing, before)? {
+        return Ok(text);
+    }
+    if !job.select_all()? {
+        return Err(Error::NothingSelected);
+    }
+    thread::sleep(timing.select_settle);
+    copied_besides(job, timing, before)?.ok_or(Error::NothingSelected)
+}
+
+fn copied_besides<J: ClipboardJob>(
+    job: &mut J,
+    timing: Timing,
+    before: Option<&str>,
+) -> Result<Option<String>, Error> {
     job.copy_selection()?;
-    copied_text(job, timing)?.ok_or(Error::NothingSelected)
+    Ok(copied_text(job, timing)?.filter(|text| before != Some(text.as_str())))
+}
+
+fn cleared_copy<J: ClipboardJob>(job: &mut J, timing: Timing) -> Result<Option<String>, Error> {
+    clear(job, "before copying the selection")?;
+    if refilled(job, timing)? {
+        return Err(Error::NothingSelected);
+    }
+    job.copy_selection()?;
+    copied_text(job, timing)
+}
+
+fn refilled<J: ClipboardJob>(job: &mut J, timing: Timing) -> Result<bool, Error> {
+    thread::sleep(timing.clear_grace);
+    Ok(job
+        .clipboard_text()?
+        .is_some_and(|text| !text.trim().is_empty()))
 }
 
 fn replace_selection<J: ClipboardJob>(
@@ -124,6 +234,11 @@ fn replace_selection<J: ClipboardJob>(
             copied_since(job, timing, generation)?
         }
         None => {
+            if !job.can_clear() {
+                return Err(Error::Failed(
+                    "the clipboard could not be read, so Mend could not check the selection".into(),
+                ));
+            }
             clear(job, "before re-copying the selection")?;
             job.copy_selection()?;
             copied_text(job, timing)?
@@ -203,6 +318,20 @@ fn put_back<J: ClipboardJob>(job: &mut J, snapshot: J::Snapshot) {
     let _ = job.restore(snapshot);
 }
 
+pub(crate) fn put_back_after_paste(
+    holds: Result<bool, Error>,
+    restore: impl FnOnce() -> Result<(), Error>,
+) -> Option<Error> {
+    match holds {
+        Ok(false) => None,
+        Ok(true) | Err(_) => restore().err(),
+    }
+}
+
+pub(crate) fn warn(problem: Error) {
+    eprintln!("mend: the text was replaced, but {problem}");
+}
+
 pub(crate) fn wait_for_modifiers(
     limit: Duration,
     mut held: impl FnMut() -> Result<bool, Error>,
@@ -232,6 +361,7 @@ mod tests {
             copy_settle: Duration::ZERO,
             copy_deadline: Duration::ZERO,
             copy_poll: Duration::ZERO,
+            clear_grace: Duration::ZERO,
         }
     }
 
@@ -243,6 +373,7 @@ mod tests {
     struct Fake {
         snapshot: Option<String>,
         clipboard: Option<String>,
+        can_clear: bool,
         copies: VecDeque<Option<String>>,
         clear_fails: bool,
         clear_leaves_text: bool,
@@ -257,6 +388,9 @@ mod tests {
         counted: bool,
         changes: u64,
         reowns: bool,
+        read_fails: bool,
+        refill_after_clear: Option<String>,
+        reads_since_clear: usize,
     }
 
     impl Fake {
@@ -264,6 +398,7 @@ mod tests {
             Self {
                 snapshot: Some(original()),
                 clipboard: Some(ORIGINAL_TEXT.to_owned()),
+                can_clear: true,
                 copies: VecDeque::new(),
                 clear_fails: false,
                 clear_leaves_text: false,
@@ -278,6 +413,9 @@ mod tests {
                 counted: false,
                 changes: 0,
                 reowns: false,
+                read_fails: false,
+                refill_after_clear: None,
+                reads_since_clear: 0,
             }
         }
 
@@ -300,6 +438,11 @@ mod tests {
             self.reowns = true;
             self.counted()
         }
+
+        fn refilling_after_clear(mut self, text: &str) -> Self {
+            self.refill_after_clear = Some(text.to_owned());
+            self
+        }
     }
 
     impl ClipboardJob for Fake {
@@ -309,11 +452,16 @@ mod tests {
             Ok(self.snapshot.clone())
         }
 
+        fn can_clear(&mut self) -> bool {
+            self.can_clear
+        }
+
         fn clear(&mut self) -> Result<(), Error> {
             self.clears += 1;
             if self.clear_fails {
                 return Err(Error::Failed("the test clear failed".into()));
             }
+            self.reads_since_clear = 0;
             if self.clear_leaves_text {
                 self.changes += 1;
             } else {
@@ -343,6 +491,15 @@ mod tests {
         }
 
         fn clipboard_text(&mut self) -> Result<Option<String>, Error> {
+            if self.read_fails {
+                return Err(Error::Failed("the test clipboard cannot be read".into()));
+            }
+            if self.refill_after_clear.is_some() {
+                self.reads_since_clear += 1;
+                if self.reads_since_clear > 1 {
+                    return Ok(self.refill_after_clear.take());
+                }
+            }
             Ok(self.clipboard.clone())
         }
 
@@ -536,12 +693,109 @@ mod tests {
     #[test]
     fn cancel_restores_the_snapshot() {
         let mut fake = Fake::new();
+        forget();
 
         cancel_job(&mut fake, Some(original())).unwrap();
 
         assert_eq!(fake.restored, [original()]);
         assert!(fake.pasted.is_empty());
         assert_eq!(fake.clears, 0);
+    }
+
+    #[test]
+    fn cancel_restores_the_clipboard_it_still_owns() {
+        let mut fake = Fake::new().copies(&[Some("teh cat")]);
+        capture_job(&mut fake, timing()).unwrap();
+
+        cancel_job(&mut fake, Some(original())).unwrap();
+
+        assert_eq!(fake.restored, [original()]);
+    }
+
+    #[test]
+    fn cancel_leaves_a_clipboard_the_user_copied_to() {
+        let mut fake = Fake::new().copies(&[Some("teh cat")]);
+        capture_job(&mut fake, timing()).unwrap();
+        fake.clipboard = Some("copied while the review was open".to_owned());
+
+        cancel_job(&mut fake, Some(original())).unwrap();
+
+        assert!(
+            fake.restored.is_empty(),
+            "the clipboard belongs to the user now"
+        );
+    }
+
+    #[test]
+    fn cancel_restores_when_the_clipboard_cannot_be_read() {
+        let mut fake = Fake::new().copies(&[Some("teh cat")]);
+        capture_job(&mut fake, timing()).unwrap();
+        fake.read_fails = true;
+
+        cancel_job(&mut fake, Some(original())).unwrap();
+
+        assert_eq!(fake.restored, [original()]);
+    }
+
+    #[test]
+    fn a_selection_that_matches_the_previous_clipboard_is_still_captured() {
+        let mut fake = Fake::new()
+            .counted()
+            .copies(&[Some("ola mundo"), Some("ola mundo")]);
+        fake.clipboard = Some("ola mundo".to_owned());
+
+        let (text, snapshot) = capture_job(&mut fake, timing()).unwrap();
+
+        assert_eq!(text, "ola mundo");
+        assert_eq!(snapshot, Some(original()));
+        assert_eq!(
+            fake.clears, 1,
+            "the copy is confirmed from an emptied clipboard"
+        );
+        assert_eq!(fake.selects, 0);
+        assert!(fake.restored.is_empty(), "capture keeps the clipboard");
+    }
+
+    #[test]
+    fn a_clipboard_that_the_manager_refills_after_the_clear_selects_nothing() {
+        let mut fake = Fake::new()
+            .counted()
+            .refilling_after_clear("ola mundo")
+            .copies(&[Some("ola mundo")]);
+        fake.clipboard = Some("ola mundo".to_owned());
+
+        let error = capture_job(&mut fake, timing()).unwrap_err();
+
+        assert!(matches!(error, Error::NothingSelected), "{error:?}");
+        assert!(fake.pasted.is_empty());
+        assert_eq!(fake.restored, [original()]);
+    }
+
+    #[test]
+    fn a_clipboard_emptied_before_the_copy_accepts_text_that_matches_the_old_one() {
+        let mut fake = Fake::new().copies(&[Some("ola mundo")]);
+        fake.clipboard = Some("ola mundo".to_owned());
+
+        let (text, snapshot) = capture_job(&mut fake, timing()).unwrap();
+
+        assert_eq!(text, "ola mundo");
+        assert_eq!(snapshot, Some(original()));
+        assert_eq!(fake.clears, 1);
+    }
+
+    #[test]
+    fn a_clipboard_manager_that_refills_the_empty_clipboard_selects_nothing() {
+        let mut fake = Fake::new().refilling_after_clear("ola mundo");
+        fake.clipboard = Some("ola mundo".to_owned());
+
+        let error = capture_job(&mut fake, timing()).unwrap_err();
+
+        assert!(matches!(error, Error::NothingSelected), "{error:?}");
+        assert_eq!(
+            fake.copy_calls, 0,
+            "no chord is sent while the clipboard is not empty"
+        );
+        assert_eq!(fake.restored, [original()]);
     }
 
     #[test]
@@ -567,6 +821,21 @@ mod tests {
         let start = Instant::now();
         wait_for_modifiers(MODIFIER_WAIT_LIMIT, || Ok(false)).unwrap();
         assert!(start.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn the_settle_after_select_all_gives_a_big_document_time_to_select() {
+        assert!(TIMING.select_settle >= Duration::from_millis(120));
+    }
+
+    #[test]
+    fn the_clipboard_restore_waits_for_a_slow_paste() {
+        assert!(CLIPBOARD_RESTORE_DELAY >= Duration::from_millis(800));
+    }
+
+    #[test]
+    fn the_clear_grace_lets_a_clipboard_manager_put_its_text_back() {
+        assert!(CLEAR_GRACE >= Duration::from_millis(100));
     }
 
     #[test]
@@ -672,6 +941,122 @@ mod tests {
 
         assert!(matches!(result, Err(Error::SelectionChanged)), "{result:?}");
         assert!(fake.pasted.is_empty());
+        assert_eq!(fake.restored, [original()]);
+    }
+
+    #[test]
+    fn a_restore_problem_after_a_successful_paste_is_reported_not_failed() {
+        assert!(put_back_after_paste(Ok(true), || Ok(())).is_none());
+
+        let problem = put_back_after_paste(Ok(true), || {
+            Err(Error::Failed(
+                "the clipboard was only partly restored: image/png did not".into(),
+            ))
+        });
+
+        assert!(
+            problem.is_some_and(|problem| problem.to_string().contains("partly restored")),
+            "the replacement stands and the restore problem is only a warning"
+        );
+    }
+
+    #[test]
+    fn a_clipboard_that_is_no_longer_ours_is_left_alone() {
+        assert!(put_back_after_paste(Ok(false), || unreachable!()).is_none());
+    }
+
+    #[test]
+    fn a_clipboard_that_cannot_be_read_after_a_paste_is_still_restored() {
+        let mut restored = false;
+        let problem = put_back_after_paste(
+            Err(Error::Failed("the clipboard could not be read".into())),
+            || {
+                restored = true;
+                Ok(())
+            },
+        );
+
+        assert!(problem.is_none());
+        assert!(
+            restored,
+            "a clipboard Mend cannot read is treated as its own, like cancel does"
+        );
+    }
+
+    #[test]
+    fn a_whitespace_only_refill_is_not_a_refill() {
+        let mut fake = Fake::new();
+        fake.clipboard = Some(" \n ".to_owned());
+
+        assert!(!refilled(&mut fake, timing()).unwrap());
+    }
+
+    #[test]
+    fn a_capture_that_cannot_clear_the_clipboard_still_copies_the_selection() {
+        let mut fake = Fake::new().copies(&[Some("teh cat")]);
+        fake.can_clear = false;
+        fake.snapshot = None;
+        fake.clipboard = Some(original());
+
+        let (text, snapshot) = capture_job(&mut fake, timing()).unwrap();
+
+        assert_eq!(text, "teh cat");
+        assert_eq!(snapshot, None, "nothing to put back after the paste");
+        assert_eq!(fake.clears, 0, "the clipboard is left alone");
+        assert_eq!(fake.copy_calls, 1);
+        assert_eq!(fake.selects, 0);
+    }
+
+    #[test]
+    fn a_capture_that_cannot_clear_skips_a_copy_that_changes_nothing() {
+        let mut fake = Fake::new().copies(&[Some(ORIGINAL_TEXT)]);
+        fake.can_clear = false;
+        fake.snapshot = None;
+
+        let error = capture_job(&mut fake, timing()).unwrap_err();
+
+        assert!(matches!(error, Error::NothingSelected), "{error:?}");
+        assert_eq!(fake.clears, 0);
+        assert_eq!(fake.selects, 1, "it selects all once before giving up");
+    }
+
+    #[test]
+    fn a_capture_after_a_failed_snapshot_clears_the_clipboard_again() {
+        let mut fake = Fake::new().copies(&[Some("teh cat")]);
+        fake.can_clear = false;
+        fake.snapshot = None;
+        fake.clipboard = Some(original());
+        let (text, snapshot) = capture_job(&mut fake, timing()).unwrap();
+        assert_eq!(text, "teh cat");
+        assert_eq!(snapshot, None);
+        assert_eq!(fake.clears, 0);
+
+        fake.can_clear = true;
+        fake.snapshot = Some(original());
+        fake.clipboard = Some(original());
+        fake.copies = VecDeque::from([Some("teh cat".to_owned())]);
+        let (text, snapshot) = capture_job(&mut fake, timing()).unwrap();
+
+        assert_eq!(text, "teh cat");
+        assert_eq!(snapshot, Some(original()));
+        assert_eq!(fake.clears, 1, "the next capture clears the clipboard");
+    }
+
+    #[test]
+    fn replace_does_not_clear_a_clipboard_it_could_not_read() {
+        let mut fake = Fake::new().copies(&[Some("teh cat")]);
+        fake.can_clear = false;
+
+        let result = replace_job(&mut fake, "teh cat", "the cat", Some(original()), timing());
+
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|error| error.to_string().contains("could not be read")),
+            "{result:?}"
+        );
+        assert_eq!(fake.clears, 0);
+        assert!(fake.pasted.is_empty(), "nothing is pasted over a guess");
         assert_eq!(fake.restored, [original()]);
     }
 }

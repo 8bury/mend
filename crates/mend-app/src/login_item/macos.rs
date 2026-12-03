@@ -3,6 +3,17 @@ use std::path::Path;
 use objc2::rc::autoreleasepool;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
+const APPROVAL: &str = "Approve Mend in System Settings > General > Login Items";
+const NEWER: &str = "launch at login needs macOS 13 or later";
+const BUNDLE: &str = "launch at login works only from Mend's app bundle";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Approval {
+    Enabled,
+    NeedsApproval,
+    Off,
+}
+
 pub fn supported() -> bool {
     std::env::current_exe().is_ok_and(|executable| in_app_bundle(&executable))
 }
@@ -11,32 +22,51 @@ pub fn enabled() -> Result<bool, String> {
     if !supported() {
         return Ok(false);
     }
-    autoreleasepool(|_| status())
+    if !objc2::available!(macos = 13.0) {
+        return Ok(false);
+    }
+    autoreleasepool(|_| match approval()? {
+        Approval::Enabled => Ok(true),
+        Approval::NeedsApproval => Err(APPROVAL.into()),
+        Approval::Off => Ok(false),
+    })
 }
 
 pub fn set(on: bool) -> Result<(), String> {
     if !supported() {
-        return Err("launch at login works only from Mend's app bundle".into());
+        return Err(BUNDLE.into());
+    }
+    if !objc2::available!(macos = 13.0) {
+        return Err(NEWER.into());
     }
     autoreleasepool(|_| {
         let service = unsafe { SMAppService::mainAppService() };
-        let current = status()?;
-        if on && !current {
-            unsafe { service.registerAndReturnError() }
-                .map_err(|error| format!("macOS refused to add Mend to the login items: {error}"))?;
-        } else if !on && current {
-            unsafe { service.unregisterAndReturnError() }
-                .map_err(|error| format!("macOS refused to remove Mend from the login items: {error}"))?;
+        match (on, approval()?) {
+            (true, Approval::Off) | (true, Approval::NeedsApproval) => {
+                unsafe { service.registerAndReturnError() }.map_err(|error| {
+                    format!("macOS refused to add Mend to the login items: {error}")
+                })?;
+            }
+            (false, Approval::Enabled) | (false, Approval::NeedsApproval) => {
+                unsafe { service.unregisterAndReturnError() }.map_err(|error| {
+                    format!("macOS refused to remove Mend from the login items: {error}")
+                })?;
+            }
+            _ => {}
+        }
+        if on && approval()? == Approval::NeedsApproval {
+            return Err(APPROVAL.into());
         }
         Ok(())
     })
 }
 
-fn status() -> Result<bool, String> {
+fn approval() -> Result<Approval, String> {
     let status = unsafe { SMAppService::mainAppService().status() };
     match status {
-        SMAppServiceStatus::Enabled | SMAppServiceStatus::RequiresApproval => Ok(true),
-        SMAppServiceStatus::NotRegistered | SMAppServiceStatus::NotFound => Ok(false),
+        SMAppServiceStatus::Enabled => Ok(Approval::Enabled),
+        SMAppServiceStatus::RequiresApproval => Ok(Approval::NeedsApproval),
+        SMAppServiceStatus::NotRegistered | SMAppServiceStatus::NotFound => Ok(Approval::Off),
         _ => Err("macOS returned an unknown login item status".into()),
     }
 }
@@ -53,8 +83,21 @@ mod tests {
 
     #[test]
     fn only_a_bundle_counts() {
-        assert!(in_app_bundle(Path::new("/Applications/Mend.app/Contents/MacOS/mend-app")));
-        assert!(!in_app_bundle(Path::new("/Users/me/mend/target/debug/mend-app")));
+        assert!(in_app_bundle(Path::new(
+            "/Applications/Mend.app/Contents/MacOS/mend-app"
+        )));
+        assert!(!in_app_bundle(Path::new(
+            "/Users/me/mend/target/debug/mend-app"
+        )));
         assert!(!in_app_bundle(Path::new("/tmp/application/mend-app")));
+    }
+
+    #[test]
+    fn waiting_for_approval_is_not_reported_as_ready() {
+        assert_ne!(Approval::NeedsApproval, Approval::Enabled);
+        assert!(
+            APPROVAL.contains("Login Items"),
+            "the hint names the pane to open"
+        );
     }
 }

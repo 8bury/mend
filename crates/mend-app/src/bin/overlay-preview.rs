@@ -40,12 +40,19 @@ fn main() {
             ("no-issues", no_issues),
             ("error", error),
         ],
-        ..AppSpec::new("Mend popup overlay", (overlay::WIDTH, overlay::HEIGHT), card, overlay::view)
+        ..AppSpec::new(
+            "Mend popup overlay",
+            (overlay::WIDTH, overlay::HEIGHT),
+            card,
+            overlay::view,
+        )
     };
     run_windows_with(RunOptions { accessory: true }, move |_| {
         vec![
-            WindowSpec::from_app("overlay", App::new(spec))
-                .options(WindowOptions { transparent: true, ..Default::default() }),
+            WindowSpec::from_app("overlay", App::new(spec)).options(WindowOptions {
+                transparent: true,
+                ..Default::default()
+            }),
         ]
     });
 }

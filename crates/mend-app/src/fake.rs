@@ -1,5 +1,6 @@
 use std::sync::{Mutex, OnceLock};
 
+use mend_core::history::Entry;
 use mend_core::{Checker, Format, Issue, Options};
 
 use crate::controller::{Attempt, Controller, Effect, Event};
@@ -12,7 +13,9 @@ pub const GRAMMAR: &str = "Can I make a question about the API?";
 pub fn issues(text: &str) -> Vec<Issue> {
     static CHECKER: OnceLock<Mutex<Checker>> = OnceLock::new();
     let checker = CHECKER.get_or_init(|| Mutex::new(Checker::new()));
-    let mut checker = checker.lock().expect("the shared checker is never poisoned");
+    let mut checker = checker
+        .lock()
+        .expect("the shared checker is never poisoned");
     checker.check(text, Format::Plain)
 }
 
@@ -22,6 +25,7 @@ pub struct FakeInput {
     pub replaced: Vec<(String, String)>,
     pub replace_failure: Option<String>,
     pub cancelled: Vec<String>,
+    pub kept: Vec<String>,
 }
 
 impl Input for FakeInput {
@@ -46,6 +50,11 @@ impl Input for FakeInput {
     fn cancel(&mut self, held: String) {
         self.cancelled.push(held);
     }
+
+    fn keep(&mut self, text: &str) -> bool {
+        self.kept.push(text.to_string());
+        true
+    }
 }
 
 #[derive(Debug, Default)]
@@ -55,10 +64,13 @@ pub struct FakeRules {
     pub failure: Option<String>,
     pub configured: Option<Options>,
     pub attempt: Option<Attempt>,
+    pub recorded: Vec<Entry>,
+    pub panic: bool,
 }
 
 impl Rules for FakeRules {
     fn check(&mut self, _text: &str) -> Vec<Issue> {
+        assert!(!self.panic, "the fake checker blew up");
         self.issues.clone()
     }
 
@@ -81,6 +93,10 @@ impl Rules for FakeRules {
 
     fn reconfigure(&mut self, options: Options) {
         self.configured = Some(options);
+    }
+
+    fn record(&mut self, entry: &Entry) {
+        self.recorded.push(entry.clone());
     }
 }
 
@@ -136,8 +152,16 @@ impl Wire {
         self.send(Event::Tick(now));
     }
 
+    pub fn session(&self) -> u64 {
+        self.controller.session()
+    }
+
     pub fn press(&mut self, key: Key) {
-        let outcome = self.overlay.as_mut().and_then(State::review_mut).map(|review| review.key(key));
+        let outcome = self
+            .overlay
+            .as_mut()
+            .and_then(State::review_mut)
+            .map(|review| review.key(key));
         if let Some(outcome) = outcome {
             self.send(Event::Outcome(outcome));
         }

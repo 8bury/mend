@@ -2,23 +2,28 @@
 
 Local English spelling and grammar checking for macOS, Windows and Linux. Select text, press a
 shortcut, and the fixed text replaces it. Checking runs on your machine with
-[Harper](https://github.com/Automattic/harper); nothing leaves it.
+[Harper](https://github.com/Automattic/harper), and your text never leaves it.
+
+The optional grammar model is the only thing Mend downloads, and only when you ask for it in
+Settings: one fetch from huggingface.co, after which it runs offline like the rest. Until you do,
+checking is rules only and Mend makes no request at all.
 
 Early days: today there is the checking engine, a CLI, and a background app with a tray, a
-global shortcut, a review popup and a settings window.
+global shortcut, a review popup, a settings window and a grammar model picker.
 
 ## Layout
 
 - `crates/mend-core`: the engine. Wraps Harper and returns issues with UTF-8 byte ranges, plus
   `fix`, which applies only safe edits (one unambiguous suggestion for an actual error). Adds a
   casual tone, built-in dev tool and slang word lists, the user's own words, and the Brazilian
-  English rule pack in `rules/` (Weir) and `src/rules/` (Rust).
+  English rule pack in `rules/` (Weir) and `src/rules/` (Rust). `src/model.rs` runs the optional
+  ONNX grammar model on ONNX Runtime and holds its parts list and URLs.
 - `crates/mend-cli`: the `mend` command.
 - `crates/mend-app`: the desktop app, built with [Rune](https://github.com/anomalyco/rune). It runs
   in the background with a tray icon. Select text in any app, press the shortcut, review the
   popup, and Enter pastes the fix. The tray's "Settings" opens the settings window (tone,
-  English variant, the Brazilian rule pack, your own words, the shortcut) and "Try Mend" opens
-  it on the Writing pane, where a sentence shows what Mend would send back.
+  English variant, the Brazilian rule pack, your own words, the shortcut, the grammar model) and
+  "Try Mend" opens it on the Writing pane, where a sentence shows what Mend would send back.
 - `crates/mend-input`: reads the selected text in the focused app and pastes over it, restoring
   the clipboard, on Linux (Wayland and X11), macOS and Windows. Adapted from Hex.
 
@@ -26,10 +31,13 @@ global shortcut, a review popup and a settings window.
 
 ```sh
 cargo gc run -p mend-cli -- check notes.md --format markdown
-echo "This is an test." | cargo gc run -p mend-cli -- fix     # This is a test.
-cargo gc run -p mend-app                                         # the background app (tray + shortcut)
-cargo gc run -p mend-app -- --snap mend.png                     # render it headless
+printf 'This is an test.\n' | cargo gc run -p mend-cli -- check -    # exits 1
+echo "This is an test." | cargo gc run -p mend-cli -- fix            # This is a test.
+cargo gc run -p mend-app                                             # the background app (tray + shortcut)
+cargo gc run -p mend-app -- --snap mend.png                          # render it headless
 ```
+
+`check` and `fix` read the file they are given, or stdin when the path is `-` or missing.
 
 Checking is casual by default: lowercase, slang like `btw` or `tbh` and style suggestions are left
 alone. `--formal` turns them back on. `--no-brazilian` turns off the Brazilian English rule pack,
@@ -50,10 +58,39 @@ mend words remove Pedrinho
 wl-paste --primary | mend fix | wl-copy && wtype -M ctrl v -m ctrl
 ```
 
+### Grammar model
+
+The grammar model is optional and never downloads itself. The download only happens from the
+settings window, under Writing > Grammar model, and the files land under
+`~/.local/share/mend/models` (the platform's data folder on macOS and Windows): the CLI then uses
+whichever model the settings name, and `--no-model` skips it for one run.
+
+```sh
+mend settings show                        # model = gec-t5-small is the default choice
+mend settings set model rules-only        # rules-only, gec-t5-small or gec-t5-small-fp32
+mend check --no-model notes.md            # skip the model for one run
+```
+
+### Exit codes
+
+`mend check` prints one line per issue and exits 0 when the text is clean, 1 when it found
+issues, and 2 when it could not read the input or the flags are wrong. A closed pipe, as in
+`mend check big.md | head`, is not a failure and exits 0.
+
+`mend fix` writes the fixed text to stdout and lists what it could not fix on stderr. Run `check`
+on the file afterwards when a script needs a status for the leftovers.
+
 ## Shortcut
 
-The shortcut is Ctrl+Alt+M (Ctrl+Option+M on macOS). On GNOME and KDE the desktop asks once to
-allow it. On Hyprland, bind it yourself in `hyprland.conf`:
+The shortcut is Ctrl+Alt+M (Ctrl+Option+M on macOS).
+
+On macOS the first run needs Accessibility permission: open System Settings > Privacy & Security >
+Accessibility, add Mend and switch it on, then restart Mend if it still says otherwise. Without
+that permission Mend cannot read the selection or paste over it, and the tray menu carries a line
+saying so.
+
+On GNOME and KDE the desktop asks once to allow the shortcut. On Hyprland, bind it yourself in
+`hyprland.conf`:
 
 ```
 bind = CTRL ALT, M, global, app.mend:check-selection
@@ -66,3 +103,8 @@ bind = CTRL ALT, M, global, app.mend:check-selection
 Rune is pre-release and pinned to one `dev` rev in the root `Cargo.toml`. Every
 `[patch.crates-io]` entry uses that same rev. To bump it, read Rune's root `Cargo.toml` at the
 new rev and copy its patch list.
+
+## License
+
+Mend is MIT licensed; see [LICENSE](LICENSE). Bundled third-party code and data are credited in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
