@@ -20,6 +20,7 @@ use crate::job::{
 };
 use crate::linux::clipboard::{self, Selection, Snapshot};
 use crate::linux::focus;
+use crate::linux::modifiers;
 use crate::linux::portal;
 use crate::linux::remote_desktop::{self, RemoteDesktop};
 use crate::linux::session;
@@ -64,6 +65,7 @@ pub(crate) struct Job {
     selection: Selection,
     plan: Option<terminal::Plan>,
     watcher: Option<clipboard::Watcher>,
+    settle: Option<Duration>,
 }
 
 enum Backend {
@@ -118,7 +120,9 @@ fn close_when_idle(shared: Weak<Mutex<PortalSession>>) {
 
 impl Job {
     pub(crate) fn new() -> Result<Self, Error> {
-        Self::for_selection(selection())
+        let mut job = Self::for_selection(selection())?;
+        job.settle = Some(modifiers::SHORTCUT_GRACE);
+        Ok(job)
     }
 
     pub(crate) fn for_selection(selection: Selection) -> Result<Self, Error> {
@@ -129,12 +133,14 @@ impl Job {
                 selection,
                 plan: None,
                 watcher,
+                settle: None,
             }),
             Selection::Wayland => Ok(Self {
                 backend: Backend::Wayland(wayland_keys()),
                 selection,
                 plan: None,
                 watcher,
+                settle: Some(Duration::ZERO),
             }),
         }
     }
@@ -233,7 +239,12 @@ impl Job {
         let shift = self.plan().shifted && matches!(chord, Chord::Copy | Chord::Paste);
         match &mut self.backend {
             Backend::X11(paster) => paster.chord(chord, shift),
-            Backend::Wayland(keys) => keys.send(chord, shift),
+            Backend::Wayland(keys) => {
+                if let Some(grace) = self.settle.take() {
+                    modifiers::settle(grace)?;
+                }
+                keys.send(chord, shift)
+            }
         }
     }
 }

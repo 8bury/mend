@@ -1,6 +1,7 @@
 mod clipboard;
 mod focus;
 mod job;
+mod modifiers;
 mod paste;
 mod portal;
 mod remote_desktop;
