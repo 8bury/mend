@@ -1202,6 +1202,66 @@ mod tests {
     }
 
     #[test]
+    fn escape_takes_the_card_down_without_waiting_for_its_timeout() {
+        let mut wire = Wire::new();
+        wire.send(Event::Trigger);
+        wire.run();
+        assert!(matches!(
+            wire.ui().as_slice(),
+            [Effect::Show {
+                state: State::Error(_),
+                keys: false
+            }]
+        ));
+        wire.send(Event::Outcome(Outcome::Cancel));
+        assert_eq!(wire.ui(), [Effect::Hide]);
+        wire.send(Event::Hidden);
+        wire.run();
+        assert!(!wire.controller.busy());
+        wire.tick(ERROR_CARD_MS * 4);
+        assert!(
+            wire.ui().is_empty(),
+            "the dismissed card never hides anything again"
+        );
+    }
+
+    #[test]
+    fn the_shortcut_on_a_no_issues_card_starts_a_new_check() {
+        let mut wire = Wire::new().capturing(vec![
+            Ok("A short note.".to_string()),
+            Ok(SPELLING.to_string()),
+        ]);
+        wire.send(Event::Trigger);
+        wire.run();
+        assert_eq!(
+            wire.ui(),
+            [Effect::Show {
+                state: State::NoIssues,
+                keys: false
+            }]
+        );
+        wire.worker.rules().issues = crate::fake::issues(SPELLING);
+        wire.send(Event::Trigger);
+        assert_eq!(
+            wire.ui(),
+            [Effect::Show {
+                state: State::Checking,
+                keys: true
+            }],
+            "the press replaces the card with a fresh check"
+        );
+        assert_eq!(wire.work(), [Effect::Capture(wire.session())]);
+        wire.run();
+        assert!(matches!(
+            wire.ui().as_slice(),
+            [Effect::Show {
+                state: State::Review(_),
+                keys: true
+            }]
+        ));
+    }
+
+    #[test]
     fn events_outside_a_run_are_ignored() {
         let mut controller = Controller::new();
         assert!(controller.event(Event::Outcome(Outcome::Cancel)).is_empty());
