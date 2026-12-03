@@ -1802,7 +1802,13 @@ mod tests {
         rt.frame(1.0);
         assert_eq!(
             rt.state.shortcut_error.as_deref(),
-            Some("Ctrl+Alt+M is already in use.")
+            Some(
+                format!(
+                    "{} is already in use.",
+                    shortcut::chord(&shortcut::parse(shortcut::DEFAULT))
+                )
+                .as_str()
+            )
         );
         let note = alert(&rt, "check-selection").expect("the row says why");
         assert!(note.contains("already in use"), "{note}");
