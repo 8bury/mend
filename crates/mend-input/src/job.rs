@@ -98,6 +98,10 @@ pub(crate) fn cancel_job<J: ClipboardJob>(
     job: &mut J,
     snapshot: Option<J::Snapshot>,
 ) -> Result<(), Error> {
+    let Some(snapshot) = snapshot else {
+        forget();
+        return Ok(());
+    };
     let ours = match taken() {
         Some(captured) => match job.clipboard_text() {
             Ok(Some(current)) => current == captured,
@@ -105,10 +109,7 @@ pub(crate) fn cancel_job<J: ClipboardJob>(
         },
         None => true,
     };
-    match snapshot {
-        Some(snapshot) if ours => job.restore(snapshot),
-        _ => Ok(()),
-    }
+    if ours { job.restore(snapshot) } else { Ok(()) }
 }
 
 fn remember(text: &str) {
@@ -420,6 +421,7 @@ mod tests {
         reads_since_clear: usize,
         fresh: VecDeque<Option<String>>,
         begins: usize,
+        reads: usize,
     }
 
     impl Fake {
@@ -447,6 +449,7 @@ mod tests {
                 reads_since_clear: 0,
                 fresh: VecDeque::new(),
                 begins: 0,
+                reads: 0,
             }
         }
 
@@ -537,6 +540,7 @@ mod tests {
         }
 
         fn clipboard_text(&mut self) -> Result<Option<String>, Error> {
+            self.reads += 1;
             if self.read_fails {
                 return Err(Error::Failed("the test clipboard cannot be read".into()));
             }
@@ -885,6 +889,21 @@ mod tests {
         cancel_job(&mut fake, Some(original())).unwrap();
 
         assert_eq!(fake.restored, [original()]);
+    }
+
+    #[test]
+    fn a_cancel_with_nothing_to_restore_never_reads_the_clipboard() {
+        let mut fake = Fake::new().copies(&[Some("teh cat")]);
+        capture_job(&mut fake, timing()).unwrap();
+        let reads = fake.reads;
+
+        cancel_job(&mut fake, None).unwrap();
+
+        assert_eq!(
+            fake.reads, reads,
+            "a cancel with nothing saved probes no clipboard, which on GNOME can take the focus"
+        );
+        assert!(fake.restored.is_empty());
     }
 
     #[test]
