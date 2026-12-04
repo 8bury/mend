@@ -408,7 +408,9 @@ def _lowercase_sentence_starts(text: str) -> str:
         if not char.isalpha():
             continue
         if at_start:
-            chars[index] = char.lower()
+            next_is_upper = index + 1 < len(chars) and chars[index + 1].isupper()
+            if not next_is_upper:
+                chars[index] = char.lower()
             at_start = False
     return "".join(chars)
 

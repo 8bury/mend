@@ -316,6 +316,14 @@ class TestLowercaseCasualPair(unittest.TestCase):
         broken, clean = builder.lowercase_casual_pair("", "text here", random.Random(1))
         self.assertEqual((broken, clean), ("", "text here"))
 
+    def test_preserves_leading_all_caps_acronyms(self):
+        with self.always():
+            broken, clean = builder.lowercase_casual_pair(
+                "VLC is great. [TOMT] Nice movie.", "VLC is great. [TOMT] Nice movie.", random.Random(1)
+            )
+        self.assertEqual(broken, "VLC is great. [TOMT] Nice movie.")
+        self.assertEqual(clean, "VLC is great. [TOMT] Nice movie.")
+
 
 class TestVerifyPair(unittest.TestCase):
     def test_accepts_identity_pairs(self):

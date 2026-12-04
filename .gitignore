@@ -1,2 +1,5 @@
 target/
 popup-shots/
+scripts/train/.venv/
+scripts/train/data/
+scripts/train/artifacts/
