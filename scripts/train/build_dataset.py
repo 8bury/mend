@@ -491,7 +491,7 @@ def verify_pair(
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             continue
-        changed += (i2 - i1) + (j2 - j1)
+        changed += max(i2 - i1, j2 - j1)
         touched.update(left_tokens[i1:i2])
         touched.update(right_tokens[j1:j2])
     if changed == 0 or changed > max_changed_words:
@@ -540,7 +540,8 @@ def load_history_pairs(history_path: Path, words: WordLists) -> list[dict[str, s
                     {"input": text, "target": output, "source": "history_applied"}
                 )
         elif outcome in ("canceled", "no_issues"):
-            pairs.append({"input": text, "target": text, "source": "history_kept"})
+            if verify_pair(text, text, words):
+                pairs.append({"input": text, "target": text, "source": "history_kept"})
     return pairs
 
 

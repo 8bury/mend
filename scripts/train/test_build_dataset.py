@@ -362,7 +362,7 @@ class TestVerifyPair(unittest.TestCase):
         )
 
     def test_honours_max_changed_words(self):
-        self.assertFalse(
+        self.assertTrue(
             builder.verify_pair(
                 "We have more then one option",
                 "We have more than one option",
@@ -370,12 +370,20 @@ class TestVerifyPair(unittest.TestCase):
                 max_changed_words=1,
             )
         )
+        self.assertFalse(
+            builder.verify_pair(
+                "the informations are correct",
+                "the information is correct",
+                REFERENCE_WORDS,
+                max_changed_words=1,
+            )
+        )
         self.assertTrue(
             builder.verify_pair(
-                "We have more then one option",
-                "We have more than one option",
+                "the informations are correct",
+                "the information is correct",
                 REFERENCE_WORDS,
-                max_changed_words=2,
+                max_changed_words=3,
             )
         )
 
