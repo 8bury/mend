@@ -8,15 +8,19 @@ use std::time::{Duration, SystemTime};
 
 use harper_core::linting::LintKind;
 use ort::session::Session;
+use ort::session::SessionInputValue;
 use ort::session::SessionOutputs;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::{Shape, Tensor};
+use serde::Deserialize;
 use tokenizers::Tokenizer;
 
 use crate::{Issue, Kind, Tone};
 
 const ENCODER: &str = "encoder_model.onnx";
 const DECODER: &str = "decoder_model.onnx";
+const DECODER_PAST: &str = "decoder_with_past_model.onnx";
+const CONFIG: &str = "mend_config.json";
 const TOKENIZER: &str = "tokenizer.json";
 pub(crate) const MODEL_ONNX: &str = "model.onnx";
 pub(crate) const TOKENIZER_JSON: &str = TOKENIZER;
@@ -40,6 +44,10 @@ const START: i64 = 0;
 const EOS: i64 = 1;
 const MAX_OLD_WORDS: usize = 3;
 const MAX_NEW_WORDS: usize = 4;
+const GATE_LOGIT: &str = "needs_edit_logit";
+const PRESENT: &str = "present";
+const PAST: &str = "past_key_values";
+const DEFAULT_GATE_THRESHOLD: f32 = 0.35;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ModelKind {
@@ -124,6 +132,39 @@ impl ModelSpec {
             llm_model: model_name.into(),
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct ModelConfig {
+    #[serde(default)]
+    pub prefix: Option<String>,
+    #[serde(default)]
+    pub gate_threshold: Option<f32>,
+    #[serde(default)]
+    pub use_kv_cache: Option<bool>,
+}
+
+pub fn load_config(dir: &Path) -> Option<ModelConfig> {
+    let text = std::fs::read_to_string(dir.join(CONFIG)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn gate_threshold(config: Option<&ModelConfig>) -> f32 {
+    config
+        .and_then(|config| config.gate_threshold)
+        .unwrap_or(DEFAULT_GATE_THRESHOLD)
+        .clamp(0.0, 1.0)
+}
+
+fn effective_prefix(config: Option<&ModelConfig>, prefix: &str) -> String {
+    if !prefix.is_empty() {
+        return prefix.to_string();
+    }
+    config
+        .and_then(|config| config.prefix.as_deref())
+        .filter(|prefix| !prefix.is_empty())
+        .unwrap_or_default()
+        .to_string()
 }
 
 const RULES_ONLY: ModelInfo = ModelInfo {
@@ -617,7 +658,7 @@ fn file_stamp(path: &Path) -> Option<(u64, SystemTime)> {
 fn fingerprint(dir: &Path) -> Fingerprint {
     Fingerprint {
         dir: dir.to_path_buf(),
-        files: [ENCODER, DECODER, TOKENIZER]
+        files: [ENCODER, DECODER, DECODER_PAST, TOKENIZER, CONFIG]
             .iter()
             .map(|name| file_stamp(&dir.join(name)))
             .collect(),
@@ -824,7 +865,10 @@ fn cached(dir: &Path) -> Result<Arc<Mutex<GecModel>>, String> {
 pub struct GecModel {
     encoder: Session,
     decoder: Session,
+    decoder_with_past: Option<Session>,
     tokenizer: Tokenizer,
+    config: Option<ModelConfig>,
+    gate_threshold: f32,
 }
 
 impl GecModel {
@@ -841,6 +885,16 @@ impl GecModel {
             .ok_or_else(|| "the ONNX runtime could not start".to_string())?;
         let encoder = session(environment, &dir.join(ENCODER))?;
         let decoder = session(environment, &dir.join(DECODER))?;
+        let config = load_config(dir);
+        let decoder_with_past = match config.as_ref().and_then(|config| config.use_kv_cache) {
+            Some(false) => None,
+            _ => dir
+                .join(DECODER_PAST)
+                .is_file()
+                .then(|| session(environment, &dir.join(DECODER_PAST)).ok())
+                .flatten(),
+        };
+        let gate_threshold = gate_threshold(config.as_ref());
         let mut tokenizer = Tokenizer::from_file(dir.join(TOKENIZER))
             .map_err(|error| format!("{TOKENIZER} could not be read: {error}"))?;
         tokenizer.with_padding(None);
@@ -850,7 +904,10 @@ impl GecModel {
         Ok(GecModel {
             encoder,
             decoder,
+            decoder_with_past,
             tokenizer,
+            config,
+            gate_threshold,
         })
     }
 
@@ -888,6 +945,7 @@ impl GecModel {
     }
 
     fn rewrite_chunk(&mut self, chunk: &str, prefix: &str) -> String {
+        let prefix = effective_prefix(self.config.as_ref(), prefix);
         let input = format!("{prefix}{chunk}");
         let Ok(encoding) = self.tokenizer.encode(input, true) else {
             return chunk.to_string();
@@ -905,66 +963,34 @@ impl GecModel {
         let Ok(mask_tensor) = Tensor::from_array((vec![1i64, seq as i64], mask)) else {
             return chunk.to_string();
         };
-        let outputs = match self
-            .encoder
-            .run(ort::inputs!["input_ids" => ids_tensor.upcast(), "attention_mask" => mask_tensor.upcast()])
-        {
-            Ok(outputs) => outputs,
-            Err(_) => return chunk.to_string(),
-        };
-        let (hidden_width, hidden) = match tensor(&outputs, "last_hidden_state") {
-            Some((shape, hidden)) => {
-                let Some(width) = shape.get(2).and_then(|dim| usize::try_from(*dim).ok()) else {
-                    return chunk.to_string();
-                };
-                (width, hidden.to_vec())
-            }
-            None => return chunk.to_string(),
-        };
-        let mut decoded: Vec<i64> = vec![START];
-        let max_new = ((seq as f32 * 1.6) as usize + 8).clamp(MIN_NEW_TOKENS, MAX_NEW_TOKENS);
-        for _ in 0..max_new {
-            let length = decoded.len() as i64;
-            let Ok(mask_tensor) = Tensor::from_array((vec![1i64, seq as i64], vec![1i64; seq]))
-            else {
-                break;
-            };
-            let Ok(decoded_tensor) = Tensor::from_array((vec![1i64, length], decoded.clone()))
-            else {
-                break;
-            };
-            let Ok(hidden_tensor) =
-                Tensor::from_array((vec![1i64, seq as i64, hidden_width as i64], hidden.clone()))
-            else {
-                break;
-            };
-            let outputs = match self.decoder.run(ort::inputs![
-                "encoder_attention_mask" => mask_tensor.upcast(),
-                "input_ids" => decoded_tensor.upcast(),
-                "encoder_hidden_states" => hidden_tensor.upcast(),
+        let threshold = self.gate_threshold;
+        let (hidden_width, hidden) = {
+            let outputs = match self.encoder.run(ort::inputs![
+                "input_ids" => ids_tensor.upcast(),
+                "attention_mask" => mask_tensor.upcast(),
             ]) {
                 Ok(outputs) => outputs,
-                Err(_) => break,
+                Err(_) => return chunk.to_string(),
             };
-            let next = match tensor(&outputs, "logits") {
-                Some((shape, logits)) => {
+            let skip = tensor(&outputs, GATE_LOGIT)
+                .and_then(|(_, logits)| logits.first())
+                .is_some_and(|logit| should_skip_decode(*logit, threshold));
+            if skip {
+                return chunk.to_string();
+            }
+            match tensor(&outputs, "last_hidden_state") {
+                Some((shape, hidden)) => {
                     let Some(width) = shape.get(2).and_then(|dim| usize::try_from(*dim).ok())
                     else {
-                        break;
+                        return chunk.to_string();
                     };
-                    let offset = (length as usize - 1) * width;
-                    match logits.get(offset..offset + width).and_then(argmax) {
-                        Some(next) => next as i64,
-                        None => break,
-                    }
+                    (width, hidden.to_vec())
                 }
-                None => break,
-            };
-            if next == EOS {
-                break;
+                None => return chunk.to_string(),
             }
-            decoded.push(next);
-        }
+        };
+        let max_new = ((seq as f32 * 1.6) as usize + 8).clamp(MIN_NEW_TOKENS, MAX_NEW_TOKENS);
+        let decoded = self.decode(&hidden, hidden_width, seq, max_new);
         let ids: Vec<u32> = decoded[1..].iter().map(|id| *id as u32).collect();
         let Ok(text) = self.tokenizer.decode(&ids, true) else {
             return chunk.to_string();
@@ -976,6 +1002,255 @@ impl GecModel {
             text.to_string()
         }
     }
+
+    fn decode(
+        &mut self,
+        hidden: &[f32],
+        hidden_width: usize,
+        seq: usize,
+        max_new: usize,
+    ) -> Vec<i64> {
+        if self.decoder_with_past.is_some()
+            && let Some(decoded) = self.decode_cached(hidden, hidden_width, seq, max_new)
+        {
+            return decoded;
+        }
+        let mut decoded: Vec<i64> = vec![START];
+        for _ in 0..max_new {
+            let length = decoded.len() as i64;
+            let Ok(mask_tensor) = Tensor::from_array((vec![1i64, seq as i64], vec![1i64; seq]))
+            else {
+                break;
+            };
+            let Ok(decoded_tensor) = Tensor::from_array((vec![1i64, length], decoded.clone()))
+            else {
+                break;
+            };
+            let Ok(hidden_tensor) =
+                Tensor::from_array((vec![1i64, seq as i64, hidden_width as i64], hidden.to_vec()))
+            else {
+                break;
+            };
+            let outputs = match self.decoder.run(ort::inputs![
+                "encoder_attention_mask" => mask_tensor.upcast(),
+                "input_ids" => decoded_tensor.upcast(),
+                "encoder_hidden_states" => hidden_tensor.upcast(),
+            ]) {
+                Ok(outputs) => outputs,
+                Err(_) => break,
+            };
+            let Some(next) = next_token(&outputs, decoded.len()) else {
+                break;
+            };
+            if next == EOS {
+                break;
+            }
+            decoded.push(next);
+        }
+        decoded
+    }
+
+    fn decode_cached(
+        &mut self,
+        hidden: &[f32],
+        hidden_width: usize,
+        seq: usize,
+        max_new: usize,
+    ) -> Option<Vec<i64>> {
+        let mut decoded: Vec<i64> = vec![START];
+        let mut cache: CacheMap = CacheMap::new();
+        let (next, present) = {
+            let mask = Tensor::from_array((vec![1i64, seq as i64], vec![1i64; seq])).ok()?;
+            let start = Tensor::from_array((vec![1i64, 1i64], vec![START])).ok()?;
+            let states =
+                Tensor::from_array((vec![1i64, seq as i64, hidden_width as i64], hidden.to_vec()))
+                    .ok()?;
+            let outputs = self
+                .decoder
+                .run(ort::inputs![
+                    "encoder_attention_mask" => mask.upcast(),
+                    "input_ids" => start.upcast(),
+                    "encoder_hidden_states" => states.upcast(),
+                ])
+                .ok()?;
+            let next = next_token(&outputs, 1)?;
+            let layers = cache_layers(outputs.keys());
+            if layers == 0 {
+                return None;
+            }
+            let mut present: Vec<(CacheTensor, CacheData)> = Vec::new();
+            for layer in 0..layers {
+                for part in CachePart::ALL {
+                    let tensor = CacheTensor { layer, part };
+                    if let Some(data) = cache_data(&outputs, &tensor.present()) {
+                        present.push((tensor, data));
+                    }
+                }
+            }
+            (next, present)
+        };
+        if next == EOS {
+            return Some(decoded);
+        }
+        decoded.push(next);
+        for (tensor, data) in present {
+            cache.insert(tensor.past(), data);
+        }
+        let names: Vec<String> = self
+            .decoder_with_past
+            .as_ref()?
+            .inputs()
+            .iter()
+            .map(|input| input.name().to_string())
+            .collect();
+        for _ in 1..max_new {
+            let last = *decoded.last()?;
+            let (next, updated) = {
+                let inputs = cached_inputs(&names, last, seq, hidden, hidden_width, &cache)?;
+                let outputs = self.decoder_with_past.as_mut()?.run(inputs).ok()?;
+                let next = next_token(&outputs, 1)?;
+                let updated: Vec<(String, CacheData)> = cache
+                    .keys()
+                    .filter_map(|name| {
+                        let tensor = cache_tensor(PAST, name)?;
+                        Some((name.clone(), cache_data(&outputs, &tensor.present())?))
+                    })
+                    .collect();
+                (next, updated)
+            };
+            cache.extend(updated);
+            if next == EOS {
+                return Some(decoded);
+            }
+            decoded.push(next);
+        }
+        Some(decoded)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CachePart {
+    DecoderKey,
+    DecoderValue,
+    EncoderKey,
+    EncoderValue,
+}
+
+impl CachePart {
+    const ALL: [CachePart; 4] = [
+        CachePart::DecoderKey,
+        CachePart::DecoderValue,
+        CachePart::EncoderKey,
+        CachePart::EncoderValue,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            CachePart::DecoderKey => "decoder.key",
+            CachePart::DecoderValue => "decoder.value",
+            CachePart::EncoderKey => "encoder.key",
+            CachePart::EncoderValue => "encoder.value",
+        }
+    }
+
+    fn parse(name: &str) -> Option<CachePart> {
+        Self::ALL.into_iter().find(|part| part.name() == name)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CacheTensor {
+    layer: usize,
+    part: CachePart,
+}
+
+impl CacheTensor {
+    fn present(self) -> String {
+        format!("{PRESENT}.{}.{}", self.layer, self.part.name())
+    }
+
+    fn past(self) -> String {
+        format!("{PAST}.{}.{}", self.layer, self.part.name())
+    }
+}
+
+type CacheData = (Vec<i64>, Vec<f32>);
+
+type CacheMap = HashMap<String, CacheData>;
+
+fn cache_tensor(root: &str, name: &str) -> Option<CacheTensor> {
+    let rest = name.strip_prefix(root)?.strip_prefix('.')?;
+    let (layer, part) = rest.split_once('.')?;
+    Some(CacheTensor {
+        layer: layer.parse().ok()?,
+        part: CachePart::parse(part)?,
+    })
+}
+
+fn cache_layers<'a>(names: impl IntoIterator<Item = &'a str>) -> usize {
+    names
+        .into_iter()
+        .filter_map(|name| cache_tensor(PRESENT, name))
+        .map(|tensor| tensor.layer + 1)
+        .max()
+        .unwrap_or(0)
+}
+
+fn sigmoid(logit: f32) -> f32 {
+    1.0 / (1.0 + (-logit).exp())
+}
+
+fn should_skip_decode(logit: f32, threshold: f32) -> bool {
+    sigmoid(logit) < threshold
+}
+
+fn next_token(outputs: &SessionOutputs, rows: usize) -> Option<i64> {
+    let (shape, logits) = tensor(outputs, "logits")?;
+    let width = shape.get(2).and_then(|dim| usize::try_from(*dim).ok())?;
+    let offset = rows.checked_sub(1)?.checked_mul(width)?;
+    let next = logits.get(offset..offset + width).and_then(argmax)?;
+    Some(next as i64)
+}
+
+fn cache_data(outputs: &SessionOutputs, name: &str) -> Option<CacheData> {
+    let (shape, data) = tensor(outputs, name)?;
+    Some((shape.to_vec(), data.to_vec()))
+}
+
+fn cached_inputs(
+    names: &[String],
+    last: i64,
+    seq: usize,
+    hidden: &[f32],
+    hidden_width: usize,
+    cache: &CacheMap,
+) -> Option<Vec<(String, SessionInputValue<'static>)>> {
+    let mut inputs = Vec::with_capacity(names.len());
+    for name in names {
+        let value = match name.as_str() {
+            "input_ids" => Tensor::from_array((vec![1i64, 1i64], vec![last]))
+                .ok()?
+                .upcast(),
+            "encoder_attention_mask" => {
+                Tensor::from_array((vec![1i64, seq as i64], vec![1i64; seq]))
+                    .ok()?
+                    .upcast()
+            }
+            "encoder_hidden_states" => {
+                Tensor::from_array((vec![1i64, seq as i64, hidden_width as i64], hidden.to_vec()))
+                    .ok()?
+                    .upcast()
+            }
+            other => {
+                let (shape, data) = cache.get(other)?;
+                Tensor::from_array((shape.clone(), data.clone()))
+                    .ok()?
+                    .upcast()
+            }
+        };
+        inputs.push((name.clone(), SessionInputValue::from(value)));
+    }
+    Some(inputs)
 }
 
 fn tensor<'a, 'r>(outputs: &'a SessionOutputs<'r>, name: &str) -> Option<(&'a Shape, &'a [f32])> {
@@ -2115,5 +2390,170 @@ mod tests {
         for id in ModelId::ALL {
             assert_eq!(ModelId::parse(id.info().key), Some(id));
         }
+    }
+
+    fn config_dir(name: &str, text: &str) -> PathBuf {
+        let dir = scratch(name);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        std::fs::write(dir.join(CONFIG), text).expect("a config file");
+        dir
+    }
+
+    #[test]
+    fn a_config_file_is_read_only_when_it_parses() {
+        let dir = scratch("config-missing");
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        assert_eq!(load_config(&dir), None, "a missing file has no config");
+        let _ = std::fs::remove_dir_all(&dir);
+        let dir = config_dir(
+            "config-full",
+            r#"{"prefix":"gec: ","gate_threshold":0.5,"use_kv_cache":true}"#,
+        );
+        let config = load_config(&dir).expect("a full config");
+        assert_eq!(config.prefix.as_deref(), Some("gec: "));
+        assert_eq!(config.gate_threshold, Some(0.5));
+        assert_eq!(config.use_kv_cache, Some(true));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dir = config_dir("config-partial", r#"{"gate_threshold":0.2}"#);
+        let config = load_config(&dir).expect("a partial config");
+        assert_eq!(config.prefix, None);
+        assert_eq!(config.gate_threshold, Some(0.2));
+        assert_eq!(config.use_kv_cache, None);
+        let _ = std::fs::remove_dir_all(&dir);
+        let dir = config_dir("config-empty", "{}");
+        assert_eq!(load_config(&dir), Some(ModelConfig::default()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dir = config_dir("config-broken", "not json at all");
+        assert_eq!(load_config(&dir), None, "a malformed config is ignored");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_config_prefix_only_fills_an_empty_prefix() {
+        let config = ModelConfig {
+            prefix: Some("fix: ".to_string()),
+            ..ModelConfig::default()
+        };
+        assert_eq!(effective_prefix(None, "gec: "), "gec: ");
+        assert_eq!(effective_prefix(Some(&config), "gec: "), "gec: ");
+        assert_eq!(effective_prefix(Some(&config), ""), "fix: ");
+        assert_eq!(effective_prefix(None, ""), "");
+        let blank = ModelConfig {
+            prefix: Some(String::new()),
+            ..ModelConfig::default()
+        };
+        assert_eq!(effective_prefix(Some(&blank), ""), "");
+    }
+
+    #[test]
+    fn the_gate_skips_the_decoder_below_the_threshold() {
+        assert_eq!(sigmoid(0.0), 0.5);
+        assert!(sigmoid(5.0) > 0.99, "{}", sigmoid(5.0));
+        assert!(sigmoid(-5.0) < 0.01, "{}", sigmoid(-5.0));
+        assert!(should_skip_decode(-2.0, DEFAULT_GATE_THRESHOLD));
+        assert!(!should_skip_decode(2.0, DEFAULT_GATE_THRESHOLD));
+        assert!(
+            !should_skip_decode(0.0, 0.5),
+            "an equal probability is not below the threshold"
+        );
+        assert!(should_skip_decode(0.0, 0.51));
+        assert!(!should_skip_decode(0.0, 0.0));
+        assert_eq!(gate_threshold(None), DEFAULT_GATE_THRESHOLD);
+        let custom = ModelConfig {
+            gate_threshold: Some(0.7),
+            ..ModelConfig::default()
+        };
+        assert_eq!(gate_threshold(Some(&custom)), 0.7);
+        let high = ModelConfig {
+            gate_threshold: Some(4.0),
+            ..ModelConfig::default()
+        };
+        assert_eq!(gate_threshold(Some(&high)), 1.0, "the threshold is clamped");
+        let low = ModelConfig {
+            gate_threshold: Some(-1.0),
+            ..ModelConfig::default()
+        };
+        assert_eq!(gate_threshold(Some(&low)), 0.0);
+    }
+
+    #[test]
+    fn cache_tensor_names_map_between_present_and_past() {
+        let tensor = cache_tensor(PRESENT, "present.3.decoder.key").expect("a present tensor");
+        assert_eq!(
+            tensor,
+            CacheTensor {
+                layer: 3,
+                part: CachePart::DecoderKey
+            }
+        );
+        assert_eq!(tensor.past(), "past_key_values.3.decoder.key");
+        assert_eq!(tensor.present(), "present.3.decoder.key");
+        assert_eq!(
+            cache_tensor(PAST, "past_key_values.11.encoder.value").map(|t| (t.layer, t.part)),
+            Some((11, CachePart::EncoderValue))
+        );
+        assert_eq!(
+            cache_tensor(PAST, "past_key_values.0.decoder.value")
+                .map(CacheTensor::present)
+                .as_deref(),
+            Some("present.0.decoder.value")
+        );
+        assert_eq!(cache_tensor(PRESENT, "past_key_values.0.decoder.key"), None);
+        assert_eq!(cache_tensor(PRESENT, "present.0.decoder.weights"), None);
+        assert_eq!(cache_tensor(PRESENT, "present.x.decoder.key"), None);
+        assert_eq!(cache_tensor(PRESENT, "present.0.decoder"), None);
+        assert_eq!(cache_tensor(PRESENT, "present0.decoder.key"), None);
+    }
+
+    #[test]
+    fn the_layer_count_follows_the_output_names() {
+        assert_eq!(
+            cache_layers(["logits"]),
+            0,
+            "a non-cached model has no layers"
+        );
+        let small: Vec<String> = (0..6)
+            .map(|layer| format!("present.{layer}.decoder.key"))
+            .collect();
+        assert_eq!(cache_layers(small.iter().map(String::as_str)), 6);
+        let large: Vec<String> = (0..24)
+            .flat_map(|layer| {
+                [
+                    format!("present.{layer}.decoder.key"),
+                    format!("present.{layer}.encoder.value"),
+                ]
+            })
+            .collect();
+        assert_eq!(cache_layers(large.iter().map(String::as_str)), 24);
+        assert_eq!(cache_layers(["present.0.decoder.value"]), 1);
+    }
+
+    #[test]
+    fn only_the_declared_inputs_are_passed_to_the_past_decoder() {
+        let mut cache: CacheMap = CacheMap::new();
+        cache.insert(
+            "past_key_values.0.decoder.key".to_string(),
+            (vec![1i64, 1i64, 2i64, 2i64], vec![0.5f32; 4]),
+        );
+        let names = vec![
+            "input_ids".to_string(),
+            "encoder_attention_mask".to_string(),
+            "past_key_values.0.decoder.key".to_string(),
+        ];
+        let inputs = cached_inputs(&names, 7, 2, &[0.0f32; 6], 3, &cache)
+            .expect("the declared inputs are built");
+        let passed: Vec<&str> = inputs.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(passed, names, "only the declared inputs are passed");
+        let undeclared = vec![
+            "input_ids".to_string(),
+            "past_key_values.1.decoder.key".to_string(),
+        ];
+        assert!(
+            cached_inputs(&undeclared, 7, 2, &[0.0f32; 6], 3, &cache).is_none(),
+            "a cache the step does not have is not invented"
+        );
+        let empty =
+            cached_inputs(&[], 7, 2, &[0.0f32; 6], 3, &cache).expect("a graph with no inputs");
+        assert!(empty.is_empty());
     }
 }

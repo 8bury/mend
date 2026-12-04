@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mend_core::history;
-use mend_core::model::{ModelId, ModelSpec};
+use mend_core::model::{ModelId, ModelSpec, load_config};
 use mend_core::settings::{self, Settings};
 use mend_core::user_words;
 use mend_core::{Checker, Dialect, FixMode, Fixed, Format, Issue, Options, Tone};
@@ -125,6 +125,13 @@ struct Common {
         help = "Directory holding the local ONNX grammar model"
     )]
     model_dir: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "PREFIX",
+        requires = "model_dir",
+        help = "Prefix for a --model-dir model's input, over mend_config.json and the default"
+    )]
+    model_prefix: Option<String>,
     #[arg(
         long,
         value_name = "MODEL",
@@ -249,10 +256,12 @@ impl Common {
             return None;
         }
         if let Some(dir) = &self.model_dir {
-            return Some(ModelSpec::seq2seq(
-                dir.clone(),
-                ModelId::GecT5Small.info().prefix,
-            ));
+            let prefix = self
+                .model_prefix
+                .clone()
+                .or_else(|| load_config(dir).and_then(|config| config.prefix))
+                .unwrap_or_else(|| ModelId::GecT5Small.info().prefix.to_string());
+            return Some(ModelSpec::seq2seq(dir.clone(), prefix));
         }
         if let Some(name) = &self.model
             && let Some(id) = ModelId::parse(name)
@@ -818,6 +827,51 @@ mod tests {
             Cli::try_parse_from(["mend", "check", "--no-model", "--model-dir", "/nowhere"])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_model_directory_takes_its_prefix_from_the_flag_the_config_or_the_default() {
+        let dir = temp_dir("model-prefix").join("model");
+        std::fs::create_dir_all(&dir).expect("creates the model directory");
+        let path = dir.to_str().expect("the temp model path is text");
+        let settings = Settings::default();
+        let default = ModelId::GecT5Small.info().prefix;
+        let options = common(&["check", "--model-dir", path]).options(&settings, Vec::new());
+        assert_eq!(options.model.expect("a model").prefix, default);
+        std::fs::write(dir.join("mend_config.json"), r#"{"prefix":"fix this: "}"#)
+            .expect("writes the model config");
+        let options = common(&["check", "--model-dir", path]).options(&settings, Vec::new());
+        assert_eq!(options.model.expect("a model").prefix, "fix this: ");
+        let options = common(&["check", "--model-dir", path, "--model-prefix", "custom: "])
+            .options(&settings, Vec::new());
+        assert_eq!(options.model.expect("a model").prefix, "custom: ");
+        std::fs::write(dir.join("mend_config.json"), "not json").expect("writes a broken config");
+        let options = common(&["check", "--model-dir", path]).options(&settings, Vec::new());
+        assert_eq!(
+            options.model.expect("a model").prefix,
+            default,
+            "a config that does not parse falls back to the default prefix"
+        );
+        std::fs::remove_dir_all(dir.parent().expect("has a directory")).expect("cleans up");
+    }
+
+    #[test]
+    fn the_model_prefix_needs_a_model_directory() {
+        assert!(Cli::try_parse_from(["mend", "check", "--model-prefix", "gec: "]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "mend",
+                "check",
+                "--no-model",
+                "--model-dir",
+                "/nowhere",
+                "--model-prefix",
+                "gec: ",
+            ])
+            .is_err()
+        );
+        let help = command_help("check");
+        assert!(help.contains("--model-prefix <PREFIX>"), "{help}");
     }
 
     #[test]
