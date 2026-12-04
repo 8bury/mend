@@ -200,8 +200,37 @@ const QUESTION_HEADS: WordSet = &[
 ];
 const ARTICLES: WordSet = &["a", "an"];
 const SCREEN_NOUNS: WordSet = &[
-    "movie", "movies", "film", "films", "series", "show", "shows", "match", "matches", "game",
-    "games", "tv", "news",
+    "movie",
+    "movies",
+    "film",
+    "films",
+    "series",
+    "show",
+    "shows",
+    "match",
+    "matches",
+    "game",
+    "games",
+    "tv",
+    "news",
+    "talk",
+    "talks",
+    "lecture",
+    "lectures",
+    "video",
+    "videos",
+    "presentation",
+    "presentations",
+    "concert",
+    "concerts",
+    "episode",
+    "episodes",
+    "stream",
+    "streams",
+    "webinar",
+    "webinars",
+    "documentary",
+    "keynote",
 ];
 const DEPARTURES: WordSet = &["bus", "train", "flight", "plane", "boat", "ferry"];
 const QUANTITIES: WordSet = &[
@@ -356,7 +385,10 @@ pub fn rules() -> Vec<(&'static str, Phrase)> {
                     ("assisting", &["watching"]),
                 ],
                 before: &[],
-                after: &[&[DETERMINERS, SCREEN_NOUNS]],
+                after: &[
+                    &[DETERMINERS, SCREEN_NOUNS],
+                    &[DETERMINERS, &["*"], SCREEN_NOUNS],
+                ],
                 unless_next: &[],
                 only_next: AFTER_OBJECT,
             },
@@ -575,6 +607,14 @@ mod tests {
         assert_eq!(
             fixes("BrAssistMovie", "We assist the news at eight."),
             ["We watch the news at eight."]
+        );
+        assert_eq!(
+            fixes("BrAssistMovie", "I assisted a great talk yesterday."),
+            ["I watched a great talk yesterday."]
+        );
+        assert_eq!(
+            fixes("BrAssistMovie", "She assisted a cool lecture."),
+            ["She watched a cool lecture."]
         );
         allows("BrAssistMovie", "I assisted the client with the setup.");
         allows("BrAssistMovie", "The tool assists the user in the flow.");

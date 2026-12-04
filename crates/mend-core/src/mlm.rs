@@ -13,7 +13,7 @@ use crate::{Issue, Kind, match_case};
 const CONFUSIONS_RAW: &str = include_str!("../words/confusions.txt");
 const MASK_TOKEN: &str = "[MASK]";
 const MAX_INPUT_TOKENS: usize = 256;
-const MIN_LOG_PROB_MARGIN: f32 = 2.5;
+const MIN_LOG_PROB_MARGIN: f32 = 1.75;
 const RULE: &str = "Context";
 
 static CONFUSIONS: LazyLock<HashMap<&'static str, Vec<&'static str>>> = LazyLock::new(|| {

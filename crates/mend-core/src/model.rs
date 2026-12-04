@@ -803,8 +803,31 @@ pub fn check_with_context(
     }
     issues
         .into_iter()
-        .filter(|issue| !accepted.contains(&issue.original.trim().to_lowercase()))
+        .filter(|issue| !touches_accepted_word(issue, accepted))
         .collect()
+}
+
+fn touches_accepted_word(issue: &Issue, accepted: &HashSet<String>) -> bool {
+    let trimmed = issue.original.trim().to_lowercase();
+    if accepted.contains(&trimmed) {
+        return true;
+    }
+    let replacement_words: HashSet<String> = issue
+        .replacements
+        .first()
+        .map(|text| {
+            text.split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(str::to_lowercase)
+                .collect()
+        })
+        .unwrap_or_default();
+    issue
+        .original
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .any(|word| accepted.contains(&word) && !replacement_words.contains(&word))
 }
 
 fn check_seq2seq(spec: &ModelSpec, text: &str, tone: Tone) -> Vec<Issue> {
@@ -1645,26 +1668,60 @@ fn ok(before: &[String], after: &[String]) -> bool {
     if before.iter().any(|word| word == "its") && !after.iter().any(|word| word == "it's") {
         return false;
     }
+    if before == ["is", "that"] && after == ["it's"] {
+        return false;
+    }
     for word in after {
         if !is_function_word(word)
-            && !before
-                .iter()
-                .any(|old| inflect(old, word) || crate::mlm::are_confused(old, word))
+            && !before.iter().any(|old| {
+                inflect(old, word)
+                    || crate::mlm::are_confused(old, word)
+                    || is_false_cognate(old, word)
+            })
         {
             return false;
         }
     }
     for word in before {
         if !is_function_word(word)
-            && !after
-                .iter()
-                .any(|new| inflect(word, new) || crate::mlm::are_confused(word, new))
+            && !after.iter().any(|new| {
+                inflect(word, new)
+                    || crate::mlm::are_confused(word, new)
+                    || is_false_cognate(word, new)
+            })
         {
             return false;
         }
     }
     true
 }
+
+fn is_false_cognate(a: &str, b: &str) -> bool {
+    FALSE_COGNATES.iter().any(|(x, y)| *x == a && *y == b)
+}
+
+const FALSE_COGNATES: [(&str, &str); 20] = [
+    ("pretend", "intend"),
+    ("pretended", "intended"),
+    ("pretending", "intending"),
+    ("assist", "attend"),
+    ("assisted", "attended"),
+    ("assisted", "watched"),
+    ("assisting", "attending"),
+    ("sensible", "sensitive"),
+    ("resume", "summarize"),
+    ("resumed", "summarized"),
+    ("fabric", "factory"),
+    ("library", "bookstore"),
+    ("make", "ask"),
+    ("made", "asked"),
+    ("making", "asking"),
+    ("many", "much"),
+    ("much", "many"),
+    ("few", "little"),
+    ("precede", "proceed"),
+    ("weight", "wait"),
+];
 
 fn is_function_word(word: &str) -> bool {
     FUNCTION_WORDS.contains(&word)
@@ -1703,11 +1760,11 @@ const IRREGULAR: [(&str, &str); 11] = [
     ("do", "does"),
 ];
 
-const FUNCTION_WORDS: [&str; 50] = [
+const FUNCTION_WORDS: [&str; 51] = [
     "in", "on", "at", "to", "for", "of", "about", "with", "into", "from", "by", "is", "are", "was",
     "were", "am", "be", "been", "being", "have", "has", "had", "do", "does", "did", "don't",
     "doesn't", "didn't", "dont", "doesnt", "didnt", "it", "it's", "he", "she", "they", "we", "i",
-    "you", "this", "that", "there", "much", "many", "a", "lot", "i've", "i'm", "'ve", "'s",
+    "you", "this", "that", "there", "much", "many", "a", "lot", "i've", "i'm", "'ve", "'s", "old",
 ];
 
 #[cfg(test)]
@@ -2555,5 +2612,28 @@ mod tests {
         let empty =
             cached_inputs(&[], 7, 2, &[0.0f32; 6], 3, &cache).expect("a graph with no inputs");
         assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn false_cognates_age_expressions_and_dev_tool_guards_work() {
+        let cognate = casual(
+            "i pretend to finish this tomorrow",
+            "i intend to finish this tomorrow",
+        );
+        assert_eq!(cognate.len(), 1, "{cognate:#?}");
+        assert_eq!(cognate[0].original, "pretend");
+        assert_eq!(cognate[0].replacements, vec!["intend".to_string()]);
+
+        let age = casual("my brother has 30 years", "my brother is 30 years old");
+        assert!(!age.is_empty(), "{age:#?}");
+
+        let dev_tool = casual("docker compose is up", "docker composes by up");
+        assert_eq!(dev_tool.len(), 1, "{dev_tool:#?}");
+        let accepted: HashSet<String> = ["compose".to_string()].into_iter().collect();
+        assert!(touches_accepted_word(&dev_tool[0], &accepted));
+        assert!(!touches_accepted_word(&cognate[0], &accepted));
+
+        let contraction = casual("is that what you meant", "it's what you meant");
+        assert!(contraction.is_empty(), "{contraction:#?}");
     }
 }

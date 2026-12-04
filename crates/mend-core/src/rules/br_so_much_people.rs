@@ -1,5 +1,5 @@
 use harper_core::linting::{Lint, LintKind, Linter, Suggestion};
-use harper_core::{Document, Punctuation, Token, TokenKind, TokenStringExt};
+use harper_core::{Document, Punctuation, Span, Token, TokenKind, TokenStringExt};
 
 pub struct SoMuchPeople;
 
@@ -55,6 +55,21 @@ const UNCOUNTABLE: &[&str] = &[
     "evidence",
     "experience",
 ];
+const PLURALIZED_UNCOUNTABLE: &[(&str, &str)] = &[
+    ("informations", "information"),
+    ("advices", "advice"),
+    ("feedbacks", "feedback"),
+    ("equipments", "equipment"),
+    ("homeworks", "homework"),
+    ("furnitures", "furniture"),
+    ("softwares", "software"),
+    ("luggages", "luggage"),
+    ("baggages", "baggage"),
+    ("researches", "research"),
+    ("knowledges", "knowledge"),
+    ("evidences", "evidence"),
+];
+const DEGREE_ADVERBS: &[&str] = &["too", "so", "how", "as"];
 const AUXILIARIES: &[&str] = &[
     "am", "are", "can", "could", "did", "do", "does", "had", "has", "have", "is", "may", "might",
     "must", "shall", "should", "was", "were", "will", "would",
@@ -63,6 +78,20 @@ const MAX_MODIFIERS: usize = 3;
 
 fn text(token: &Token, source: &[char]) -> String {
     token.get_str(source).to_lowercase()
+}
+
+fn previous_word(tokens: &[Token], index: usize) -> Option<usize> {
+    let mut cursor = index;
+    while cursor > 0 {
+        cursor -= 1;
+        if tokens[cursor].kind.is_word() {
+            return Some(cursor);
+        }
+        if !tokens[cursor].kind.is_whitespace() {
+            return None;
+        }
+    }
+    None
 }
 
 fn next_word(tokens: &[Token], index: usize) -> Option<usize> {
@@ -163,6 +192,34 @@ impl Linter for SoMuchPeople {
                         message:
                             "A countable plural takes `many`: `so many people`, `too many things`."
                                 .to_owned(),
+                        ..Default::default()
+                    });
+                    continue;
+                }
+                if let Some(&(_, singular)) = PLURALIZED_UNCOUNTABLE
+                    .iter()
+                    .find(|&&(plural, _)| plural == word)
+                    && !modifies_a_plural(sentence, noun)
+                {
+                    let span = Span::new(sentence[index].span.start, sentence[noun].span.end);
+                    let original = &source[span.start..span.end];
+                    let has_degree = previous_word(sentence, index)
+                        .is_some_and(|prev| DEGREE_ADVERBS.contains(&text(&sentence[prev], source).as_str()));
+                    let replacement = if has_degree {
+                        format!("much {singular}")
+                    } else {
+                        format!("a lot of {singular}")
+                    };
+                    lints.push(Lint {
+                        span,
+                        lint_kind: LintKind::Agreement,
+                        suggestions: vec![Suggestion::replace_with_match_case_str(
+                            &replacement,
+                            original,
+                        )],
+                        message: format!(
+                            "`{singular}` is uncountable, so use `{replacement}` instead of `many {word}`."
+                        ),
                         ..Default::default()
                     });
                     continue;
@@ -319,5 +376,25 @@ mod tests {
         allows("many time zone conversions");
         allows("We have many work related tasks.");
         allows("We need many work-from-home days.");
+    }
+
+    #[test]
+    fn many_before_pluralized_uncountable_is_fixed() {
+        assert_eq!(
+            fixes("he gave me many feedbacks"),
+            ["he gave me a lot of feedback"]
+        );
+        assert_eq!(
+            fixes("she gave us many advices"),
+            ["she gave us a lot of advice"]
+        );
+        assert_eq!(
+            fixes("there is too many informations here"),
+            ["there is too much information here"]
+        );
+        assert_eq!(
+            fixes("how many equipments do we need"),
+            ["how much equipment do we need"]
+        );
     }
 }

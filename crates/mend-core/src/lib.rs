@@ -294,9 +294,12 @@ impl Checker {
         let mut linter = LintGroup::new_curated(dictionary.clone(), options.dialect);
         let brazilian = options.brazilian_rules.then(rules::pack);
         linter.config.set_rule_enabled("SplitWords", false);
+        linter.config.set_rule_enabled("RoadMap", false);
+        linter.config.set_rule_enabled("ExpandTimeShorthands", false);
         if options.tone == Tone::Casual {
             linter.config.set_rule_enabled("AvoidCurses", false);
             linter.config.set_rule_enabled("DiscourseMarkers", false);
+            linter.config.set_rule_enabled("CompoundNouns", false);
         }
         Checker {
             linter,
@@ -362,7 +365,20 @@ impl Checker {
                 {
                     suggested.range =
                         (suggested.range.start + offset)..(suggested.range.end + offset);
-                    if !issues.iter().any(|issue| touches(issue, &suggested)) {
+                    let overlapping: Vec<usize> = issues
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, issue)| {
+                            touches(issue, &suggested) || adjacent_insertion(text, issue, &suggested)
+                        })
+                        .map(|(index, _)| index)
+                        .collect();
+                    if overlapping.is_empty() {
+                        extra.push(suggested);
+                    } else if can_supersede(&issues, &overlapping, &suggested) {
+                        for &index in overlapping.iter().rev() {
+                            issues.remove(index);
+                        }
                         extra.push(suggested);
                     }
                 }
@@ -508,12 +524,15 @@ impl Checker {
     }
 
     fn keeps(&self, lint: &Lint, source: &[char]) -> bool {
-        if crosses_a_line_break(lint, source) {
+        if lint.suggestions.is_empty() || crosses_a_line_break(lint, source) {
             return false;
         }
         let kind = Kind(lint.lint_kind);
         let original = lint.get_str(source);
         let flagged = original.trim().to_lowercase();
+        if flagged == "it's" && next_word_is(lint, source, "half") {
+            return false;
+        }
         if kind.is_spelling() {
             if self.accepted.contains(&flagged)
                 || self.accepts_inflection(&flagged)
@@ -798,6 +817,62 @@ fn touches(issue: &Issue, suggested: &Issue) -> bool {
     } else {
         suggested.range.start < issue.range.end && issue.range.start < suggested.range.end
     }
+}
+
+fn adjacent_insertion(text: &str, issue: &Issue, suggested: &Issue) -> bool {
+    if !suggested.range.is_empty() {
+        return false;
+    }
+    let at = suggested.range.start;
+    if at > issue.range.end && at <= text.len() {
+        text[issue.range.end..at]
+            .bytes()
+            .all(|byte| byte.is_ascii_whitespace())
+    } else if at < issue.range.start && issue.range.start <= text.len() {
+        text[at..issue.range.start]
+            .bytes()
+            .all(|byte| byte.is_ascii_whitespace())
+    } else {
+        false
+    }
+}
+
+fn can_supersede(issues: &[Issue], overlapping: &[usize], suggested: &Issue) -> bool {
+    if overlapping.is_empty() {
+        return false;
+    }
+    if suggested.rule == "Model" {
+        return overlapping.iter().all(|&index| {
+            let existing = &issues[index];
+            existing.rule == "MassNouns"
+                && suggested.range.start <= existing.range.start
+                && suggested.range.end >= existing.range.end
+                && suggested.range.len() > existing.range.len()
+        });
+    }
+    if suggested.rule == "Context" {
+        return overlapping.iter().all(|&index| {
+            let existing = &issues[index];
+            existing.rule == "NounVerbConfusion" && existing.range == suggested.range
+        });
+    }
+    false
+}
+
+fn next_word_is(lint: &Lint, source: &[char], expected: &str) -> bool {
+    let mut start = lint.span.end;
+    while start < source.len() && source[start].is_whitespace() {
+        start += 1;
+    }
+    let mut end = start;
+    while end < source.len() && is_word_char(source[end]) {
+        end += 1;
+    }
+    end > start
+        && source[start..end]
+            .iter()
+            .collect::<String>()
+            .eq_ignore_ascii_case(expected)
 }
 
 fn crosses_a_line_break(lint: &Lint, source: &[char]) -> bool {
@@ -2180,11 +2255,7 @@ mod tests {
             );
         }
         let issues = checker.check("the roadmap is in the readme", Format::Plain);
-        let roadmap = issues
-            .iter()
-            .find(|i| i.original == "roadmap")
-            .expect("roadmap is a word choice");
-        assert_eq!(roadmap.preselected(), None, "{roadmap:#?}");
+        assert!(issues.is_empty(), "{issues:#?}");
     }
 
     #[test]
@@ -2360,7 +2431,6 @@ mod tests {
     fn a_mass_noun_after_a_plural_quantifier_waits_for_the_user() {
         let mut checker = Checker::new();
         for text in [
-            "I have many feedbacks to read.",
             "We installed two softwares yesterday.",
             "There are several softwares on the market.",
         ] {
@@ -2370,6 +2440,16 @@ mod tests {
                 "{text}"
             );
         }
+        assert_eq!(
+            checker
+                .fix(
+                    "I have many feedbacks to read.",
+                    Format::Plain,
+                    FixMode::Safe,
+                )
+                .text,
+            "I have a lot of feedback to read."
+        );
     }
 
     #[test]
@@ -2435,5 +2515,126 @@ mod tests {
             "{:#?}",
             fixed.applied
         );
+    }
+
+    #[test]
+    fn noisy_harper_lints_stay_quiet_in_casual_text() {
+        let mut checker = Checker::new();
+        for text in [
+            "it's half past ten",
+            "send it as plain text",
+            "open a pr when ready",
+            "docker compose is up",
+            "see you in 10 mins",
+        ] {
+            let issues = checker.check(text, Format::Plain);
+            assert!(issues.is_empty(), "{text}: {issues:#?}");
+        }
+    }
+
+    #[test]
+    fn new_brazilian_rules_fix_suggest_me_and_how_is_called() {
+        let mut checker = Checker::new();
+        assert_eq!(
+            checker
+                .fix("can you suggest me a movie", Format::Plain, FixMode::Safe)
+                .text,
+            "can you suggest a movie to me"
+        );
+        assert_eq!(
+            checker
+                .fix("how is called that thing", Format::Plain, FixMode::Safe)
+                .text,
+            "what is that thing called"
+        );
+    }
+
+    #[test]
+    fn wider_model_and_context_issues_can_supersede_narrow_harper_lints() {
+        let mass = Issue {
+            range: 4..16,
+            original: "informations".to_string(),
+            replacements: vec!["information".to_string()],
+            kind: Kind(LintKind::Grammar),
+            message: "mass noun".to_string(),
+            rule: "MassNouns".to_string(),
+            proper: false,
+            not_english: false,
+            suggested_only: false,
+        };
+        let wider = Issue {
+            range: 4..20,
+            original: "informations are".to_string(),
+            replacements: vec!["information is".to_string()],
+            kind: Kind(LintKind::Grammar),
+            message: "Grammar suggestion".to_string(),
+            rule: "Model".to_string(),
+            proper: false,
+            not_english: false,
+            suggested_only: true,
+        };
+        assert!(can_supersede(std::slice::from_ref(&mass), &[0], &wider));
+        assert!(!can_supersede(&[wider], &[0], &mass));
+
+        let nvc = Issue {
+            range: 10..16,
+            original: "weight".to_string(),
+            replacements: vec!["weigh".to_string()],
+            kind: Kind(LintKind::Grammar),
+            message: "verb".to_string(),
+            rule: "NounVerbConfusion".to_string(),
+            proper: false,
+            not_english: false,
+            suggested_only: false,
+        };
+        let context = Issue {
+            range: 10..16,
+            original: "weight".to_string(),
+            replacements: vec!["wait".to_string()],
+            kind: Kind(LintKind::WordChoice),
+            message: "Context suggests wait".to_string(),
+            rule: "Context".to_string(),
+            proper: false,
+            not_english: false,
+            suggested_only: true,
+        };
+        assert!(can_supersede(&[nvc], &[0], &context));
+
+        let assisted = Issue {
+            range: 2..10,
+            original: "assisted".to_string(),
+            replacements: vec!["watched".to_string()],
+            kind: Kind(LintKind::WordChoice),
+            message: "watch".to_string(),
+            rule: "BrAssistMovie".to_string(),
+            proper: false,
+            not_english: false,
+            suggested_only: false,
+        };
+        let insert_in = Issue {
+            range: 11..11,
+            original: String::new(),
+            replacements: vec!["in ".to_string()],
+            kind: Kind(LintKind::Grammar),
+            message: "Suggested by local grammar model.".to_string(),
+            rule: "Model".to_string(),
+            proper: false,
+            not_english: false,
+            suggested_only: true,
+        };
+        assert!(adjacent_insertion(
+            "i assisted a great talk",
+            &assisted,
+            &insert_in
+        ));
+        let insert_far = Issue {
+            range: 19..19,
+            ..insert_in
+        };
+        assert!(!adjacent_insertion(
+            "i assisted a great talk",
+            &assisted,
+            &insert_far
+        ));
     }
 }

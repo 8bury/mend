@@ -6,10 +6,12 @@ mod br_dropped_subject;
 mod br_focus_in;
 mod br_he_dont;
 mod br_how_adj_is;
+mod br_how_is_called;
 mod br_in_at_place;
 mod br_in_my_laptop;
 mod br_plural_seems;
 mod br_so_much_people;
+mod br_suggest_me;
 mod br_thinking_in;
 mod br_third_person_s;
 mod br_waiting_you;
@@ -92,6 +94,12 @@ pub fn pack() -> LintGroup {
     enable(&mut group, "BrInMyLaptop", br_in_my_laptop::InMyLaptop);
     enable(&mut group, "BrWasSince", br_was_since::WasSince);
     enable(&mut group, "BrHowAdjIs", br_how_adj_is::HowAdjIs);
+    enable(
+        &mut group,
+        "BrHowIsCalled",
+        br_how_is_called::HowIsCalled,
+    );
+    enable(&mut group, "BrSuggestMe", br_suggest_me::SuggestMe);
     enable(&mut group, "BrHeDont", br_he_dont::HeDont);
     enable(&mut group, "BrThinkingIn", br_thinking_in::ThinkingIn);
     enable(&mut group, "BrInAtPlace", br_in_at_place::InAtPlace);
