@@ -14,7 +14,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mend_core::model::ModelId;
+use mend_core::model::{ModelId, Sensitivity};
 use mend_core::settings::Settings as Saved;
 use mend_core::{Dialect, Options, Tone};
 use rune::{
@@ -275,6 +275,10 @@ impl Ui {
         self.saved.brazilian_rules
     }
 
+    pub fn sensitivity(&self) -> Sensitivity {
+        self.saved.sensitivity
+    }
+
     pub fn set_tone(&mut self, tone: Tone) {
         if self.saved.tone == tone {
             return;
@@ -296,6 +300,14 @@ impl Ui {
             return;
         }
         self.saved.brazilian_rules = on;
+        self.commit();
+    }
+
+    pub fn set_sensitivity(&mut self, sensitivity: Sensitivity) {
+        if self.saved.sensitivity == sensitivity {
+            return;
+        }
+        self.saved.sensitivity = sensitivity;
         self.commit();
     }
 
@@ -1005,7 +1017,7 @@ mod tests {
 
     fn picker_ui() -> Ui {
         let mut state = ui();
-        state.picker.installed_override = Some(vec![ModelId::RulesOnly, ModelId::GecT5Small]);
+        state.picker.installed_override = Some(vec![ModelId::RulesOnly, ModelId::MendV1Base]);
         state
     }
 
@@ -1092,17 +1104,17 @@ mod tests {
             ui.open_picker();
         });
         rt.frame(1.0);
-        assert!(rt.find("confirm-gec-t5-small-delete").is_none());
-        press(&mut rt, "delete-gec-t5-small");
-        assert_eq!(rt.state.picker.armed_delete, Some(ModelId::GecT5Small));
+        assert!(rt.find("confirm-mend-v1-base-delete").is_none());
+        press(&mut rt, "delete-mend-v1-base");
+        assert_eq!(rt.state.picker.armed_delete, Some(ModelId::MendV1Base));
         assert!(
-            rt.find("confirm-gec-t5-small-delete").is_some(),
+            rt.find("confirm-mend-v1-base-delete").is_some(),
             "the first click arms it"
         );
-        press(&mut rt, "cancel-gec-t5-small-delete");
+        press(&mut rt, "cancel-mend-v1-base-delete");
         assert_eq!(rt.state.picker.armed_delete, None);
         assert!(
-            rt.find("delete-gec-t5-small").is_some(),
+            rt.find("delete-mend-v1-base").is_some(),
             "cancelling puts the row back"
         );
     }
@@ -1120,7 +1132,7 @@ mod tests {
         assert!(rt.find("picker-error").is_some());
         assert_eq!(
             rt.state.saved.model,
-            ModelId::GecT5Small,
+            ModelId::MendV1Base,
             "the choice stands"
         );
     }
@@ -1257,7 +1269,7 @@ mod tests {
             rt.state.picker.error.as_deref(),
             Some("the network went away")
         );
-        assert_eq!(rt.state.saved.model, ModelId::GecT5Small);
+        assert_eq!(rt.state.saved.model, ModelId::MendV1Base);
     }
 
     #[test]

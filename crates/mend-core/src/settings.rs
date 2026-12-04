@@ -3,14 +3,15 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::llm;
-use crate::model::{ModelId, ModelSpec};
+use crate::model::{ModelId, ModelSpec, Sensitivity};
 use crate::{Dialect, Options, Tone};
 
-pub const KEYS: [&str; 6] = [
+pub const KEYS: [&str; 7] = [
     "tone",
     "dialect",
     "brazilian_rules",
     "model",
+    "sensitivity",
     "llm_url",
     "llm_model",
 ];
@@ -18,6 +19,12 @@ pub const KEYS: [&str; 6] = [
 pub const TONES: [Tone; 2] = [Tone::Casual, Tone::Formal];
 
 pub const DIALECTS: [Dialect; 2] = [Dialect::American, Dialect::British];
+
+pub const SENSITIVITIES: [Sensitivity; 3] = [
+    Sensitivity::Relaxed,
+    Sensitivity::Balanced,
+    Sensitivity::Careful,
+];
 
 pub const DEFAULT_SHORTCUT: &str = "ctrl+alt+m";
 
@@ -31,6 +38,7 @@ pub struct Settings {
     pub dialect: Dialect,
     pub brazilian_rules: bool,
     pub model: ModelId,
+    pub sensitivity: Sensitivity,
     pub shortcut: Option<String>,
     pub keep_history: bool,
     pub llm_url: Option<String>,
@@ -44,6 +52,7 @@ impl Default for Settings {
             dialect: Dialect::American,
             brazilian_rules: true,
             model: ModelId::default(),
+            sensitivity: Sensitivity::default(),
             shortcut: None,
             keep_history: false,
             llm_url: None,
@@ -72,7 +81,9 @@ impl Settings {
             let name = self.llm_model.as_deref().unwrap_or(llm::DEFAULT_MODEL);
             return Some(ModelSpec::local_llm(url, name));
         }
-        self.model.spec()
+        self.model
+            .spec()
+            .map(|spec| spec.with_sensitivity(self.sensitivity))
     }
 
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
@@ -94,6 +105,14 @@ impl Settings {
             "model" => {
                 self.model = ModelId::parse(value).ok_or_else(|| {
                     format!("model must be one of {}, not {value:?}", model_names())
+                })?
+            }
+            "sensitivity" => {
+                self.sensitivity = parse_sensitivity(value).ok_or_else(|| {
+                    format!(
+                        "sensitivity must be one of {}, not {value:?}",
+                        sensitivity_names()
+                    )
                 })?
             }
             "llm_url" => {
@@ -179,6 +198,29 @@ fn dialect_names() -> String {
     DIALECTS
         .into_iter()
         .map(dialect_name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn sensitivity_name(sensitivity: Sensitivity) -> &'static str {
+    match sensitivity {
+        Sensitivity::Relaxed => "relaxed",
+        Sensitivity::Balanced => "balanced",
+        Sensitivity::Careful => "careful",
+    }
+}
+
+pub fn parse_sensitivity(value: &str) -> Option<Sensitivity> {
+    let value = value.trim();
+    SENSITIVITIES
+        .into_iter()
+        .find(|sensitivity| sensitivity_name(*sensitivity).eq_ignore_ascii_case(value))
+}
+
+fn sensitivity_names() -> String {
+    SENSITIVITIES
+        .into_iter()
+        .map(sensitivity_name)
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -270,6 +312,10 @@ pub fn save_report(path: &Path, settings: &Settings) -> io::Result<Vec<String>> 
     table.insert(
         "model".to_string(),
         toml::Value::String(settings.model.info().key.to_string()),
+    );
+    table.insert(
+        "sensitivity".to_string(),
+        toml::Value::String(sensitivity_name(settings.sensitivity).to_string()),
     );
     match settings.shortcut.as_deref() {
         Some(chord) => {
@@ -476,6 +522,21 @@ pub fn parse_report(text: &str) -> Loaded {
             }
         }
     }
+    let mut sensitivity = defaults.sensitivity;
+    if let Some(value) = table.get("sensitivity") {
+        match value.as_str().and_then(parse_sensitivity) {
+            Some(parsed) => sensitivity = parsed,
+            None => {
+                let expected = format!("one of {}", sensitivity_names());
+                warnings.push(rejected(
+                    "sensitivity",
+                    &expected,
+                    value,
+                    sensitivity_name(sensitivity),
+                ));
+            }
+        }
+    }
     let mut shortcut = None;
     if let Some(value) = table.get("shortcut") {
         match value.as_str() {
@@ -531,6 +592,7 @@ pub fn parse_report(text: &str) -> Loaded {
             dialect,
             brazilian_rules,
             model,
+            sensitivity,
             shortcut,
             keep_history,
             llm_url,
@@ -567,6 +629,7 @@ mod tests {
             dialect: Dialect::British,
             brazilian_rules: false,
             model: ModelId::RulesOnly,
+            sensitivity: Sensitivity::Careful,
             shortcut: Some("CTRL+ALT+M".into()),
             keep_history: true,
             llm_url: None,
@@ -577,7 +640,7 @@ mod tests {
         let text = fs::read_to_string(&path).expect("reads the settings file");
         assert_eq!(
             text,
-            "brazilian_rules = false\ndialect = \"uk\"\nkeep_history = true\nmodel = \"rules-only\"\nshortcut = \"CTRL+ALT+M\"\ntone = \"formal\"\n"
+            "brazilian_rules = false\ndialect = \"uk\"\nkeep_history = true\nmodel = \"rules-only\"\nsensitivity = \"careful\"\nshortcut = \"CTRL+ALT+M\"\ntone = \"formal\"\n"
         );
         save(&path, &Settings::default()).expect("saves the defaults");
         assert_eq!(
@@ -908,6 +971,9 @@ mod tests {
             .set("brazilian_rules", "off")
             .expect("sets the rules");
         settings.set("model", "NONE").expect("sets the model");
+        settings
+            .set("sensitivity", "careful")
+            .expect("sets the sensitivity");
         assert_eq!(
             settings,
             Settings {
@@ -915,6 +981,7 @@ mod tests {
                 dialect: Dialect::British,
                 brazilian_rules: false,
                 model: ModelId::RulesOnly,
+                sensitivity: Sensitivity::Careful,
                 shortcut: None,
                 keep_history: false,
                 llm_url: None,
@@ -926,6 +993,7 @@ mod tests {
         assert!(settings.set("dialect", "ca").is_err());
         assert!(settings.set("brazilian_rules", "maybe").is_err());
         assert!(settings.set("model", "gpt-4").is_err());
+        assert!(settings.set("sensitivity", "max").is_err());
         assert!(settings.set("shortcut", "ctrl+m").is_err());
         assert!(
             settings.set(KEEP_HISTORY, "true").is_err(),
@@ -1002,9 +1070,9 @@ mod tests {
         assert_eq!(options.words, vec!["Pedrinho".to_string()]);
         assert_eq!(
             options.model,
-            ModelId::GecT5Small
+            ModelId::default()
                 .spec()
-                .filter(|_| ModelId::GecT5Small.is_installed())
+                .filter(|_| ModelId::default().is_installed())
         );
     }
 

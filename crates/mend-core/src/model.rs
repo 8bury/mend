@@ -48,6 +48,16 @@ const GATE_LOGIT: &str = "needs_edit_logit";
 const PRESENT: &str = "present";
 const PAST: &str = "past_key_values";
 const DEFAULT_GATE_THRESHOLD: f32 = 0.35;
+const RELAXED_GATE_SHIFT: f32 = 0.15;
+const CAREFUL_GATE_SHIFT: f32 = 0.30;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Sensitivity {
+    Relaxed,
+    #[default]
+    Balanced,
+    Careful,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ModelKind {
@@ -61,7 +71,9 @@ pub enum ModelKind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ModelId {
     RulesOnly,
+    MendV1Small,
     #[default]
+    MendV1Base,
     GecT5Small,
     GecT5SmallFull,
     CoeditBase,
@@ -82,6 +94,7 @@ pub struct ModelInfo {
     pub name: &'static str,
     pub subtitle: &'static str,
     pub recommended: bool,
+    pub has_gate: bool,
     pub wait_label: &'static str,
     pub wait_ms: u32,
     pub coverage_label: &'static str,
@@ -98,6 +111,7 @@ pub struct ModelSpec {
     pub kind: ModelKind,
     pub dir: PathBuf,
     pub prefix: String,
+    pub sensitivity: Sensitivity,
     pub llm_url: String,
     pub llm_model: String,
 }
@@ -108,9 +122,15 @@ impl ModelSpec {
             kind: ModelKind::Seq2Seq,
             dir,
             prefix: prefix.into(),
+            sensitivity: Sensitivity::Balanced,
             llm_url: String::new(),
             llm_model: String::new(),
         }
+    }
+
+    pub fn with_sensitivity(mut self, sensitivity: Sensitivity) -> Self {
+        self.sensitivity = sensitivity;
+        self
     }
 
     pub fn masked_lm(dir: PathBuf) -> Self {
@@ -118,6 +138,7 @@ impl ModelSpec {
             kind: ModelKind::MaskedLm,
             dir,
             prefix: String::new(),
+            sensitivity: Sensitivity::Balanced,
             llm_url: String::new(),
             llm_model: String::new(),
         }
@@ -128,6 +149,7 @@ impl ModelSpec {
             kind: ModelKind::LocalLlm,
             dir: PathBuf::new(),
             prefix: String::new(),
+            sensitivity: Sensitivity::Balanced,
             llm_url: url.into(),
             llm_model: model_name.into(),
         }
@@ -156,6 +178,14 @@ fn gate_threshold(config: Option<&ModelConfig>) -> f32 {
         .clamp(0.0, 1.0)
 }
 
+fn effective_gate_threshold(base: f32, sensitivity: Sensitivity) -> f32 {
+    match sensitivity {
+        Sensitivity::Relaxed => (base + RELAXED_GATE_SHIFT).clamp(0.0, 0.95),
+        Sensitivity::Balanced => base.clamp(0.0, 1.0),
+        Sensitivity::Careful => (base - CAREFUL_GATE_SHIFT).clamp(0.05, 1.0),
+    }
+}
+
 fn effective_prefix(config: Option<&ModelConfig>, prefix: &str) -> String {
     if !prefix.is_empty() {
         return prefix.to_string();
@@ -174,6 +204,7 @@ const RULES_ONLY: ModelInfo = ModelInfo {
     name: "Rules only",
     subtitle: "Harper + Brazilian rules",
     recommended: false,
+    has_gate: false,
     wait_label: "~15 ms",
     wait_ms: 15,
     coverage_label: "Known patterns",
@@ -185,13 +216,94 @@ const RULES_ONLY: ModelInfo = ModelInfo {
     files: &[],
 };
 
+const MEND_V1_SMALL: ModelInfo = ModelInfo {
+    id: ModelId::MendV1Small,
+    kind: ModelKind::Seq2Seq,
+    key: "mend-v1-small",
+    name: "Mend v1 small",
+    subtitle: "Custom T5 small (INT8)",
+    recommended: false,
+    has_gate: true,
+    wait_label: "~110 ms",
+    wait_ms: 110,
+    coverage_label: "Fast custom GEC",
+    coverage_rank: 5,
+    size_mb: 145,
+    license: "Apache-2.0",
+    prefix: "gec: ",
+    dir_name: Some("mend-v1-small-int8"),
+    files: &[
+        ModelFile {
+            local: ENCODER,
+            url: "https://huggingface.co/8bury/mend-v1-small-onnx-int8/resolve/main/encoder_model.onnx",
+        },
+        ModelFile {
+            local: DECODER,
+            url: "https://huggingface.co/8bury/mend-v1-small-onnx-int8/resolve/main/decoder_model.onnx",
+        },
+        ModelFile {
+            local: DECODER_PAST,
+            url: "https://huggingface.co/8bury/mend-v1-small-onnx-int8/resolve/main/decoder_with_past_model.onnx",
+        },
+        ModelFile {
+            local: TOKENIZER,
+            url: "https://huggingface.co/8bury/mend-v1-small-onnx-int8/resolve/main/tokenizer.json",
+        },
+        ModelFile {
+            local: CONFIG,
+            url: "https://huggingface.co/8bury/mend-v1-small-onnx-int8/resolve/main/mend_config.json",
+        },
+    ],
+};
+
+const MEND_V1_BASE: ModelInfo = ModelInfo {
+    id: ModelId::MendV1Base,
+    kind: ModelKind::Seq2Seq,
+    key: "mend-v1-base",
+    name: "Mend v1 base",
+    subtitle: "Custom Flan-T5 base (INT8)",
+    recommended: true,
+    has_gate: true,
+    wait_label: "~160 ms",
+    wait_ms: 160,
+    coverage_label: "Best grammar + BR",
+    coverage_rank: 6,
+    size_mb: 409,
+    license: "Apache-2.0",
+    prefix: "Fix grammatical errors in this sentence: ",
+    dir_name: Some("mend-v1-base-int8"),
+    files: &[
+        ModelFile {
+            local: ENCODER,
+            url: "https://huggingface.co/8bury/mend-v1-base-onnx-int8/resolve/main/encoder_model.onnx",
+        },
+        ModelFile {
+            local: DECODER,
+            url: "https://huggingface.co/8bury/mend-v1-base-onnx-int8/resolve/main/decoder_model.onnx",
+        },
+        ModelFile {
+            local: DECODER_PAST,
+            url: "https://huggingface.co/8bury/mend-v1-base-onnx-int8/resolve/main/decoder_with_past_model.onnx",
+        },
+        ModelFile {
+            local: TOKENIZER,
+            url: "https://huggingface.co/8bury/mend-v1-base-onnx-int8/resolve/main/tokenizer.json",
+        },
+        ModelFile {
+            local: CONFIG,
+            url: "https://huggingface.co/8bury/mend-v1-base-onnx-int8/resolve/main/mend_config.json",
+        },
+    ],
+};
+
 const GEC_T5_SMALL: ModelInfo = ModelInfo {
     id: ModelId::GecT5Small,
     kind: ModelKind::Seq2Seq,
     key: "gec-t5-small",
     name: "GEC-T5 small",
     subtitle: "Unbabel T5 small (INT8)",
-    recommended: true,
+    recommended: false,
+    has_gate: false,
     wait_label: "~60 ms",
     wait_ms: 60,
     coverage_label: "Unseen grammar",
@@ -223,6 +335,7 @@ const GEC_T5_SMALL_FULL: ModelInfo = ModelInfo {
     name: "GEC-T5 small (full)",
     subtitle: "Unbabel T5 small (FP32)",
     recommended: false,
+    has_gate: false,
     wait_label: "~180 ms",
     wait_ms: 180,
     coverage_label: "Unseen grammar (full)",
@@ -254,6 +367,7 @@ const COEDIT_BASE: ModelInfo = ModelInfo {
     name: "CoEdIT base",
     subtitle: "Flan-T5 base (INT8)",
     recommended: false,
+    has_gate: false,
     wait_label: "~150 ms",
     wait_ms: 150,
     coverage_label: "Grammar + nuance",
@@ -285,6 +399,7 @@ const COEDIT_LARGE: ModelInfo = ModelInfo {
     name: "CoEdIT large",
     subtitle: "Flan-T5 large (INT8)",
     recommended: false,
+    has_gate: false,
     wait_label: "~450 ms",
     wait_ms: 450,
     coverage_label: "Deep grammar",
@@ -316,6 +431,7 @@ const DISTILBERT_MLM: ModelInfo = ModelInfo {
     name: "DistilBERT",
     subtitle: "Homophones (died/dyed)",
     recommended: false,
+    has_gate: false,
     wait_label: "~25 ms",
     wait_ms: 25,
     coverage_label: "Wrong-word swaps",
@@ -343,6 +459,7 @@ const LOCAL_LLM: ModelInfo = ModelInfo {
     name: "Local LLM",
     subtitle: "Ollama or llama-server",
     recommended: false,
+    has_gate: false,
     wait_label: "~500 ms",
     wait_ms: 500,
     coverage_label: "Full context + why",
@@ -355,9 +472,11 @@ const LOCAL_LLM: ModelInfo = ModelInfo {
 };
 
 impl ModelId {
-    pub const ALL: [ModelId; 7] = [
+    pub const ALL: [ModelId; 9] = [
         ModelId::RulesOnly,
         ModelId::DistilbertMlm,
+        ModelId::MendV1Small,
+        ModelId::MendV1Base,
         ModelId::GecT5Small,
         ModelId::GecT5SmallFull,
         ModelId::CoeditBase,
@@ -368,6 +487,8 @@ impl ModelId {
     pub fn info(self) -> &'static ModelInfo {
         match self {
             ModelId::RulesOnly => &RULES_ONLY,
+            ModelId::MendV1Small => &MEND_V1_SMALL,
+            ModelId::MendV1Base => &MEND_V1_BASE,
             ModelId::GecT5Small => &GEC_T5_SMALL,
             ModelId::GecT5SmallFull => &GEC_T5_SMALL_FULL,
             ModelId::CoeditBase => &COEDIT_BASE,
@@ -835,7 +956,8 @@ fn check_seq2seq(spec: &ModelSpec, text: &str, tone: Tone) -> Vec<Issue> {
         return Vec::new();
     };
     let mut model = model.lock().unwrap_or_else(|poison| poison.into_inner());
-    let Some(rewritten) = model.rewrite(text, &spec.prefix) else {
+    let Some(rewritten) = model.rewrite_with_sensitivity(text, &spec.prefix, spec.sensitivity)
+    else {
         return Vec::new();
     };
     if rewritten == text {
@@ -935,6 +1057,15 @@ impl GecModel {
     }
 
     pub fn rewrite(&mut self, text: &str, prefix: &str) -> Option<String> {
+        self.rewrite_with_sensitivity(text, prefix, Sensitivity::Balanced)
+    }
+
+    pub fn rewrite_with_sensitivity(
+        &mut self,
+        text: &str,
+        prefix: &str,
+        sensitivity: Sensitivity,
+    ) -> Option<String> {
         if text.trim().is_empty() {
             return None;
         }
@@ -942,14 +1073,14 @@ impl GecModel {
         let mut at = 0;
         for range in prose_ranges(text) {
             out.push_str(&text[at..range.start]);
-            out.push_str(&self.rewrite_prose(&text[range.clone()], prefix));
+            out.push_str(&self.rewrite_prose(&text[range.clone()], prefix, sensitivity));
             at = range.end;
         }
         out.push_str(&text[at..]);
         Some(out)
     }
 
-    fn rewrite_prose(&mut self, prose: &str, prefix: &str) -> String {
+    fn rewrite_prose(&mut self, prose: &str, prefix: &str, sensitivity: Sensitivity) -> String {
         if prose.trim().is_empty() {
             return prose.to_string();
         }
@@ -957,7 +1088,7 @@ impl GecModel {
         let trail = prose.len() - prose.trim_end().len();
         let body: Vec<String> = chunks(prose.trim())
             .iter()
-            .map(|chunk| self.rewrite_chunk(chunk, prefix))
+            .map(|chunk| self.rewrite_chunk(chunk, prefix, sensitivity))
             .collect();
         format!(
             "{}{}{}",
@@ -967,7 +1098,7 @@ impl GecModel {
         )
     }
 
-    fn rewrite_chunk(&mut self, chunk: &str, prefix: &str) -> String {
+    fn rewrite_chunk(&mut self, chunk: &str, prefix: &str, sensitivity: Sensitivity) -> String {
         let prefix = effective_prefix(self.config.as_ref(), prefix);
         let input = format!("{prefix}{chunk}");
         let Ok(encoding) = self.tokenizer.encode(input, true) else {
@@ -986,7 +1117,7 @@ impl GecModel {
         let Ok(mask_tensor) = Tensor::from_array((vec![1i64, seq as i64], mask)) else {
             return chunk.to_string();
         };
-        let threshold = self.gate_threshold;
+        let threshold = effective_gate_threshold(self.gate_threshold, sensitivity);
         let (hidden_width, hidden) = {
             let outputs = match self.encoder.run(ort::inputs![
                 "input_ids" => ids_tensor.upcast(),
@@ -1830,7 +1961,7 @@ mod tests {
 
     #[test]
     fn the_catalog_covers_every_id_once() {
-        assert_eq!(ModelId::ALL.len(), 7);
+        assert_eq!(ModelId::ALL.len(), 9);
         for id in ModelId::ALL {
             assert_eq!(id.info().id, id);
             assert_eq!(
@@ -1842,7 +1973,7 @@ mod tests {
             assert_eq!(id.info().files.is_empty(), no_local_files);
             assert_eq!(id.info().dir_name.is_none(), no_local_files);
         }
-        assert_eq!(ModelId::default(), ModelId::GecT5Small);
+        assert_eq!(ModelId::default(), ModelId::MendV1Base);
         assert!(
             ModelId::ALL
                 .iter()
@@ -1850,13 +1981,18 @@ mod tests {
                 .count()
                 == 1
         );
-        assert!(ModelId::GecT5Small.info().recommended);
+        assert!(ModelId::MendV1Base.info().recommended);
+        assert!(ModelId::MendV1Base.info().has_gate);
+        assert!(ModelId::MendV1Small.info().has_gate);
+        assert!(!ModelId::GecT5Small.info().has_gate);
         assert_eq!(ModelId::parse("off"), Some(ModelId::RulesOnly));
         assert_eq!(ModelId::parse(" none "), Some(ModelId::RulesOnly));
         assert_eq!(
             ModelId::parse("gec-t5-small-fp32"),
             Some(ModelId::GecT5SmallFull)
         );
+        assert_eq!(ModelId::parse("mend-v1-base"), Some(ModelId::MendV1Base));
+        assert_eq!(ModelId::parse("mend-v1-small"), Some(ModelId::MendV1Small));
         assert_eq!(ModelId::parse("gpt"), None);
         assert_eq!(ModelId::GecT5Small.info().name, "GEC-T5 small");
         assert_eq!(ModelId::GecT5SmallFull.info().name, "GEC-T5 small (full)");
@@ -2531,6 +2667,11 @@ mod tests {
             ..ModelConfig::default()
         };
         assert_eq!(gate_threshold(Some(&low)), 0.0);
+        assert!((effective_gate_threshold(0.55, Sensitivity::Balanced) - 0.55).abs() < 1e-6);
+        assert!((effective_gate_threshold(0.55, Sensitivity::Relaxed) - 0.70).abs() < 1e-6);
+        assert!((effective_gate_threshold(0.55, Sensitivity::Careful) - 0.25).abs() < 1e-6);
+        assert!(effective_gate_threshold(0.90, Sensitivity::Relaxed) <= 0.95);
+        assert!(effective_gate_threshold(0.10, Sensitivity::Careful) >= 0.05);
     }
 
     #[test]

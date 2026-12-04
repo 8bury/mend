@@ -5,7 +5,7 @@ use super::Ui;
 use super::layout::{self, Paint};
 use crate::popup::view::diff_el;
 use crate::popup::word_diff;
-use mend_core::model::ModelId;
+use mend_core::model::{ModelId, Sensitivity};
 use mend_core::settings::DIALECTS;
 use mend_core::{Dialect, Tone};
 
@@ -32,6 +32,24 @@ const VARIANTS: [(Dialect, &str); 2] = [
     (Dialect::British, "British"),
 ];
 
+const SENSITIVITIES: [(Sensitivity, &str, &str); 3] = [
+    (
+        Sensitivity::Relaxed,
+        "Relaxed",
+        "Fewer suggestions and faster checks on clean writing.",
+    ),
+    (
+        Sensitivity::Balanced,
+        "Balanced",
+        "Good balance of accuracy, speed, and low false alarms.",
+    ),
+    (
+        Sensitivity::Careful,
+        "Careful",
+        "Checks more sentences closely to catch subtle mistakes.",
+    ),
+];
+
 pub fn pane(ui: &Ui, p: Paint) -> El {
     layout::page("writing-pane")
         .child(checking_section(ui, p))
@@ -45,6 +63,9 @@ fn checking_section(ui: &Ui, p: Paint) -> El {
         brazilian_row(ui, p),
         model_row(ui, p),
     ];
+    if ui.saved.model.info().has_gate {
+        rows.push(sensitivity_row(ui, p));
+    }
     if ui.saved.model == ModelId::LocalLlm {
         rows.push(local_llm_row(ui, p));
     }
@@ -165,6 +186,32 @@ fn model_row(ui: &Ui, p: Paint) -> El {
         lines.push(layout::error_text(p.danger(), load_error_words(error)));
     }
     layout::plain_row(p, "model-row", "Grammar model", lines, control)
+}
+
+fn sensitivity_row(ui: &Ui, p: Paint) -> El {
+    let selected = SENSITIVITIES
+        .iter()
+        .position(|(level, ..)| *level == ui.sensitivity())
+        .unwrap_or(1);
+    let labels: Vec<&str> = SENSITIVITIES.iter().map(|(_, label, _)| *label).collect();
+    let description = SENSITIVITIES[selected].2;
+    let mut segments = SegmentedControl::new(&labels, Some(selected))
+        .fit()
+        .on_pick(|ui: &mut Ui, index: usize, _| {
+            if let Some((level, ..)) = SENSITIVITIES.get(index) {
+                ui.set_sensitivity(*level);
+            }
+        });
+    for (index, (_, label, _)) in SENSITIVITIES.iter().enumerate() {
+        segments = segments.controls(index, format!("sensitivity-{}", label.to_lowercase()));
+    }
+    layout::plain_row(
+        p,
+        "sensitivity-row",
+        "Model sensitivity",
+        vec![layout::description(p, description)],
+        segments.build(p.k).key("sensitivity"),
+    )
 }
 
 fn model_dot(p: Paint, id: ModelId, installed: bool, failed: bool) -> Color {
@@ -294,6 +341,13 @@ fn model_words(ui: &Ui) -> String {
         return "Not downloaded yet. Running rules only.".to_string();
     }
     match id {
+        ModelId::MendV1Base => {
+            "Custom Mend model for everyday chat and Brazilian English. Fixes never auto-apply."
+                .to_string()
+        }
+        ModelId::MendV1Small => {
+            "Fast, lightweight custom Mend model. Fixes never auto-apply.".to_string()
+        }
         ModelId::DistilbertMlm => {
             "Catches homophones and wrong-word swaps like died/dyed locally.".to_string()
         }
@@ -596,5 +650,23 @@ mod tests {
             rt.state.saved.llm_model.as_deref(),
             Some(mend_core::llm::DEFAULT_MODEL)
         );
+    }
+
+    #[test]
+    fn sensitivity_controls_appear_only_for_gated_models_and_save() {
+        let mut rt = frame();
+        assert!(rt.find("sensitivity-row").is_some());
+        rt.update(|ui, _| ui.set_sensitivity(Sensitivity::Relaxed));
+        rt.frame(1.0);
+        assert_eq!(rt.state.saved.sensitivity, Sensitivity::Relaxed);
+        assert_eq!(rt.state.store().settings().sensitivity, Sensitivity::Relaxed);
+
+        rt.update(|ui, _| ui.saved.model = ModelId::GecT5Small);
+        rt.frame(2.0);
+        assert!(rt.find("sensitivity-row").is_none());
+
+        rt.update(|ui, _| ui.saved.model = ModelId::MendV1Small);
+        rt.frame(3.0);
+        assert!(rt.find("sensitivity-row").is_some());
     }
 }

@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use mend_core::history;
-use mend_core::model::{ModelId, ModelSpec, load_config};
+use mend_core::model::{ModelId, ModelSpec, Sensitivity, load_config};
 use mend_core::settings::{self, Settings};
 use mend_core::user_words;
 use mend_core::{Checker, Dialect, FixMode, Fixed, Format, Issue, Options, Tone};
@@ -136,9 +136,15 @@ struct Common {
         long,
         value_name = "MODEL",
         conflicts_with_all = ["no_model", "model_dir"],
-        help = "Grammar model key to run for this check (e.g. gec-t5-small, coedit-base, distilbert-mlm, local-llm)"
+        help = "Grammar model key to run for this check (e.g. mend-v1-base, mend-v1-small, gec-t5-small, local-llm)"
     )]
     model: Option<String>,
+    #[arg(
+        long,
+        value_enum,
+        help = "Model sensitivity: relaxed, balanced, or careful"
+    )]
+    sensitivity: Option<SensitivityArg>,
 }
 
 #[derive(Subcommand)]
@@ -178,10 +184,15 @@ fn list(names: impl IntoIterator<Item = &'static str>) -> String {
 
 fn set_about() -> String {
     format!(
-        "Set tone ({}), dialect ({}), brazilian_rules (true or false), model ({}), llm_url (local URL) or llm_model (model name)",
+        "Set tone ({}), dialect ({}), brazilian_rules (true or false), model ({}), sensitivity ({}), llm_url (local URL) or llm_model (model name)",
         list(settings::TONES.into_iter().map(settings::tone_name)),
         list(settings::DIALECTS.into_iter().map(settings::dialect_name)),
         list(ModelId::ALL.into_iter().map(|id| id.info().key)),
+        list(
+            settings::SENSITIVITIES
+                .into_iter()
+                .map(settings::sensitivity_name)
+        ),
     )
 }
 
@@ -215,6 +226,23 @@ impl From<DialectArg> for Dialect {
         match d {
             DialectArg::Us => Dialect::American,
             DialectArg::Uk => Dialect::British,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SensitivityArg {
+    Relaxed,
+    Balanced,
+    Careful,
+}
+
+impl From<SensitivityArg> for Sensitivity {
+    fn from(s: SensitivityArg) -> Self {
+        match s {
+            SensitivityArg::Relaxed => Sensitivity::Relaxed,
+            SensitivityArg::Balanced => Sensitivity::Balanced,
+            SensitivityArg::Careful => Sensitivity::Careful,
         }
     }
 }
@@ -255,22 +283,29 @@ impl Common {
         if self.no_model {
             return None;
         }
+        let sensitivity = self
+            .sensitivity
+            .map(Sensitivity::from)
+            .unwrap_or(saved.sensitivity);
         if let Some(dir) = &self.model_dir {
             let prefix = self
                 .model_prefix
                 .clone()
                 .or_else(|| load_config(dir).and_then(|config| config.prefix))
                 .unwrap_or_else(|| ModelId::GecT5Small.info().prefix.to_string());
-            return Some(ModelSpec::seq2seq(dir.clone(), prefix));
+            return Some(ModelSpec::seq2seq(dir.clone(), prefix).with_sensitivity(sensitivity));
         }
         if let Some(name) = &self.model
             && let Some(id) = ModelId::parse(name)
         {
             let mut overridden = saved.clone();
             overridden.model = id;
+            overridden.sensitivity = sensitivity;
             return overridden.model_spec();
         }
-        saved.model_spec()
+        saved
+            .model_spec()
+            .map(|spec| spec.with_sensitivity(sensitivity))
     }
 }
 
@@ -508,6 +543,10 @@ fn describe_settings(saved: &Settings) -> Vec<String> {
         format!("dialect = {}", settings::dialect_name(saved.dialect)),
         format!("brazilian_rules = {}", saved.brazilian_rules),
         format!("model = {model}"),
+        format!(
+            "sensitivity = {}",
+            settings::sensitivity_name(saved.sensitivity)
+        ),
         format!("llm_url = {llm_url}"),
         format!("llm_model = {llm_model}"),
         format!("shortcut = {shortcut}"),
@@ -898,9 +937,10 @@ mod tests {
         assert_eq!(described[0], "tone = casual");
         assert_eq!(described[1], "dialect = us");
         assert_eq!(described[2], "brazilian_rules = true");
-        assert_eq!(described[6], "shortcut = ctrl+alt+m (default)");
+        assert_eq!(described[4], "sensitivity = balanced");
+        assert_eq!(described[7], "shortcut = ctrl+alt+m (default)");
         assert!(
-            described[3].starts_with("model = gec-t5-small"),
+            described[3].starts_with("model = mend-v1-base"),
             "{}",
             described[3]
         );
@@ -909,6 +949,7 @@ mod tests {
             ("dialect", "uk"),
             ("brazilian_rules", "false"),
             ("model", "rules-only"),
+            ("sensitivity", "relaxed"),
         ] {
             let cli = parsed(&["--settings-file", name, "settings", "set", key, value]);
             run(cli).expect("sets the setting");
@@ -918,6 +959,7 @@ mod tests {
         assert_eq!(saved.dialect, Dialect::British);
         assert!(!saved.brazilian_rules);
         assert_eq!(saved.model, ModelId::RulesOnly);
+        assert_eq!(saved.sensitivity, Sensitivity::Relaxed);
         let cli = parsed(&["--settings-file", name, "check", "/dev/null"]);
         let options = match &cli.command {
             Command::Check { common, .. } => common.options(&saved, Vec::new()),
@@ -1084,12 +1126,12 @@ mod tests {
     #[test]
     fn show_reports_the_model_and_the_shortcut_in_effect() {
         let described = describe_settings(&Settings::default());
-        assert_eq!(described[6], "shortcut = ctrl+alt+m (default)");
+        assert_eq!(described[7], "shortcut = ctrl+alt+m (default)");
         let chosen = Settings {
             shortcut: Some("CTRL+ALT+K".into()),
             ..Settings::default()
         };
-        assert_eq!(describe_settings(&chosen)[6], "shortcut = CTRL+ALT+K");
+        assert_eq!(describe_settings(&chosen)[7], "shortcut = CTRL+ALT+K");
         for id in ModelId::ALL {
             let line = describe_settings(&Settings {
                 model: id,
@@ -1308,7 +1350,7 @@ mod tests {
     #[test]
     fn show_lists_the_hidden_history_flag_only_when_it_is_on() {
         let described = describe_settings(&Settings::default());
-        assert_eq!(described.len(), 7, "{described:?}");
+        assert_eq!(described.len(), 8, "{described:?}");
         assert!(
             !described
                 .iter()
@@ -1318,8 +1360,8 @@ mod tests {
             keep_history: true,
             ..Settings::default()
         });
-        assert_eq!(described.len(), 8, "{described:?}");
-        assert_eq!(described[7], "keep_history = true");
+        assert_eq!(described.len(), 9, "{described:?}");
+        assert_eq!(described[8], "keep_history = true");
         assert!(
             settings::KEYS
                 .iter()

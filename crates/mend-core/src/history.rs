@@ -378,10 +378,7 @@ mod tests {
             dialect: crate::Dialect::British,
             brazilian_rules: false,
             model: ModelId::RulesOnly,
-            shortcut: None,
-            keep_history: false,
-            llm_url: None,
-            llm_model: None,
+            ..Settings::default()
         };
         let snapshot = Snapshot::of(&saved);
         assert_eq!(snapshot.tone, "formal");

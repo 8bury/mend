@@ -7,7 +7,7 @@ use harper_core::spell::{Dictionary, FstDictionary, MergedDictionary, MutableDic
 use harper_core::{DictWordMetadata, Document};
 
 pub use harper_core::Dialect;
-pub use model::{ModelKind, ModelSpec};
+pub use model::{ModelKind, ModelSpec, Sensitivity};
 
 pub mod history;
 pub mod llm;

@@ -197,7 +197,11 @@ fn header(p: Paint) -> El {
 }
 
 fn table(ui: &Ui, p: Paint) -> El {
-    let titles = ["Fast & built-in", "Deeper & context-aware"];
+    let titles = [
+        "Recommended & built-in",
+        "Other local models",
+        "Local server",
+    ];
     let mut stack = col()
         .key("picker-table")
         .w_full()
