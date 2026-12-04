@@ -329,8 +329,16 @@ def run_dpo(args, tokenizer, device, use_bf16) -> int:
         pin_memory=device.type == "cuda",
     )
 
-    trainable = [parameter for parameter in policy.parameters() if parameter.requires_grad]
-    optimizer = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=WEIGHT_DECAY)
+    backbone_params = [p for p in policy.base_model.parameters() if p.requires_grad]
+    gate_params = [p for p in policy.edit_gate.parameters() if p.requires_grad]
+    trainable = backbone_params + gate_params
+    optimizer = torch.optim.AdamW(
+        [
+            {"params": backbone_params, "lr": args.lr},
+            {"params": gate_params, "lr": args.lr * 5.0},
+        ],
+        weight_decay=WEIGHT_DECAY,
+    )
     steps_per_epoch = max(1, math.ceil(len(loader) / max(1, args.grad_accum)))
     total_steps = max(1, int(math.ceil(steps_per_epoch * args.epochs)))
     warmup = int(total_steps * WARMUP_RATIO)

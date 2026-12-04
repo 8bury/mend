@@ -307,9 +307,13 @@ def main(argv: list[str] | None = None) -> int:
     total_steps = max(1, int(math.ceil(steps_per_epoch * args.epochs)))
     warmup = int(total_steps * WARMUP_RATIO)
 
+    backbone_params = [p for p in model.base_model.parameters() if p.requires_grad]
+    gate_params = [p for p in model.edit_gate.parameters() if p.requires_grad]
     optimizer = torch.optim.AdamW(
-        [p for p in model.parameters() if p.requires_grad],
-        lr=args.lr,
+        [
+            {"params": backbone_params, "lr": args.lr},
+            {"params": gate_params, "lr": args.lr * 10.0},
+        ],
         weight_decay=WEIGHT_DECAY,
     )
     scheduler = torch.optim.lr_scheduler.LambdaLR(

@@ -238,8 +238,7 @@ class EncoderExport(torch.nn.Module):
             input_ids=input_ids, attention_mask=attention_mask, return_dict=True
         )
         hidden = encoded.last_hidden_state.float()
-        pooled = masked_mean_pool(hidden, attention_mask)
-        logit = self.model.edit_gate(pooled).squeeze(-1)
+        logit = self.model.score_encoder_states(hidden, attention_mask)
         return hidden, logit
 
 

@@ -26,8 +26,9 @@ from torch.nn import functional as F
 from transformers import AutoModelForSeq2SeqLM
 from transformers.modeling_outputs import BaseModelOutput
 
-DEFAULT_GATE_LOSS_WEIGHT = 0.3
+DEFAULT_GATE_LOSS_WEIGHT = 0.5
 GATE_FILE = "edit_gate.pt"
+GATE_HIDDEN = 256
 
 
 def masked_mean_pool(
@@ -39,6 +40,37 @@ def masked_mean_pool(
     total = (hidden_states * mask).sum(dim=1)
     counts = mask.sum(dim=1).clamp(min=1.0)
     return total / counts
+
+
+def masked_max_pool(
+    hidden_states: torch.Tensor, attention_mask: torch.Tensor
+) -> torch.Tensor:
+    """Max over real token states so a single wrong word spikes the gate."""
+
+    mask = attention_mask.to(dtype=hidden_states.dtype).unsqueeze(-1)
+    masked = hidden_states + (1.0 - mask) * (-1e4)
+    return masked.max(dim=1).values
+
+
+def pool_encoder_states(
+    hidden_states: torch.Tensor, attention_mask: torch.Tensor
+) -> torch.Tensor:
+    """Concatenate masked mean and max pool (`[batch, 2 * d_model]`)."""
+
+    mean = masked_mean_pool(hidden_states, attention_mask)
+    peak = masked_max_pool(hidden_states, attention_mask)
+    return torch.cat([mean, peak], dim=-1)
+
+
+def build_edit_gate(width: int, hidden: int = GATE_HIDDEN) -> nn.Module:
+    """Two layer MLP with LayerNorm over mean+max pooled encoder states."""
+
+    return nn.Sequential(
+        nn.LayerNorm(width * 2),
+        nn.Linear(width * 2, hidden),
+        nn.GELU(),
+        nn.Linear(hidden, 1),
+    )
 
 
 def gate_probabilities(logits: torch.Tensor) -> torch.Tensor:
@@ -69,11 +101,16 @@ class T5WithEditGate(nn.Module):
         self,
         base_model: nn.Module,
         gate_loss_weight: float = DEFAULT_GATE_LOSS_WEIGHT,
+        legacy_linear_gate: bool = False,
     ) -> None:
         super().__init__()
         self.base_model = base_model
         width = int(base_model.config.d_model)
-        self.edit_gate = nn.Linear(width, 1)
+        self.legacy_linear_gate = bool(legacy_linear_gate)
+        if self.legacy_linear_gate:
+            self.edit_gate: nn.Module = nn.Linear(width, 1)
+        else:
+            self.edit_gate = build_edit_gate(width)
         self.gate_loss_weight = float(gate_loss_weight)
 
     @property
@@ -93,6 +130,18 @@ class T5WithEditGate(nn.Module):
 
         return self.base_model.generate(*args, **kwargs)
 
+    def score_encoder_states(
+        self, hidden_states: torch.Tensor, attention_mask: torch.Tensor
+    ) -> torch.Tensor:
+        """Compute the edit gate logit from float32 encoder hidden states."""
+
+        hidden = hidden_states.float()
+        if self.legacy_linear_gate:
+            pooled = masked_mean_pool(hidden, attention_mask)
+        else:
+            pooled = pool_encoder_states(hidden, attention_mask)
+        return self.edit_gate(pooled).squeeze(-1)
+
     def gate_logits(
         self, input_ids: torch.Tensor, attention_mask: torch.Tensor
     ) -> torch.Tensor:
@@ -103,8 +152,7 @@ class T5WithEditGate(nn.Module):
             attention_mask=attention_mask,
             return_dict=True,
         )
-        hidden = encoded.last_hidden_state.float()
-        return self.edit_gate(masked_mean_pool(hidden, attention_mask)).squeeze(-1)
+        return self.score_encoder_states(encoded.last_hidden_state, attention_mask)
 
     def forward(
         self,
@@ -117,10 +165,8 @@ class T5WithEditGate(nn.Module):
         """Encoder, gate, decoder, and the combined loss when labels are given.
 
         The encoder runs once and its states are handed to the decoder through
-        `encoder_outputs`, so the gate costs one linear layer rather than a
-        second encoder pass. Pooling always happens in float32: under bf16
-        autocast a long sentence divides by a large token count and the low
-        precision sum starts to wobble.
+        `encoder_outputs`, so the gate costs one tiny head rather than a
+        second encoder pass. Pooling always happens in float32.
         """
 
         encoded = self.base_model.encoder(
@@ -129,8 +175,7 @@ class T5WithEditGate(nn.Module):
             return_dict=True,
         )
         hidden = encoded.last_hidden_state.float()
-        pooled = masked_mean_pool(hidden, attention_mask)
-        needs_edit_logit = self.edit_gate(pooled).squeeze(-1)
+        needs_edit_logit = self.score_encoder_states(hidden, attention_mask)
 
         outputs = self.base_model(
             encoder_outputs=BaseModelOutput(last_hidden_state=hidden),
@@ -197,9 +242,13 @@ class T5WithEditGate(nn.Module):
                 gate_loss_weight = DEFAULT_GATE_LOSS_WEIGHT
         base = AutoModelForSeq2SeqLM.from_pretrained(str(directory), **kwargs)
         base = base.to(dtype=torch.float32)
-        model = cls(base, gate_loss_weight)
         gate_file = directory / GATE_FILE
+        state = None
+        legacy_linear = False
         if gate_file.is_file():
             state = torch.load(gate_file, map_location="cpu", weights_only=True)
+            legacy_linear = set(state.keys()) == {"weight", "bias"}
+        model = cls(base, gate_loss_weight, legacy_linear_gate=legacy_linear)
+        if state is not None:
             model.edit_gate.load_state_dict(state)
         return model

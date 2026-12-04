@@ -135,7 +135,8 @@ def run_variant(name: str) -> None:
     dpo_accum = cfg["dpo_accum_16gb"] if small_vram else cfg["dpo_accum"]
     mine_batch = cfg["mine_batch_16gb"] if small_vram else cfg["mine_batch"]
 
-    data_dir = WORK / "scripts" / "train" / "data" / "full"
+    data_v11 = WORK / "scripts" / "train" / "data" / "v11"
+    data_dir = data_v11 if (data_v11 / "train.jsonl").is_file() else WORK / "scripts" / "train" / "data" / "full"
     ckpt_sft = WORK / "checkpoints" / f"mend-v1-{name}-sft"
     ckpt_dpo = WORK / "checkpoints" / f"mend-v1-{name}-dpo"
     mined_jsonl = WORK / "checkpoints" / f"mend-v1-{name}-mined.jsonl"
@@ -173,7 +174,7 @@ def run_variant(name: str) -> None:
             "--grad-accum",
             str(sft_accum),
             "--gate-loss-weight",
-            "0.3",
+            "0.5",
             "--max-length",
             "128",
             "--log-every",
@@ -212,7 +213,7 @@ def run_variant(name: str) -> None:
             "--sft-weight",
             "0.1",
             "--gate-loss-weight",
-            "0.3",
+            "0.5",
             "--epochs",
             "1",
             "--log-every",
