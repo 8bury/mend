@@ -83,13 +83,8 @@ def setup_env() -> None:
             "pip",
             "install",
             "-q",
-            "transformers==4.44.2",
             "onnx",
             "onnxruntime",
-            "tokenizers",
-            "sentencepiece",
-            "protobuf",
-            "accelerate",
         ]
     )
 

@@ -97,6 +97,14 @@ SAMPLE_SENTENCES = (
 def cache_to_legacy(present) -> tuple:
     """Return the per layer cache as plain tuples, whatever type transformers used."""
 
+    if hasattr(present, "self_attention_cache") and hasattr(present, "cross_attention_cache"):
+        self_layers = getattr(present.self_attention_cache, "layers", None)
+        cross_layers = getattr(present.cross_attention_cache, "layers", None)
+        if self_layers is not None and cross_layers is not None:
+            return tuple(
+                (s.keys, s.values, c.keys, c.values)
+                for s, c in zip(self_layers, cross_layers)
+            )
     legacy = getattr(present, "to_legacy_cache", None)
     if callable(legacy):
         return tuple(legacy())
@@ -125,18 +133,33 @@ def layer_cache(layer) -> tuple[torch.Tensor, ...]:
 def build_cache(legacy: tuple):
     """Wrap legacy tuples in the cache type this transformers version expects."""
 
-    wrapped = getattr(_encoder_decoder_cache(), "from_legacy_cache", None)
-    if callable(wrapped):
-        try:
-            return wrapped(legacy)
-        except Exception:
-            pass
-    wrapped = getattr(_dynamic_cache(), "from_legacy_cache", None)
-    if callable(wrapped):
-        try:
-            return wrapped(legacy)
-        except Exception:
-            pass
+    edc_cls = _encoder_decoder_cache()
+    dc_cls = _dynamic_cache()
+    if edc_cls is not None:
+        wrapped = getattr(edc_cls, "from_legacy_cache", None)
+        if callable(wrapped):
+            try:
+                return wrapped(legacy)
+            except Exception:
+                pass
+        if dc_cls is not None:
+            self_cache = dc_cls()
+            cross_cache = dc_cls()
+            for index, entries in enumerate(legacy):
+                self_cache.update(entries[0], entries[1], index)
+                cross_cache.update(entries[2], entries[3], index)
+            cache = edc_cls(self_cache, cross_cache)
+            if hasattr(cache, "is_updated"):
+                for index in range(len(legacy)):
+                    cache.is_updated[index] = True
+            return cache
+    if dc_cls is not None:
+        wrapped = getattr(dc_cls, "from_legacy_cache", None)
+        if callable(wrapped):
+            try:
+                return wrapped(legacy)
+            except Exception:
+                pass
     return legacy
 
 
