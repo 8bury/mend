@@ -1,0 +1,725 @@
+[[case]]
+input = "yesterday i died my hair"
+expected = "yesterday i dyed my hair"
+category = "homophone"
+note = "died is the past of die, dyed is the past of dye for coloring hair"
+
+[[case]]
+input = "i died my hair purple"
+expected = "i dyed my hair purple"
+category = "homophone"
+note = "coloring hair takes dye, not die"
+
+[[case]]
+input = "i don't want to loose my work"
+expected = "i don't want to lose my work"
+category = "homophone"
+note = "loose is the adjective, lose is the verb"
+
+[[case]]
+input = "the refactor didn't effect the tests"
+expected = "the refactor didn't affect the tests"
+category = "homophone"
+note = "affect is the verb, effect is usually the noun"
+
+[[case]]
+input = "this is faster then the old one"
+expected = "this is faster than the old one"
+category = "homophone"
+note = "comparisons take than, sequences take then"
+
+[[case]]
+input = "i need to brake the build"
+expected = "i need to break the build"
+category = "homophone"
+note = "brake is the stopping device, break is to shatter"
+
+[[case]]
+input = "i don't know weather to merge or wait"
+expected = "i don't know whether to merge or wait"
+category = "homophone"
+note = "whether introduces a choice, weather is the climate"
+
+[[case]]
+input = "come hear and check this"
+expected = "come here and check this"
+category = "homophone"
+note = "here is the place, hear is the sense"
+
+[[case]]
+input = "that's just a peace of the puzzle"
+expected = "that's just a piece of the puzzle"
+category = "homophone"
+note = "a piece is a part, peace is calm"
+
+[[case]]
+input = "the principal of least surprise"
+expected = "the principle of least surprise"
+category = "homophone"
+note = "a principle is a rule, a principal is a head or a sum"
+
+[[case]]
+input = "i skipped desert after dinner"
+expected = "i skipped dessert after dinner"
+category = "homophone"
+note = "dessert is the sweet course, desert is dry land"
+
+[[case]]
+input = "just breath and reread the diff"
+expected = "just breathe and reread the diff"
+category = "homophone"
+note = "breathe is the verb, breath is the noun"
+
+[[case]]
+input = "can you advice me on this stack"
+expected = "can you advise me on this stack"
+category = "homophone"
+note = "advise is the verb, advice is the noun"
+
+[[case]]
+input = "that's a waist of memory"
+expected = "that's a waste of memory"
+category = "homophone"
+note = "waste is squandering, waist is the body part"
+
+[[case]]
+input = "she can't weight for the release"
+expected = "she can't wait for the release"
+category = "homophone"
+note = "wait is to stay, weight is mass"
+
+[[case]]
+input = "i pushed a fix last weak"
+expected = "i pushed a fix last week"
+category = "homophone"
+note = "week is the seven days, weak is the opposite of strong"
+
+[[case]]
+input = "wear is the config file"
+expected = "where is the config file"
+category = "homophone"
+note = "where asks for a place, wear is to put on clothes"
+
+[[case]]
+input = "i need to right this down"
+expected = "i need to write this down"
+category = "homophone"
+note = "write is to put in words, right is correct or the direction"
+
+[[case]]
+input = "that's a knew pattern for me"
+expected = "that's a new pattern for me"
+category = "homophone"
+note = "new is recent, knew is the past of know"
+
+[[case]]
+input = "it's half passed ten"
+expected = "it's half past ten"
+category = "homophone"
+note = "past marks the time, passed is the past of pass"
+
+[[case]]
+input = "the plain lands at six"
+expected = "the plane lands at six"
+category = "homophone"
+note = "a plane flies, plain means simple or flat ground"
+
+[[case]]
+input = "let's role back the deploy"
+expected = "let's roll back the deploy"
+category = "homophone"
+note = "roll back is the phrasal verb, role is a function"
+
+[[case]]
+input = "this is made of steal"
+expected = "this is made of steel"
+category = "homophone"
+note = "steel is the alloy, steal is to take"
+
+[[case]]
+input = "we went threw the whole file"
+expected = "we went through the whole file"
+category = "homophone"
+note = "through is the preposition, threw is the past of throw"
+
+[[case]]
+input = "i'm board of this refactor"
+expected = "i'm bored of this refactor"
+category = "homophone"
+note = "bored is the feeling, board is the plank"
+
+[[case]]
+input = "the build is quiet slow"
+expected = "the build is quite slow"
+category = "homophone"
+note = "quite is the intensifier, quiet is the lack of noise"
+
+[[case]]
+input = "i wander why the job failed"
+expected = "i wonder why the job failed"
+category = "homophone"
+note = "wonder is to ask oneself, wander is to roam"
+
+[[case]]
+input = "i keep a dairy of every incident"
+expected = "i keep a diary of every incident"
+category = "homophone"
+note = "a diary is a journal, dairy is milk products"
+
+[[case]]
+input = "the trail version expires today"
+expected = "the trial version expires today"
+category = "homophone"
+note = "a trial is a test period, a trail is a path"
+
+[[case]]
+input = "the tests are aloud to fail"
+expected = "the tests are allowed to fail"
+category = "homophone"
+note = "allowed is permitted, aloud is out loud"
+
+[[case]]
+input = "the job is in the cue"
+expected = "the job is in the queue"
+category = "homophone"
+note = "a queue is a line of work, a cue is a signal"
+
+[[case]]
+input = "the cpu peek is at noon"
+expected = "the cpu peak is at noon"
+category = "homophone"
+note = "peak is the maximum, peek is a quick look"
+
+[[case]]
+input = "i ordered a stake for dinner"
+expected = "i ordered a steak for dinner"
+category = "homophone"
+note = "steak is the food, stake is the bet or post"
+
+[[case]]
+input = "the whole sweet of tools is slow"
+expected = "the whole suite of tools is slow"
+category = "homophone"
+note = "a suite is a set of tools, sweet is the taste"
+
+[[case]]
+input = "please insure the build is green"
+expected = "please ensure the build is green"
+category = "homophone"
+note = "ensure is to make certain, insure is to buy a policy"
+
+[[case]]
+input = "let's precede with the plan"
+expected = "let's proceed with the plan"
+category = "homophone"
+note = "proceed is to continue, precede is to come before"
+
+[[case]]
+input = "my phone died yesterday"
+expected = "my phone died yesterday"
+category = "homophone_clean"
+note = "died is correct for a battery, do not touch it"
+
+[[case]]
+input = "this screw is loose"
+expected = "this screw is loose"
+category = "homophone_clean"
+note = "loose is the adjective here, lose would be wrong"
+
+[[case]]
+input = "the side effect is tiny"
+expected = "the side effect is tiny"
+category = "homophone_clean"
+note = "effect is the noun after side"
+
+[[case]]
+input = "wait until then"
+expected = "wait until then"
+category = "homophone_clean"
+note = "then marks time, than would be wrong"
+
+[[case]]
+input = "take a quick break"
+expected = "take a quick break"
+category = "homophone_clean"
+note = "break is a pause, brake would be the car part"
+
+[[case]]
+input = "the weather is nice today"
+expected = "the weather is nice today"
+category = "homophone_clean"
+note = "weather is the climate"
+
+[[case]]
+input = "their code looks clean"
+expected = "their code looks clean"
+category = "homophone_clean"
+note = "their is the possessive"
+
+[[case]]
+input = "i can hear you fine"
+expected = "i can hear you fine"
+category = "homophone_clean"
+note = "hear is the verb of listening"
+
+[[case]]
+input = "she gave good advice"
+expected = "she gave good advice"
+category = "homophone_clean"
+note = "advice is the noun, advise would be wrong here"
+
+[[case]]
+input = "he threw the ball"
+expected = "he threw the ball"
+category = "homophone_clean"
+note = "threw is the past of throw"
+
+[[case]]
+input = "that movie was quiet"
+expected = "that movie was quiet"
+category = "homophone_clean"
+note = "quiet is the adjective, quite would be wrong"
+
+[[case]]
+input = "let's wander around downtown"
+expected = "let's wander around downtown"
+category = "homophone_clean"
+note = "wander is to walk without aim"
+
+[[case]]
+input = "i don't know whether she's coming"
+expected = "i don't know whether she's coming"
+category = "homophone_clean"
+note = "whether introduces the choice"
+
+[[case]]
+input = "we still have a long wait"
+expected = "we still have a long wait"
+category = "homophone_clean"
+note = "wait is the noun of waiting"
+
+[[case]]
+input = "the peak traffic is at noon"
+expected = "the peak traffic is at noon"
+category = "homophone_clean"
+note = "peak is the maximum, peek would be wrong"
+
+[[case]]
+input = "he knows the principle behind it"
+expected = "he knows the principle behind it"
+category = "homophone_clean"
+note = "principle is the rule"
+
+[[case]]
+input = "please write the summary here"
+expected = "please write the summary here"
+category = "homophone_clean"
+note = "write and here are both correct"
+
+[[case]]
+input = "the past week was busy"
+expected = "the past week was busy"
+category = "homophone_clean"
+note = "past is the time and week is the period"
+
+[[case]]
+input = "there is a new release tomorrow"
+expected = "there is a new release tomorrow"
+category = "homophone_clean"
+note = "there and new are both correct"
+
+[[case]]
+input = "they passed the review on the first try"
+expected = "they passed the review on the first try"
+category = "homophone_clean"
+note = "passed is the past of pass"
+
+[[case]]
+input = "the role is already assigned"
+expected = "the role is already assigned"
+category = "homophone_clean"
+note = "role is the function, roll would be wrong"
+
+[[case]]
+input = "we breathe the same air"
+expected = "we breathe the same air"
+category = "homophone_clean"
+note = "breathe is the verb, breath would be the noun"
+
+[[case]]
+input = "the plain text export is faster"
+expected = "the plain text export is faster"
+category = "homophone_clean"
+note = "plain text is the unformatted form"
+
+[[case]]
+input = "i ordered a sweet tea"
+expected = "i ordered a sweet tea"
+category = "homophone_clean"
+note = "sweet is the taste, suite would be wrong"
+
+[[case]]
+input = "the queue is empty now"
+expected = "the queue is empty now"
+category = "homophone_clean"
+note = "queue is the line of work"
+
+[[case]]
+input = "the informations are correct"
+expected = "the information is correct"
+category = "brazilian"
+note = "information is uncountable, so it takes a singular verb"
+
+[[case]]
+input = "thanks for the advices"
+expected = "thanks for the advice"
+category = "brazilian"
+note = "advice is uncountable and stays singular"
+
+[[case]]
+input = "he gave me many feedbacks"
+expected = "he gave me a lot of feedback"
+category = "brazilian"
+note = "feedback is uncountable, many does not fit it"
+
+[[case]]
+input = "the staffs are trained now"
+expected = "the staff is trained now"
+category = "brazilian"
+note = "staff is a collective noun, the plural is a different word"
+
+[[case]]
+input = "yesterday i go to the meetup and i talk with many devs"
+expected = "yesterday i went to the meetup and i talked with many devs"
+category = "brazilian"
+note = "tense drift, both verbs carry the past"
+
+[[case]]
+input = "i pretend to finish this tomorrow"
+expected = "i intend to finish this tomorrow"
+category = "brazilian"
+note = "false friend, pretender means to intend"
+
+[[case]]
+input = "i assisted a great talk"
+expected = "i watched a great talk"
+category = "brazilian"
+note = "false friend, assistir means to watch"
+
+[[case]]
+input = "i have a doubt about this"
+expected = "i have a question about this"
+category = "brazilian"
+note = "false friend, duvida here is a question"
+
+[[case]]
+input = "he suggested me a library"
+expected = "he suggested a library to me"
+category = "brazilian"
+note = "suggest does not take an indirect object without to"
+
+[[case]]
+input = "she is married with my cousin"
+expected = "she is married to my cousin"
+category = "brazilian"
+note = "married takes to, not with"
+
+[[case]]
+input = "i arrived in home late"
+expected = "i arrived home late"
+category = "brazilian"
+note = "home after arrive takes no preposition"
+
+[[case]]
+input = "i'm thinking in switching to rust"
+expected = "i'm thinking of switching to rust"
+category = "brazilian"
+note = "think about a plan takes of or about"
+
+[[case]]
+input = "in the weekend i rest"
+expected = "on the weekend i rest"
+category = "brazilian"
+note = "weekends take on"
+
+[[case]]
+input = "is very hard to debug"
+expected = "it is very hard to debug"
+category = "brazilian"
+note = "English needs the dummy subject it"
+
+[[case]]
+input = "we discuss about the api design every day"
+expected = "we discuss the api design every day"
+category = "brazilian"
+note = "discuss takes a direct object, no about"
+
+[[case]]
+input = "i am agree with the proposal"
+expected = "i agree with the proposal"
+category = "brazilian"
+note = "agree is the verb, there is no am agree"
+
+[[case]]
+input = "let me make a question about the schema"
+expected = "let me ask a question about the schema"
+category = "brazilian"
+note = "questions are asked, not made"
+
+[[case]]
+input = "she went to home after the meetup"
+expected = "she went home after the meetup"
+category = "brazilian"
+note = "home after a motion verb takes no preposition"
+
+[[case]]
+input = "i depend of my team to ship"
+expected = "i depend on my team to ship"
+category = "brazilian"
+note = "depend takes on"
+
+[[case]]
+input = "the people here is very kind"
+expected = "the people here are very kind"
+category = "brazilian"
+note = "people is plural and takes are"
+
+[[case]]
+input = "i am waiting you at the lobby"
+expected = "i am waiting for you at the lobby"
+category = "brazilian"
+note = "wait needs for before its object"
+
+[[case]]
+input = "he don't like the new layout"
+expected = "he doesn't like the new layout"
+category = "brazilian"
+note = "third person singular takes does not"
+
+[[case]]
+input = "my brother has 30 years"
+expected = "my brother is 30 years old"
+category = "brazilian"
+note = "age uses to be in English"
+
+[[case]]
+input = "explain me how the cache works"
+expected = "explain to me how the cache works"
+category = "brazilian"
+note = "explain takes to before the listener"
+
+[[case]]
+input = "we live in this city since 2020"
+expected = "we have lived in this city since 2020"
+category = "brazilian"
+note = "since needs the perfect tense"
+
+[[case]]
+input = "i am in the company for ten years"
+expected = "i have been at the company for ten years"
+category = "brazilian"
+note = "a duration up to now needs the perfect tense"
+
+[[case]]
+input = "there are much people in the room"
+expected = "there are many people in the room"
+category = "brazilian"
+note = "countable plurals take many"
+
+[[case]]
+input = "how is called this function"
+expected = "what is this function called"
+category = "brazilian"
+note = "English asks what something is called, not how"
+
+[[case]]
+input = "i will do a meeting with the team"
+expected = "i will have a meeting with the team"
+category = "brazilian"
+note = "meetings are had, not done"
+
+[[case]]
+input = "he has many experience in backend"
+expected = "he has a lot of experience in backend"
+category = "brazilian"
+note = "experience is uncountable here"
+
+[[case]]
+input = "i pushed the fix btw, tests are green"
+expected = "i pushed the fix btw, tests are green"
+category = "casual_clean"
+note = "btw is deliberate chat shorthand"
+
+[[case]]
+input = "tbh i forgot to update the changelog"
+expected = "tbh i forgot to update the changelog"
+category = "casual_clean"
+note = "tbh and lowercase i stay as typed"
+
+[[case]]
+input = "idk why the container keeps crashing"
+expected = "idk why the container keeps crashing"
+category = "casual_clean"
+note = "idk is intentional"
+
+[[case]]
+input = "imo the graphql layer is overkill"
+expected = "imo the graphql layer is overkill"
+category = "casual_clean"
+note = "imo is intentional"
+
+[[case]]
+input = "lol the linter caught it before ci"
+expected = "lol the linter caught it before ci"
+category = "casual_clean"
+note = "lol and ci both stay"
+
+[[case]]
+input = "gonna refactor this tomorrow"
+expected = "gonna refactor this tomorrow"
+category = "casual_clean"
+note = "gonna is casual speech, not an error"
+
+[[case]]
+input = "i'll send the diff w/ the notes later"
+expected = "i'll send the diff w/ the notes later"
+category = "casual_clean"
+note = "w/ is deliberate shorthand"
+
+[[case]]
+input = "tmrw i'll pair with ana on the parser"
+expected = "tmrw i'll pair with ana on the parser"
+category = "casual_clean"
+note = "tmrw is deliberate shorthand"
+
+[[case]]
+input = "pls review my pr when you get a chance"
+expected = "pls review my pr when you get a chance"
+category = "casual_clean"
+note = "pls is deliberate shorthand"
+
+[[case]]
+input = "that song is sooo good for focus"
+expected = "that song is sooo good for focus"
+category = "casual_clean"
+note = "stretched words are deliberate"
+
+[[case]]
+input = "the github action fails on windows only"
+expected = "the github action fails on windows only"
+category = "casual_clean"
+note = "product names keep their spelling"
+
+[[case]]
+input = "hyprland keeps resizing my windows"
+expected = "hyprland keeps resizing my windows"
+category = "casual_clean"
+note = "hyprland is a proper name"
+
+[[case]]
+input = "i'm rewriting the parser in rust"
+expected = "i'm rewriting the parser in rust"
+category = "casual_clean"
+note = "rust is the language name"
+
+[[case]]
+input = "docker compose is pulling the image again"
+expected = "docker compose is pulling the image again"
+category = "casual_clean"
+note = "tool names stay lowercase"
+
+[[case]]
+input = "nextjs handles the routing for us"
+expected = "nextjs handles the routing for us"
+category = "casual_clean"
+note = "nextjs is the product spelling"
+
+[[case]]
+input = "clippy says the code is fine"
+expected = "clippy says the code is fine"
+category = "casual_clean"
+note = "clippy is the lint tool"
+
+[[case]]
+input = "linux audio broke again after the update"
+expected = "linux audio broke again after the update"
+category = "casual_clean"
+note = "linux stays as typed"
+
+[[case]]
+input = "i ssh into the box and restart the service"
+expected = "i ssh into the box and restart the service"
+category = "casual_clean"
+note = "ssh is the command name"
+
+[[case]]
+input = "the cli has a new flag for json output"
+expected = "the cli has a new flag for json output"
+category = "casual_clean"
+note = "cli and json stay lowercase"
+
+[[case]]
+input = "i mean idk, maybe it's a race condition"
+expected = "i mean idk, maybe it's a race condition"
+category = "casual_clean"
+note = "chat filler and lowercase i stay"
+
+[[case]]
+input = "gonna grab coffee, brb"
+expected = "gonna grab coffee, brb"
+category = "casual_clean"
+note = "brb is deliberate shorthand"
+
+[[case]]
+input = "hmm the cache is stale i think"
+expected = "hmm the cache is stale i think"
+category = "casual_clean"
+note = "hmm and lowercase i stay"
+
+[[case]]
+input = "ngl the new ui is way faster"
+expected = "ngl the new ui is way faster"
+category = "casual_clean"
+note = "ngl and ui stay as typed"
+
+[[case]]
+input = "i lowkey prefer the old api"
+expected = "i lowkey prefer the old api"
+category = "casual_clean"
+note = "lowkey is intentional slang"
+
+[[case]]
+input = "sure thing, i'll take a look tonight"
+expected = "sure thing, i'll take a look tonight"
+category = "casual_clean"
+note = "plain casual line with nothing to fix"
+
+[[case]]
+input = "brb, my build just finished"
+expected = "brb, my build just finished"
+category = "casual_clean"
+note = "brb is deliberate shorthand"
+
+[[case]]
+input = "ya the deploy went fine"
+expected = "ya the deploy went fine"
+category = "casual_clean"
+note = "ya is casual for yeah"
+
+[[case]]
+input = "ok so i tested it on my machine and it works"
+expected = "ok so i tested it on my machine and it works"
+category = "casual_clean"
+note = "ok and lowercase i stay"
+
+[[case]]
+input = "thx for the review, fixed everything"
+expected = "thx for the review, fixed everything"
+category = "casual_clean"
+note = "thx is deliberate shorthand"
+
+[[case]]
+input = "i'm gonna ship it and watch the logs"
+expected = "i'm gonna ship it and watch the logs"
+category = "casual_clean"
+note = "gonna is casual speech, not an error"
