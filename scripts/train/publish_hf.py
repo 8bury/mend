@@ -62,7 +62,7 @@ tags:
 - t5
 - mend
 base_model: {spec['base_model']}
-pipeline_tag: text2text-generation
+pipeline_tag: text-generation
 ---
 
 # {spec['title']}
