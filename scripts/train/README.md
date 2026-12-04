@@ -78,6 +78,7 @@ Add `--show-failures 20` to see concrete misses instead of just percentages.
 | `TOTAL_PAIRS` | `30000` for a full run. `2000` is enough to see the pipeline work |
 | `USE_VLLM_CORRUPTION` | `True` uses Qwen 2.5 14B to invent realistic mistakes. `False` is programmatic only and much faster |
 | `SAVE_TO_DRIVE` | `True` keeps everything in `MyDrive/mend-training` so a disconnect does not waste the run |
+| `AUTO_DISCONNECT` | `True` disconnects the Colab GPU right after saving the zip to Drive so idle time never burns compute units |
 | `HISTORY_JSONL_PATH` | Leave empty for now. Step 4 covers it |
 | `REPO_URL` | `https://github.com/8bury/mend.git`, so the notebook can fetch its helper script |
 
