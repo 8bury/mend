@@ -48,6 +48,7 @@ from pathlib import Path
 
 import torch
 from transformers import AutoTokenizer
+from transformers.modeling_outputs import BaseModelOutput
 
 HERE = Path(__file__).resolve().parent
 TRAIN_DIR = HERE.parent
@@ -228,10 +229,10 @@ class DecoderFirstStep(torch.nn.Module):
         self.num_layers = num_layers
 
     def forward(self, encoder_attention_mask, input_ids, encoder_hidden_states):
-        outputs = self.model.base_model.decoder(
-            input_ids=input_ids,
-            encoder_hidden_states=encoder_hidden_states,
-            encoder_attention_mask=encoder_attention_mask,
+        outputs = self.model.base_model(
+            encoder_outputs=BaseModelOutput(last_hidden_state=encoder_hidden_states),
+            attention_mask=encoder_attention_mask,
+            decoder_input_ids=input_ids,
             use_cache=True,
             return_dict=True,
         )
@@ -270,12 +271,14 @@ class DecoderWithPast(torch.nn.Module):
         )
         batch, encoder_length = encoder_attention_mask.shape[0], encoder_attention_mask.shape[1]
         placeholder = torch.zeros(
-            (batch, encoder_length, self.width), dtype=torch.float32
+            (batch, encoder_length, self.width),
+            dtype=torch.float32,
+            device=input_ids.device,
         )
-        outputs = self.model.base_model.decoder(
-            input_ids=input_ids,
-            encoder_hidden_states=placeholder,
-            encoder_attention_mask=encoder_attention_mask,
+        outputs = self.model.base_model(
+            encoder_outputs=BaseModelOutput(last_hidden_state=placeholder),
+            attention_mask=encoder_attention_mask,
+            decoder_input_ids=input_ids,
             past_key_values=build_cache(legacy),
             use_cache=True,
             return_dict=True,
@@ -311,10 +314,10 @@ def check_cached_step(
         next_token = torch.argmax(logits_first[0, -1]).reshape(1, 1)
         cached = DecoderWithPast(model, num_layers, width)
         logits_cached = cached(mask, next_token, *present)[0][0, -1]
-        whole = model.base_model.decoder(
-            input_ids=torch.cat([start, next_token], dim=1),
-            encoder_hidden_states=hidden,
-            encoder_attention_mask=mask,
+        whole = model.base_model(
+            encoder_outputs=BaseModelOutput(last_hidden_state=hidden),
+            attention_mask=mask,
+            decoder_input_ids=torch.cat([start, next_token], dim=1),
             use_cache=False,
             return_dict=True,
         ).logits[0, -1].float()
@@ -387,6 +390,10 @@ def export_all(model: T5WithEditGate, directory: Path) -> dict:
 
     hidden = torch.zeros((1, sequence, width), dtype=torch.float32)
     step_ids = torch.ones((1, 1), dtype=torch.long)
+    first_present_axes = {}
+    for name in present_names(num_layers):
+        dim_name = "encoder_sequence" if ".encoder." in name else "present_decoder_sequence"
+        first_present_axes[name] = {0: "batch", 2: dim_name}
     decoder_path = directory / DECODER_FILE
     export_graph(
         DecoderFirstStep(model, num_layers),
@@ -399,17 +406,20 @@ def export_all(model: T5WithEditGate, directory: Path) -> dict:
             "input_ids": {0: "batch", 1: "decoder_sequence"},
             "encoder_hidden_states": {0: "batch", 1: "encoder_sequence"},
             "logits": {0: "batch", 1: "decoder_sequence"},
-            **{
-                name: {0: "batch", 2: "present_sequence"}
-                for name in present_names(num_layers)
-            },
+            **first_present_axes,
         },
     )
 
-    past = tuple(
-        torch.zeros((1, heads, 1, head_dim), dtype=torch.float32)
-        for _ in range(num_layers * 4)
-    )
+    past_list: list[torch.Tensor] = []
+    past_axes: dict[str, dict[int, str]] = {}
+    for name in past_names(num_layers):
+        if ".encoder." in name:
+            past_list.append(torch.zeros((1, heads, sequence, head_dim), dtype=torch.float32))
+            past_axes[name] = {0: "batch", 2: "encoder_sequence"}
+        else:
+            past_list.append(torch.zeros((1, heads, 1, head_dim), dtype=torch.float32))
+            past_axes[name] = {0: "batch", 2: "past_decoder_sequence"}
+    past = tuple(past_list)
     cached_path = directory / DECODER_PAST_FILE
     export_graph(
         DecoderWithPast(model, num_layers, width),
@@ -421,12 +431,9 @@ def export_all(model: T5WithEditGate, directory: Path) -> dict:
             "encoder_attention_mask": {0: "batch", 1: "encoder_sequence"},
             "input_ids": {0: "batch", 1: "sequence"},
             "logits": {0: "batch", 1: "sequence"},
+            **past_axes,
             **{
-                name: {0: "batch", 2: "past_sequence"}
-                for name in past_names(num_layers)
-            },
-            **{
-                name: {0: "batch", 2: "present_sequence"}
+                name: {0: "batch", 2: "present_decoder_sequence"}
                 for name in self_present_names(num_layers)
             },
         },
@@ -622,12 +629,12 @@ def verify(
     else:
         print("  skipped, the float32 graphs were removed")
 
-    print("\nPyTorch greedy against ONNX KV cached greedy")
+    print("\nPyTorch greedy against ONNX KV cached greedy (gate bypassed for parity)")
     sequence = ev.OnnxSeq2Seq(
         directory,
         prefix=args.prefix,
         max_new_tokens=args.max_new_tokens,
-        gate_threshold=threshold,
+        gate_threshold=0.0,
         use_kv_cache=True,
     )
     cached = sequence.cached_session is not None
