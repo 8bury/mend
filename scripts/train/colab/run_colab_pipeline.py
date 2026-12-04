@@ -228,7 +228,7 @@ def run_variant(name: str) -> None:
             "scripts/train/colab/03_export_onnx.py",
             "--model-dir",
             str(ckpt_dpo),
-            "--output-dir",
+            "--out-dir",
             str(export_dir),
             "--val-jsonl",
             str(data_dir / "val.jsonl"),
