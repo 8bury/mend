@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 
-const SKIPPED_DIRS: &[&str] = &["target", ".git", "node_modules"];
+const SKIPPED_DIRS: &[&str] = &["target", ".git", "node_modules", ".venv"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
