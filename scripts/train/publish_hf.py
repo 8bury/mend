@@ -20,8 +20,8 @@ UPLOAD_FILES = [
 MODEL_SPECS = {
     "small": {
         "local_dir": Path("scripts/train/artifacts/mend-v1-small-int8"),
-        "repo_suffix": "mend-v1-small-onnx-int8",
-        "title": "Mend v1 Small (ONNX INT8)",
+        "repo_suffix": "mend-v1-small",
+        "title": "Mend v1 Small",
         "base_model": "Unbabel/gec-t5_small",
         "params": "60M",
         "size_mb": "145 MB",
@@ -33,8 +33,8 @@ MODEL_SPECS = {
     },
     "base": {
         "local_dir": Path("scripts/train/artifacts/mend-v1-base-int8"),
-        "repo_suffix": "mend-v1-base-onnx-int8",
-        "title": "Mend v1 Base (ONNX INT8)",
+        "repo_suffix": "mend-v1-base",
+        "title": "Mend v1 Base",
         "base_model": "jbochi/coedit-base",
         "params": "250M",
         "size_mb": "409 MB",

@@ -235,23 +235,23 @@ const MEND_V1_SMALL: ModelInfo = ModelInfo {
     files: &[
         ModelFile {
             local: ENCODER,
-            url: "https://huggingface.co/8bury/mend-v1-small-onnx-int8/resolve/main/encoder_model.onnx",
+            url: "https://huggingface.co/8bury/mend-v1-small/resolve/main/encoder_model.onnx",
         },
         ModelFile {
             local: DECODER,
-            url: "https://huggingface.co/8bury/mend-v1-small-onnx-int8/resolve/main/decoder_model.onnx",
+            url: "https://huggingface.co/8bury/mend-v1-small/resolve/main/decoder_model.onnx",
         },
         ModelFile {
             local: DECODER_PAST,
-            url: "https://huggingface.co/8bury/mend-v1-small-onnx-int8/resolve/main/decoder_with_past_model.onnx",
+            url: "https://huggingface.co/8bury/mend-v1-small/resolve/main/decoder_with_past_model.onnx",
         },
         ModelFile {
             local: TOKENIZER,
-            url: "https://huggingface.co/8bury/mend-v1-small-onnx-int8/resolve/main/tokenizer.json",
+            url: "https://huggingface.co/8bury/mend-v1-small/resolve/main/tokenizer.json",
         },
         ModelFile {
             local: CONFIG,
-            url: "https://huggingface.co/8bury/mend-v1-small-onnx-int8/resolve/main/mend_config.json",
+            url: "https://huggingface.co/8bury/mend-v1-small/resolve/main/mend_config.json",
         },
     ],
 };
@@ -275,23 +275,23 @@ const MEND_V1_BASE: ModelInfo = ModelInfo {
     files: &[
         ModelFile {
             local: ENCODER,
-            url: "https://huggingface.co/8bury/mend-v1-base-onnx-int8/resolve/main/encoder_model.onnx",
+            url: "https://huggingface.co/8bury/mend-v1-base/resolve/main/encoder_model.onnx",
         },
         ModelFile {
             local: DECODER,
-            url: "https://huggingface.co/8bury/mend-v1-base-onnx-int8/resolve/main/decoder_model.onnx",
+            url: "https://huggingface.co/8bury/mend-v1-base/resolve/main/decoder_model.onnx",
         },
         ModelFile {
             local: DECODER_PAST,
-            url: "https://huggingface.co/8bury/mend-v1-base-onnx-int8/resolve/main/decoder_with_past_model.onnx",
+            url: "https://huggingface.co/8bury/mend-v1-base/resolve/main/decoder_with_past_model.onnx",
         },
         ModelFile {
             local: TOKENIZER,
-            url: "https://huggingface.co/8bury/mend-v1-base-onnx-int8/resolve/main/tokenizer.json",
+            url: "https://huggingface.co/8bury/mend-v1-base/resolve/main/tokenizer.json",
         },
         ModelFile {
             local: CONFIG,
-            url: "https://huggingface.co/8bury/mend-v1-base-onnx-int8/resolve/main/mend_config.json",
+            url: "https://huggingface.co/8bury/mend-v1-base/resolve/main/mend_config.json",
         },
     ],
 };
