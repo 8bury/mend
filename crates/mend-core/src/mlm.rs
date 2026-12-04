@@ -121,7 +121,10 @@ fn cached(dir: &Path) -> Result<Arc<Mutex<MlmModel>>, String> {
                 dir: dir.to_path_buf(),
                 model: loaded.clone(),
             });
-            model::note_load_error(None);
+            let dir_str = dir.display().to_string();
+            if model::load_error().is_some_and(|message| message.contains(&dir_str)) {
+                model::note_load_error(None);
+            }
             Ok(loaded)
         }
         Err(message) => {
