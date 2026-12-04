@@ -148,7 +148,9 @@ pub fn check(
     let raw_body = match response.into_body().read_to_string() {
         Ok(text) => text,
         Err(error) => {
-            model::note_load_error(Some(format!("local LLM response could not be read: {error}")));
+            model::note_load_error(Some(format!(
+                "local LLM response could not be read: {error}"
+            )));
             return Vec::new();
         }
     };

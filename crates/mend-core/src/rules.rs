@@ -94,11 +94,7 @@ pub fn pack() -> LintGroup {
     enable(&mut group, "BrInMyLaptop", br_in_my_laptop::InMyLaptop);
     enable(&mut group, "BrWasSince", br_was_since::WasSince);
     enable(&mut group, "BrHowAdjIs", br_how_adj_is::HowAdjIs);
-    enable(
-        &mut group,
-        "BrHowIsCalled",
-        br_how_is_called::HowIsCalled,
-    );
+    enable(&mut group, "BrHowIsCalled", br_how_is_called::HowIsCalled);
     enable(&mut group, "BrSuggestMe", br_suggest_me::SuggestMe);
     enable(&mut group, "BrHeDont", br_he_dont::HeDont);
     enable(&mut group, "BrThinkingIn", br_thinking_in::ThinkingIn);

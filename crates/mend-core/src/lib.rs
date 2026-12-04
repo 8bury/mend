@@ -295,7 +295,9 @@ impl Checker {
         let brazilian = options.brazilian_rules.then(rules::pack);
         linter.config.set_rule_enabled("SplitWords", false);
         linter.config.set_rule_enabled("RoadMap", false);
-        linter.config.set_rule_enabled("ExpandTimeShorthands", false);
+        linter
+            .config
+            .set_rule_enabled("ExpandTimeShorthands", false);
         if options.tone == Tone::Casual {
             linter.config.set_rule_enabled("AvoidCurses", false);
             linter.config.set_rule_enabled("DiscourseMarkers", false);
@@ -369,7 +371,8 @@ impl Checker {
                         .iter()
                         .enumerate()
                         .filter(|(_, issue)| {
-                            touches(issue, &suggested) || adjacent_insertion(text, issue, &suggested)
+                            touches(issue, &suggested)
+                                || adjacent_insertion(text, issue, &suggested)
                         })
                         .map(|(index, _)| index)
                         .collect();

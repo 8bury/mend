@@ -84,8 +84,9 @@ impl Linter for HowIsCalled {
                 span,
                 lint_kind: LintKind::Grammar,
                 suggestions: vec![Suggestion::ReplaceWith(replacement.chars().collect())],
-                message: "English asks `what is <something> called`, not `how is called <something>`."
-                    .to_string(),
+                message:
+                    "English asks `what is <something> called`, not `how is called <something>`."
+                        .to_string(),
                 priority: 30,
             });
         }

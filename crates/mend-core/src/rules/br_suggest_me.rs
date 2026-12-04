@@ -46,7 +46,9 @@ impl Linter for SuggestMe {
         let source = document.get_source();
         let mut lints = Vec::new();
         for index in 0..tokens.len() {
-            if !tokens[index].kind.is_word() || !VERBS.contains(&lower(&tokens[index], source).as_str()) {
+            if !tokens[index].kind.is_word()
+                || !VERBS.contains(&lower(&tokens[index], source).as_str())
+            {
                 continue;
             }
             let Some(obj_idx) = next_word(tokens, index) else {

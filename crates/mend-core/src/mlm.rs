@@ -210,9 +210,7 @@ impl MlmModel {
     }
 
     fn single_token_id(&self, word: &str) -> Option<usize> {
-        self.tokenizer
-            .token_to_id(word)
-            .map(|id| id as usize)
+        self.tokenizer.token_to_id(word).map(|id| id as usize)
     }
 
     fn score(&mut self, text: &str, candidate: &Candidate) -> Option<(&'static str, f32)> {
@@ -277,10 +275,7 @@ fn log_softmax_at(logits: &[f32], indices: &[usize]) -> Option<Vec<f32>> {
     if logits.is_empty() {
         return None;
     }
-    let max_val = logits
-        .iter()
-        .copied()
-        .fold(f32::NEG_INFINITY, f32::max);
+    let max_val = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let sum_exp: f32 = logits.iter().map(|&v| (v - max_val).exp()).sum();
     let log_norm = max_val + sum_exp.ln();
     indices

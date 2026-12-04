@@ -203,8 +203,9 @@ impl Linter for SoMuchPeople {
                 {
                     let span = Span::new(sentence[index].span.start, sentence[noun].span.end);
                     let original = &source[span.start..span.end];
-                    let has_degree = previous_word(sentence, index)
-                        .is_some_and(|prev| DEGREE_ADVERBS.contains(&text(&sentence[prev], source).as_str()));
+                    let has_degree = previous_word(sentence, index).is_some_and(|prev| {
+                        DEGREE_ADVERBS.contains(&text(&sentence[prev], source).as_str())
+                    });
                     let replacement = if has_degree {
                         format!("much {singular}")
                     } else {
