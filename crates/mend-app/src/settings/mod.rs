@@ -6,7 +6,7 @@ mod picker;
 mod store;
 mod writing;
 
-pub use picker::{DownloadEvent, DownloadState, PickerState};
+pub use picker::{DownloadEvent, DownloadState, PickerState, View as PickerView};
 pub use store::{Disk, Memory, Store};
 
 use std::sync::atomic::Ordering;
@@ -404,8 +404,15 @@ impl Ui {
 
     pub fn open_picker(&mut self) {
         self.picker.open = true;
+        self.picker.view = PickerView::Compare;
+        self.picker.pinned = Some(self.saved.model).filter(|id| self.model_installed(*id));
         self.picker.armed_delete = None;
         self.picker.error = None;
+    }
+
+    pub fn show_picker(&mut self, view: PickerView) {
+        self.picker.view = view;
+        self.picker.armed_delete = None;
     }
 
     pub fn close_picker(&mut self) {
@@ -1051,10 +1058,14 @@ mod tests {
         assert!(rt.state.picker.open);
         assert!(rt.find("picker").is_some());
         assert!(
-            rt.find("picker-col-gec-t5-small").is_some(),
-            "every model is a column"
+            rt.find("picker-col-mend-v1-base").is_some(),
+            "the model in use leads the comparison"
         );
-        assert!(rt.find("picker-col-gec-t5-small-fp32").is_some());
+        press(&mut rt, "picker-more");
+        assert_eq!(rt.state.picker.view, PickerView::All);
+        assert!(rt.find("picker-row-gec-t5-small-fp32").is_some());
+        press(&mut rt, "picker-back");
+        assert_eq!(rt.state.picker.view, PickerView::Compare);
         press(&mut rt, "picker");
         assert!(
             rt.state.picker.open,
@@ -1083,15 +1094,21 @@ mod tests {
         });
         rt.frame(1.0);
         assert!(rt.find("in-use").is_some(), "the active model says so");
-        assert!(rt.find("use-rules-only").is_some());
-        press(&mut rt, "use-rules-only");
+        press(&mut rt, "turn-off-model");
         assert_eq!(rt.state.saved.model, ModelId::RulesOnly);
         assert_eq!(rt.state.store().settings().model, ModelId::RulesOnly);
-        assert_eq!(rt.state.options().model, None, "rules only loads no model");
+        assert_eq!(
+            rt.state.options().model,
+            None,
+            "no model loads only the rules"
+        );
+        assert!(rt.find("in-use").is_none());
         assert!(
-            rt.find("download-gec-t5-small-fp32").is_some(),
+            rt.find("download-gec-t5-small").is_some(),
             "a missing model offers a download"
         );
+        press(&mut rt, "use-mend-v1-base");
+        assert_eq!(rt.state.saved.model, ModelId::MendV1Base);
     }
 
     #[test]
@@ -1230,7 +1247,7 @@ mod tests {
         let mut rt = frame(state);
         rt.update(|ui, _| ui.open_picker());
         rt.frame(1.0);
-        press(&mut rt, "use-rules-only");
+        press(&mut rt, "turn-off-model");
         assert_eq!(rt.state.saved.model, ModelId::RulesOnly);
         events
             .send(DownloadEvent::Done)
@@ -1489,13 +1506,15 @@ mod tests {
     }
 
     #[test]
-    fn the_writing_pane_holds_one_checking_card_of_three_rows() {
+    fn the_writing_pane_holds_checking_and_the_additional_packs() {
         let mut rt = frame(ui());
         rt.update(|ui, _| ui.pane = Pane::Writing);
         rt.frame(1.0);
-        assert!(rt.find("tone-row").is_some());
-        assert!(rt.find("english-row").is_some());
-        assert!(rt.find("brazilian-row").is_some());
+        assert!(rt.find("checking/card/tone-row").is_some());
+        assert!(rt.find("checking/card/english-row").is_some());
+        assert!(rt.find("checking/card/model-row").is_some());
+        assert!(rt.find("checking/card/brazilian-row").is_none());
+        assert!(rt.find("packs/card/brazilian-row").is_some());
         assert!(rt.find("brazilian-switch").is_some());
         assert!(rt.find("try-input").is_some());
     }

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use mend_app::settings::{DownloadState, Pane, Ui};
+use mend_app::settings::{DownloadState, Pane, PickerView, Ui};
 use mend_app::shortcut::Owner;
 use mend_core::model::ModelId;
 use mend_core::settings::Settings;
@@ -85,19 +85,29 @@ fn picker_models(ui: &mut Ui) {
 fn writing_picker(ui: &mut Ui) {
     fixture(ui, true, Pane::Writing, Owner::App);
     picker_models(ui);
-    ui.picker.open = true;
+    ui.open_picker();
 }
 
 fn writing_picker_light(ui: &mut Ui) {
     fixture(ui, false, Pane::Writing, Owner::App);
     picker_models(ui);
-    ui.picker.open = true;
+    ui.open_picker();
+}
+
+fn writing_picker_all(ui: &mut Ui) {
+    writing_picker(ui);
+    ui.show_picker(PickerView::All);
+}
+
+fn writing_picker_all_light(ui: &mut Ui) {
+    writing_picker_light(ui);
+    ui.show_picker(PickerView::All);
 }
 
 fn writing_picker_downloading(ui: &mut Ui) {
     fixture(ui, true, Pane::Writing, Owner::App);
     picker_models(ui);
-    ui.picker.open = true;
+    ui.open_picker();
     ui.picker.download = Some(DownloadState {
         model: ModelId::GecT5SmallFull,
         fraction: Some(0.42),
@@ -169,6 +179,8 @@ fn main() {
         ("writing-try-clean-light", writing_try_clean_light),
         ("writing-picker", writing_picker),
         ("writing-picker-light", writing_picker_light),
+        ("writing-picker-all", writing_picker_all),
+        ("writing-picker-all-light", writing_picker_all_light),
         ("writing-picker-downloading", writing_picker_downloading),
         ("dictionary", dictionary),
         ("dictionary-light", dictionary_light),

@@ -53,16 +53,12 @@ const SENSITIVITIES: [(Sensitivity, &str, &str); 3] = [
 pub fn pane(ui: &Ui, p: Paint) -> El {
     layout::page("writing-pane")
         .child(checking_section(ui, p))
+        .child(packs_section(ui, p))
         .child(try_section(ui, p))
 }
 
 fn checking_section(ui: &Ui, p: Paint) -> El {
-    let mut rows = vec![
-        tone_row(ui, p),
-        english_row(ui, p),
-        brazilian_row(ui, p),
-        model_row(ui, p),
-    ];
+    let mut rows = vec![tone_row(ui, p), english_row(ui, p), model_row(ui, p)];
     if ui.saved.model.info().has_gate {
         rows.push(sensitivity_row(ui, p));
     }
@@ -70,6 +66,10 @@ fn checking_section(ui: &Ui, p: Paint) -> El {
         rows.push(local_llm_row(ui, p));
     }
     layout::section(p, "checking", "Checking", rows)
+}
+
+fn packs_section(ui: &Ui, p: Paint) -> El {
+    layout::section(p, "packs", "Additional packs", vec![brazilian_row(ui, p)])
 }
 
 fn tone_row(ui: &Ui, p: Paint) -> El {
@@ -139,13 +139,13 @@ fn brazilian_row(ui: &Ui, p: Paint) -> El {
     layout::plain_row(
         p,
         "brazilian-row",
-        "Brazilian English rules",
+        "Brazilian English",
         vec![layout::description(
             p,
             "Catches mistakes Portuguese speakers often make, like \"I have 25 years\" or \"make a question\".",
         )],
         Switch::new(ui.brazilian())
-            .label("Brazilian English rules")
+            .label("Brazilian English pack")
             .hide_label()
             .on_toggle(|ui: &mut Ui| ui.set_brazilian(!ui.brazilian()))
             .build(p.k)
@@ -155,6 +155,7 @@ fn brazilian_row(ui: &Ui, p: Paint) -> El {
 
 fn model_row(ui: &Ui, p: Paint) -> El {
     let id = ui.saved.model;
+    let off = id == ModelId::RulesOnly;
     let dot = model_dot(p, id, ui.model_installed(id), ui.model_error.is_some());
     let control = row()
         .key("model-control")
@@ -169,14 +170,14 @@ fn model_row(ui: &Ui, p: Paint) -> El {
                 .a11y_hidden(),
         )
         .child(
-            text(id.info().name)
+            text(if off { "None" } else { id.info().name })
                 .key("model-name")
                 .font(p.k.ty.ui)
-                .color(p.text())
+                .color(if off { p.muted() } else { p.text() })
                 .truncate(),
         )
         .child(
-            Button::new("Change")
+            Button::new(if off { "Choose" } else { "Change" })
                 .on_press(|ui: &mut Ui| ui.open_picker())
                 .build(p.k)
                 .key("model-change"),
@@ -332,10 +333,11 @@ fn local_llm_row(ui: &Ui, p: Paint) -> El {
 fn model_words(ui: &Ui) -> String {
     let id = ui.saved.model;
     if id == ModelId::RulesOnly {
-        return "Fast built-in checking with no local model.".to_string();
+        return "Optional. Adds smarter suggestions on top of the built-in rules.".to_string();
     }
     if id == ModelId::LocalLlm {
-        return "Connects to your local Ollama or llama-server. Fixes never auto-apply.".to_string();
+        return "Connects to your local Ollama or llama-server. Fixes never auto-apply."
+            .to_string();
     }
     if !ui.model_installed(id) {
         return "Not downloaded yet. Running rules only.".to_string();
@@ -659,7 +661,10 @@ mod tests {
         rt.update(|ui, _| ui.set_sensitivity(Sensitivity::Relaxed));
         rt.frame(1.0);
         assert_eq!(rt.state.saved.sensitivity, Sensitivity::Relaxed);
-        assert_eq!(rt.state.store().settings().sensitivity, Sensitivity::Relaxed);
+        assert_eq!(
+            rt.state.store().settings().sensitivity,
+            Sensitivity::Relaxed
+        );
 
         rt.update(|ui, _| ui.saved.model = ModelId::GecT5Small);
         rt.frame(2.0);
