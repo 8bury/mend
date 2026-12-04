@@ -24,25 +24,37 @@ PREFIX = "Fix grammatical errors in this sentence: "
 VARIANTS = {
     "base": {
         "base_model": "grammarly/coedit-base",
+        "prefix": "Fix grammatical errors in this sentence: ",
         "sft_batch": 32,
         "sft_accum": 2,
+        "sft_batch_16gb": 16,
+        "sft_accum_16gb": 4,
         "sft_lr": 1e-4,
         "sft_epochs": 2,
         "dpo_batch": 16,
         "dpo_accum": 2,
+        "dpo_batch_16gb": 8,
+        "dpo_accum_16gb": 4,
         "dpo_lr": 2e-5,
         "mine_batch": 128,
+        "mine_batch_16gb": 64,
     },
     "small": {
-        "base_model": "google/flan-t5-small",
+        "base_model": "Unbabel/gec-t5_small",
+        "prefix": "gec: ",
         "sft_batch": 64,
         "sft_accum": 1,
-        "sft_lr": 2e-4,
-        "sft_epochs": 3,
+        "sft_batch_16gb": 32,
+        "sft_accum_16gb": 2,
+        "sft_lr": 1e-4,
+        "sft_epochs": 2,
         "dpo_batch": 32,
         "dpo_accum": 1,
-        "dpo_lr": 3e-5,
+        "dpo_batch_16gb": 16,
+        "dpo_accum_16gb": 2,
+        "dpo_lr": 2e-5,
         "mine_batch": 256,
+        "mine_batch_16gb": 128,
     },
 }
 
@@ -94,7 +106,20 @@ def setup_env() -> None:
 
 
 def run_variant(name: str) -> None:
+    import torch
+
     cfg = VARIANTS[name]
+    prefix = cfg["prefix"]
+    small_vram = (
+        torch.cuda.is_available()
+        and torch.cuda.get_device_properties(0).total_memory < 20 * 1024**3
+    )
+    sft_batch = cfg["sft_batch_16gb"] if small_vram else cfg["sft_batch"]
+    sft_accum = cfg["sft_accum_16gb"] if small_vram else cfg["sft_accum"]
+    dpo_batch = cfg["dpo_batch_16gb"] if small_vram else cfg["dpo_batch"]
+    dpo_accum = cfg["dpo_accum_16gb"] if small_vram else cfg["dpo_accum"]
+    mine_batch = cfg["mine_batch_16gb"] if small_vram else cfg["mine_batch"]
+
     data_dir = WORK / "scripts" / "train" / "data" / "full"
     ckpt_sft = WORK / "checkpoints" / f"mend-v1-{name}-sft"
     ckpt_dpo = WORK / "checkpoints" / f"mend-v1-{name}-dpo"
@@ -104,7 +129,10 @@ def run_variant(name: str) -> None:
     eval_out = Path(f"/content/eval-mend-v1-{name}.json")
     t0 = time.monotonic()
 
-    print(f"\n==================== MEND V1 ({name.upper()}) ====================", flush=True)
+    print(
+        f"\n==================== MEND V1 ({name.upper()}) | small_vram={small_vram} ====================",
+        flush=True,
+    )
 
     # Stage 1: SFT + Encoder Edit Gate
     run(
@@ -120,15 +148,15 @@ def run_variant(name: str) -> None:
             "--output-dir",
             str(ckpt_sft),
             "--prefix",
-            PREFIX,
+            prefix,
             "--epochs",
             str(cfg["sft_epochs"]),
             "--lr",
             str(cfg["sft_lr"]),
             "--batch-size",
-            str(cfg["sft_batch"]),
+            str(sft_batch),
             "--grad-accum",
-            str(cfg["sft_accum"]),
+            str(sft_accum),
             "--gate-loss-weight",
             "0.3",
             "--max-length",
@@ -155,13 +183,13 @@ def run_variant(name: str) -> None:
             "--output-dir",
             str(ckpt_dpo),
             "--prefix",
-            PREFIX,
+            prefix,
             "--mine-batch-size",
-            str(cfg["mine_batch"]),
+            str(mine_batch),
             "--batch-size",
-            str(cfg["dpo_batch"]),
+            str(dpo_batch),
             "--grad-accum",
-            str(cfg["dpo_accum"]),
+            str(dpo_accum),
             "--lr",
             str(cfg["dpo_lr"]),
             "--beta",
@@ -190,7 +218,7 @@ def run_variant(name: str) -> None:
             "--val-jsonl",
             str(data_dir / "val.jsonl"),
             "--prefix",
-            PREFIX,
+            prefix,
             "--zip-out",
             str(zip_out),
         ],
