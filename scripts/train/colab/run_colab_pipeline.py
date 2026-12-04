@@ -63,7 +63,27 @@ def run(cmd: list[str], cwd: Path | None = None) -> None:
     print(f"\n>>> {' '.join(cmd)}", flush=True)
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
-    subprocess.run(cmd, cwd=str(cwd) if cwd else None, env=env, check=True)
+    log_path = WORK / "run.log"
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    with log_path.open("a", encoding="utf-8") as log_fh:
+        log_fh.write(f"\n>>> {' '.join(cmd)}\n")
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            log_fh.write(line)
+            log_fh.flush()
+    code = proc.wait()
+    if code != 0:
+        raise subprocess.CalledProcessError(code, cmd)
 
 
 def setup_env() -> None:

@@ -246,7 +246,11 @@ def main(argv: list[str] | None = None) -> int:
     torch.manual_seed(args.seed)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
+    use_bf16 = (
+        device.type == "cuda"
+        and torch.cuda.get_device_capability(0)[0] >= 8
+        and torch.cuda.is_bf16_supported()
+    )
 
     try:
         train_pairs = read_jsonl(args.train_jsonl)

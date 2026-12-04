@@ -569,7 +569,11 @@ def main(argv: list[str] | None = None) -> int:
     args.prefix = resolve_prefix(args.sft_dir, args.prefix)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    use_bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
+    use_bf16 = (
+        device.type == "cuda"
+        and torch.cuda.get_device_capability(0)[0] >= 8
+        and torch.cuda.is_bf16_supported()
+    )
 
     tokenizer = AutoTokenizer.from_pretrained(args.sft_dir)
     if tokenizer.pad_token_id is None:
