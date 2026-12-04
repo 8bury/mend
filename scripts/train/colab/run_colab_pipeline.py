@@ -23,13 +23,13 @@ PREFIX = "Fix grammatical errors in this sentence: "
 
 VARIANTS = {
     "base": {
-        "base_model": "google/flan-t5-base",
+        "base_model": "jbochi/coedit-base",
         "prefix": "Fix grammatical errors in this sentence: ",
         "sft_batch": 32,
         "sft_accum": 2,
         "sft_batch_16gb": 16,
         "sft_accum_16gb": 4,
-        "sft_lr": 1.5e-4,
+        "sft_lr": 1e-4,
         "sft_epochs": 2,
         "dpo_batch": 16,
         "dpo_accum": 2,
