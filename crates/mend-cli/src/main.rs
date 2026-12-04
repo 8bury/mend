@@ -125,6 +125,13 @@ struct Common {
         help = "Directory holding the local ONNX grammar model"
     )]
     model_dir: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "MODEL",
+        conflicts_with_all = ["no_model", "model_dir"],
+        help = "Grammar model key to run for this check (e.g. gec-t5-small, coedit-base, distilbert-mlm, local-llm)"
+    )]
+    model: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -164,7 +171,7 @@ fn list(names: impl IntoIterator<Item = &'static str>) -> String {
 
 fn set_about() -> String {
     format!(
-        "Set tone ({}), dialect ({}), brazilian_rules (true or false) or model ({})",
+        "Set tone ({}), dialect ({}), brazilian_rules (true or false), model ({}), llm_url (local URL) or llm_model (model name)",
         list(settings::TONES.into_iter().map(settings::tone_name)),
         list(settings::DIALECTS.into_iter().map(settings::dialect_name)),
         list(ModelId::ALL.into_iter().map(|id| id.info().key)),
@@ -242,10 +249,17 @@ impl Common {
             return None;
         }
         if let Some(dir) = &self.model_dir {
-            return Some(ModelSpec {
-                dir: dir.clone(),
-                prefix: ModelId::GecT5Small.info().prefix.into(),
-            });
+            return Some(ModelSpec::seq2seq(
+                dir.clone(),
+                ModelId::GecT5Small.info().prefix,
+            ));
+        }
+        if let Some(name) = &self.model
+            && let Some(id) = ModelId::parse(name)
+        {
+            let mut overridden = saved.clone();
+            overridden.model = id;
+            return overridden.model_spec();
         }
         saved.model_spec()
     }
@@ -472,11 +486,21 @@ fn describe_settings(saved: &Settings) -> Vec<String> {
         Some(chord) => chord.clone(),
         None => format!("{} (default)", settings::DEFAULT_SHORTCUT),
     };
+    let llm_url = match &saved.llm_url {
+        Some(url) => url.clone(),
+        None => format!("{} (default)", mend_core::llm::DEFAULT_URL),
+    };
+    let llm_model = match &saved.llm_model {
+        Some(name) => name.clone(),
+        None => format!("{} (default)", mend_core::llm::DEFAULT_MODEL),
+    };
     let mut lines = vec![
         format!("tone = {}", settings::tone_name(saved.tone)),
         format!("dialect = {}", settings::dialect_name(saved.dialect)),
         format!("brazilian_rules = {}", saved.brazilian_rules),
         format!("model = {model}"),
+        format!("llm_url = {llm_url}"),
+        format!("llm_model = {llm_model}"),
         format!("shortcut = {shortcut}"),
     ];
     if saved.keep_history {
@@ -547,9 +571,12 @@ fn model_name(spec: Option<&ModelSpec>) -> String {
     let Some(spec) = spec else {
         return ModelId::RulesOnly.info().key.to_string();
     };
+    if spec.kind == mend_core::ModelKind::LocalLlm {
+        return ModelId::LocalLlm.info().key.to_string();
+    }
     ModelId::ALL
         .into_iter()
-        .filter(|id| *id != ModelId::RulesOnly)
+        .filter(|id| *id != ModelId::RulesOnly && *id != ModelId::LocalLlm)
         .find(|id| id.spec().is_some_and(|known| known.dir == spec.dir))
         .unwrap_or(ModelId::GecT5Small)
         .info()
@@ -781,10 +808,7 @@ mod tests {
             common(&["check", "--model-dir", "/nowhere/here"]).options(&rules, Vec::new());
         assert_eq!(
             options.model,
-            Some(ModelSpec {
-                dir: PathBuf::from("/nowhere/here"),
-                prefix: "gec: ".into()
-            })
+            Some(ModelSpec::seq2seq(PathBuf::from("/nowhere/here"), "gec: "))
         );
     }
 
@@ -820,7 +844,7 @@ mod tests {
         assert_eq!(described[0], "tone = casual");
         assert_eq!(described[1], "dialect = us");
         assert_eq!(described[2], "brazilian_rules = true");
-        assert_eq!(described[4], "shortcut = ctrl+alt+m (default)");
+        assert_eq!(described[6], "shortcut = ctrl+alt+m (default)");
         assert!(
             described[3].starts_with("model = gec-t5-small"),
             "{}",
@@ -942,10 +966,7 @@ mod tests {
         );
         let dir = temp_dir("model").join("empty-model");
         std::fs::create_dir_all(&dir).expect("creates the model directory");
-        let spec = ModelSpec {
-            dir: dir.clone(),
-            prefix: "gec: ".into(),
-        };
+        let spec = ModelSpec::seq2seq(dir.clone(), "gec: ");
         let options = Options {
             model: Some(spec.clone()),
             ..Options::default()
@@ -1009,12 +1030,12 @@ mod tests {
     #[test]
     fn show_reports_the_model_and_the_shortcut_in_effect() {
         let described = describe_settings(&Settings::default());
-        assert_eq!(described[4], "shortcut = ctrl+alt+m (default)");
+        assert_eq!(described[6], "shortcut = ctrl+alt+m (default)");
         let chosen = Settings {
             shortcut: Some("CTRL+ALT+K".into()),
             ..Settings::default()
         };
-        assert_eq!(describe_settings(&chosen)[4], "shortcut = CTRL+ALT+K");
+        assert_eq!(describe_settings(&chosen)[6], "shortcut = CTRL+ALT+K");
         for id in ModelId::ALL {
             let line = describe_settings(&Settings {
                 model: id,
@@ -1196,10 +1217,7 @@ mod tests {
             };
             assert_eq!(model_name(Some(&spec)), id.info().key);
         }
-        let custom = ModelSpec {
-            dir: PathBuf::from("/nowhere/here"),
-            prefix: "gec: ".into(),
-        };
+        let custom = ModelSpec::seq2seq(PathBuf::from("/nowhere/here"), "gec: ");
         if ModelId::GecT5Small
             .spec()
             .is_none_or(|known| known.dir != custom.dir)
@@ -1236,7 +1254,7 @@ mod tests {
     #[test]
     fn show_lists_the_hidden_history_flag_only_when_it_is_on() {
         let described = describe_settings(&Settings::default());
-        assert_eq!(described.len(), 5, "{described:?}");
+        assert_eq!(described.len(), 7, "{described:?}");
         assert!(
             !described
                 .iter()
@@ -1246,8 +1264,8 @@ mod tests {
             keep_history: true,
             ..Settings::default()
         });
-        assert_eq!(described.len(), 6, "{described:?}");
-        assert_eq!(described[5], "keep_history = true");
+        assert_eq!(described.len(), 8, "{described:?}");
+        assert_eq!(described[7], "keep_history = true");
         assert!(
             settings::KEYS
                 .iter()

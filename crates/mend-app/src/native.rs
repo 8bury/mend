@@ -169,10 +169,24 @@ impl Rules for HarperRules {
 
     fn attempt(&mut self, text: &str) -> Attempt {
         let fixed = self.checker.fix(text, Format::Plain, FixMode::Safe);
+        let suggestions = fixed
+            .remaining
+            .iter()
+            .filter_map(|issue| {
+                let first = issue.replacements.first()?;
+                let original = if issue.original.is_empty() {
+                    "(insert)"
+                } else {
+                    issue.original.as_str()
+                };
+                Some(format!("\"{original}\" -> \"{first}\" ({})", issue.message))
+            })
+            .collect();
         Attempt {
             input: text.to_string(),
             fixed: fixed.text,
             changes: fixed.applied.len(),
+            suggestions,
         }
     }
 

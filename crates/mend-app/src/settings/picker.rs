@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 
 use mend_core::model::{ModelId, ModelInfo};
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, ScrollSpec, col, el, row, text};
 use rune_kit::{
     Badge, Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Progress,
 };
@@ -13,8 +13,10 @@ use super::layout::{self, Paint};
 
 pub const SHEET_W: f32 = 740.0;
 const SHEET_PX: f32 = 22.0;
-const LABEL_W: f32 = 104.0;
-const COL_W: f32 = 176.0;
+const LABEL_W: f32 = 96.0;
+const COL_W: f32 = 148.0;
+const BAND_COLS: usize = 4;
+const TABLE_MAX_H: f32 = 290.0;
 const HEAD_H: f32 = 78.0;
 const MEASURE_H: f32 = 30.0;
 const ACTION_H: f32 = 54.0;
@@ -94,9 +96,10 @@ impl Measure {
         match self {
             Measure::Speed => info.wait_label.to_string(),
             Measure::Coverage => info.coverage_label.to_string(),
-            Measure::Size => match info.size_mb {
-                0 => "Built-in".to_string(),
-                size => format!("{size} MB"),
+            Measure::Size => match (info.id, info.size_mb) {
+                (ModelId::LocalLlm, 0) => "Local server".to_string(),
+                (_, 0) => "Built-in".to_string(),
+                (_, size) => format!("{size} MB"),
             },
             Measure::License => info.license.to_string(),
         }
@@ -181,7 +184,7 @@ fn header(p: Paint) -> El {
                 )
                 .child(layout::description(
                     p,
-                    "Model fixes appear as options in the popup and are never auto-applied.",
+                    "Scroll to compare all options. Model fixes appear as suggestions and are never auto-applied.",
                 )),
         )
         .child(
@@ -194,23 +197,46 @@ fn header(p: Paint) -> El {
 }
 
 fn table(ui: &Ui, p: Paint) -> El {
-    let mut row_ = row()
+    let titles = ["Fast & built-in", "Deeper & context-aware"];
+    let mut stack = col()
         .key("picker-table")
         .w_full()
+        .max_h(TABLE_MAX_H)
         .px(SHEET_PX)
         .pt(12.0)
         .pb(16.0)
-        .items_start()
-        .child(labels(p));
-    for id in ModelId::ALL {
-        row_ = row_.child(model_column(ui, p, id));
+        .gap(14.0)
+        .scroll(ScrollSpec::default());
+    for (index, chunk) in ModelId::ALL.chunks(BAND_COLS).enumerate() {
+        if let Some(title) = titles.get(index) {
+            stack = stack.child(
+                text(*title)
+                    .key(format!("picker-band-title-{index}"))
+                    .font(layout::DESCRIPTION)
+                    .color(p.muted()),
+            );
+        }
+        let mut band = row()
+            .key(format!("picker-band-{index}"))
+            .w_full()
+            .items_start()
+            .child(labels(p, index));
+        for &id in chunk {
+            band = band.child(model_column(ui, p, id));
+        }
+        stack = stack.child(band);
     }
-    row_
+    stack
 }
 
-fn labels(p: Paint) -> El {
+fn labels(p: Paint, band: usize) -> El {
+    let key = if band == 0 {
+        "picker-labels".to_string()
+    } else {
+        format!("picker-labels-{band}")
+    };
     let mut labels = col()
-        .key("picker-labels")
+        .key(key)
         .w(LABEL_W)
         .shrink()
         .child(row().key("label-spacer").h(HEAD_H));
@@ -442,7 +468,7 @@ fn installed_actions(ui: &Ui, p: Paint, id: ModelId) -> El {
                 .key(format!("use-{}", info.key)),
         );
     }
-    if id != ModelId::RulesOnly {
+    if id.info().dir_name.is_some() {
         actions = actions.child(
             IconButton::new(&rune_theme_opencode::icons::TRASH)
                 .variant(IconButtonVariant::GhostMuted)

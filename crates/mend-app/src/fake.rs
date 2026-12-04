@@ -88,6 +88,7 @@ impl Rules for FakeRules {
             input: text.to_string(),
             fixed: text.to_string(),
             changes: 0,
+            suggestions: Vec::new(),
         })
     }
 

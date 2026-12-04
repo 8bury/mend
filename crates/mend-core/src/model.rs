@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,8 @@ use crate::{Issue, Kind, Tone};
 const ENCODER: &str = "encoder_model.onnx";
 const DECODER: &str = "decoder_model.onnx";
 const TOKENIZER: &str = "tokenizer.json";
+pub(crate) const MODEL_ONNX: &str = "model.onnx";
+pub(crate) const TOKENIZER_JSON: &str = TOKENIZER;
 const MANIFEST: &str = "manifest.txt";
 const ENV: &str = "MEND_MODEL_DIR";
 const MESSAGE: &str = "Suggested by local grammar model.";
@@ -36,9 +38,17 @@ const SENTENCE_LINE_WORDS: usize = 20;
 const CHUNK_WORDS: usize = 40;
 const START: i64 = 0;
 const EOS: i64 = 1;
-const HIDDEN_WIDTH: usize = 512;
 const MAX_OLD_WORDS: usize = 3;
 const MAX_NEW_WORDS: usize = 4;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ModelKind {
+    #[default]
+    None,
+    Seq2Seq,
+    MaskedLm,
+    LocalLlm,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ModelId {
@@ -46,6 +56,10 @@ pub enum ModelId {
     #[default]
     GecT5Small,
     GecT5SmallFull,
+    CoeditBase,
+    CoeditLarge,
+    DistilbertMlm,
+    LocalLlm,
 }
 
 pub struct ModelFile {
@@ -55,6 +69,7 @@ pub struct ModelFile {
 
 pub struct ModelInfo {
     pub id: ModelId,
+    pub kind: ModelKind,
     pub key: &'static str,
     pub name: &'static str,
     pub subtitle: &'static str,
@@ -72,12 +87,48 @@ pub struct ModelInfo {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelSpec {
+    pub kind: ModelKind,
     pub dir: PathBuf,
     pub prefix: String,
+    pub llm_url: String,
+    pub llm_model: String,
+}
+
+impl ModelSpec {
+    pub fn seq2seq(dir: PathBuf, prefix: impl Into<String>) -> Self {
+        ModelSpec {
+            kind: ModelKind::Seq2Seq,
+            dir,
+            prefix: prefix.into(),
+            llm_url: String::new(),
+            llm_model: String::new(),
+        }
+    }
+
+    pub fn masked_lm(dir: PathBuf) -> Self {
+        ModelSpec {
+            kind: ModelKind::MaskedLm,
+            dir,
+            prefix: String::new(),
+            llm_url: String::new(),
+            llm_model: String::new(),
+        }
+    }
+
+    pub fn local_llm(url: impl Into<String>, model_name: impl Into<String>) -> Self {
+        ModelSpec {
+            kind: ModelKind::LocalLlm,
+            dir: PathBuf::new(),
+            prefix: String::new(),
+            llm_url: url.into(),
+            llm_model: model_name.into(),
+        }
+    }
 }
 
 const RULES_ONLY: ModelInfo = ModelInfo {
     id: ModelId::RulesOnly,
+    kind: ModelKind::None,
     key: "rules-only",
     name: "Rules only",
     subtitle: "Harper + Brazilian rules",
@@ -95,6 +146,7 @@ const RULES_ONLY: ModelInfo = ModelInfo {
 
 const GEC_T5_SMALL: ModelInfo = ModelInfo {
     id: ModelId::GecT5Small,
+    kind: ModelKind::Seq2Seq,
     key: "gec-t5-small",
     name: "GEC-T5 small",
     subtitle: "Unbabel T5 small (INT8)",
@@ -125,6 +177,7 @@ const GEC_T5_SMALL: ModelInfo = ModelInfo {
 
 const GEC_T5_SMALL_FULL: ModelInfo = ModelInfo {
     id: ModelId::GecT5SmallFull,
+    kind: ModelKind::Seq2Seq,
     key: "gec-t5-small-fp32",
     name: "GEC-T5 small (full)",
     subtitle: "Unbabel T5 small (FP32)",
@@ -153,11 +206,122 @@ const GEC_T5_SMALL_FULL: ModelInfo = ModelInfo {
     ],
 };
 
+const COEDIT_BASE: ModelInfo = ModelInfo {
+    id: ModelId::CoeditBase,
+    kind: ModelKind::Seq2Seq,
+    key: "coedit-base",
+    name: "CoEdIT base",
+    subtitle: "Flan-T5 base (INT8)",
+    recommended: false,
+    wait_label: "~150 ms",
+    wait_ms: 150,
+    coverage_label: "Grammar + nuance",
+    coverage_rank: 5,
+    size_mb: 263,
+    license: "Apache-2.0",
+    prefix: "Fix grammatical errors in this sentence: ",
+    dir_name: Some("coedit-base-int8"),
+    files: &[
+        ModelFile {
+            local: ENCODER,
+            url: "https://huggingface.co/rayliuca/coedit-flan-t5-base-onnx-quantized/resolve/main/encoder_model_quantized.onnx",
+        },
+        ModelFile {
+            local: DECODER,
+            url: "https://huggingface.co/rayliuca/coedit-flan-t5-base-onnx-quantized/resolve/main/decoder_model_quantized.onnx",
+        },
+        ModelFile {
+            local: TOKENIZER,
+            url: "https://huggingface.co/rayliuca/coedit-flan-t5-base-onnx-quantized/resolve/main/tokenizer.json",
+        },
+    ],
+};
+
+const COEDIT_LARGE: ModelInfo = ModelInfo {
+    id: ModelId::CoeditLarge,
+    kind: ModelKind::Seq2Seq,
+    key: "coedit-large",
+    name: "CoEdIT large",
+    subtitle: "Flan-T5 large (INT8)",
+    recommended: false,
+    wait_label: "~450 ms",
+    wait_ms: 450,
+    coverage_label: "Deep grammar",
+    coverage_rank: 6,
+    size_mb: 783,
+    license: "Apache-2.0",
+    prefix: "Fix grammatical errors in this sentence: ",
+    dir_name: Some("coedit-large-int8"),
+    files: &[
+        ModelFile {
+            local: ENCODER,
+            url: "https://huggingface.co/rayliuca/coedit-large-onnx-quantized/resolve/main/encoder_model_quantized.onnx",
+        },
+        ModelFile {
+            local: DECODER,
+            url: "https://huggingface.co/rayliuca/coedit-large-onnx-quantized/resolve/main/decoder_model_quantized.onnx",
+        },
+        ModelFile {
+            local: TOKENIZER,
+            url: "https://huggingface.co/rayliuca/coedit-large-onnx-quantized/resolve/main/tokenizer.json",
+        },
+    ],
+};
+
+const DISTILBERT_MLM: ModelInfo = ModelInfo {
+    id: ModelId::DistilbertMlm,
+    kind: ModelKind::MaskedLm,
+    key: "distilbert-mlm",
+    name: "DistilBERT",
+    subtitle: "Homophones (died/dyed)",
+    recommended: false,
+    wait_label: "~25 ms",
+    wait_ms: 25,
+    coverage_label: "Wrong-word swaps",
+    coverage_rank: 2,
+    size_mb: 65,
+    license: "Apache-2.0",
+    prefix: "",
+    dir_name: Some("distilbert-mlm-int8"),
+    files: &[
+        ModelFile {
+            local: MODEL_ONNX,
+            url: "https://huggingface.co/Xenova/distilbert-base-uncased/resolve/main/onnx/model_quantized.onnx",
+        },
+        ModelFile {
+            local: TOKENIZER,
+            url: "https://huggingface.co/Xenova/distilbert-base-uncased/resolve/main/tokenizer.json",
+        },
+    ],
+};
+
+const LOCAL_LLM: ModelInfo = ModelInfo {
+    id: ModelId::LocalLlm,
+    kind: ModelKind::LocalLlm,
+    key: "local-llm",
+    name: "Local LLM",
+    subtitle: "Ollama or llama-server",
+    recommended: false,
+    wait_label: "~500 ms",
+    wait_ms: 500,
+    coverage_label: "Full context + why",
+    coverage_rank: 7,
+    size_mb: 0,
+    license: "Local",
+    prefix: "",
+    dir_name: None,
+    files: &[],
+};
+
 impl ModelId {
-    pub const ALL: [ModelId; 3] = [
+    pub const ALL: [ModelId; 7] = [
         ModelId::RulesOnly,
+        ModelId::DistilbertMlm,
         ModelId::GecT5Small,
         ModelId::GecT5SmallFull,
+        ModelId::CoeditBase,
+        ModelId::CoeditLarge,
+        ModelId::LocalLlm,
     ];
 
     pub fn info(self) -> &'static ModelInfo {
@@ -165,6 +329,10 @@ impl ModelId {
             ModelId::RulesOnly => &RULES_ONLY,
             ModelId::GecT5Small => &GEC_T5_SMALL,
             ModelId::GecT5SmallFull => &GEC_T5_SMALL_FULL,
+            ModelId::CoeditBase => &COEDIT_BASE,
+            ModelId::CoeditLarge => &COEDIT_LARGE,
+            ModelId::DistilbertMlm => &DISTILBERT_MLM,
+            ModelId::LocalLlm => &LOCAL_LLM,
         }
     }
 
@@ -199,17 +367,26 @@ impl ModelId {
     }
 
     pub fn is_installed(self) -> bool {
-        match self.info().dir_name {
+        let info = self.info();
+        match info.dir_name {
             None => true,
-            Some(_) => self.dir().is_some_and(|dir| installed(&dir)),
+            Some(_) => self
+                .dir()
+                .is_some_and(|dir| installed_files(&dir, info.files)),
         }
     }
 
     pub fn spec(self) -> Option<ModelSpec> {
-        Some(ModelSpec {
-            dir: self.dir()?,
-            prefix: self.info().prefix.to_string(),
-        })
+        let info = self.info();
+        match info.kind {
+            ModelKind::None => None,
+            ModelKind::Seq2Seq => Some(ModelSpec::seq2seq(self.dir()?, info.prefix)),
+            ModelKind::MaskedLm => Some(ModelSpec::masked_lm(self.dir()?)),
+            ModelKind::LocalLlm => Some(ModelSpec::local_llm(
+                crate::llm::DEFAULT_URL,
+                crate::llm::DEFAULT_MODEL,
+            )),
+        }
     }
 
     pub fn delete(self) -> Result<(), String> {
@@ -224,6 +401,7 @@ impl ModelId {
         if cache.as_ref().is_some_and(|loaded| loaded.dir == dir) {
             *cache = None;
         }
+        crate::mlm::evict(None);
         Ok(())
     }
 }
@@ -231,6 +409,7 @@ impl ModelId {
 fn missing_dir(id: ModelId) -> String {
     match id {
         ModelId::RulesOnly => "the rules-only model keeps no files on disk".to_string(),
+        ModelId::LocalLlm => "the local LLM option keeps no model files on disk".to_string(),
         _ => format!(
             "could not find a data directory for {}; check that HOME is set",
             id.info().name
@@ -407,7 +586,7 @@ fn save_manifest(dir: &Path, sizes: &[(&'static str, u64)]) -> Result<(), String
     Ok(())
 }
 
-fn recorded_sizes(dir: &Path) -> Option<Vec<(String, u64)>> {
+fn recorded_sizes(dir: &Path, expected: &[&str]) -> Option<Vec<(String, u64)>> {
     let text = std::fs::read_to_string(manifest_path(dir)).ok()?;
     let mut out = Vec::new();
     for line in text.lines() {
@@ -416,7 +595,7 @@ fn recorded_sizes(dir: &Path) -> Option<Vec<(String, u64)>> {
         let bytes = parts.next()?.parse::<u64>().ok()?;
         out.push((name.to_string(), bytes));
     }
-    let complete = [ENCODER, DECODER, TOKENIZER]
+    let complete = expected
         .iter()
         .all(|name| out.iter().any(|(recorded, _)| recorded == name));
     complete.then_some(out)
@@ -495,14 +674,24 @@ static ENVIRONMENT: LazyLock<Option<ort::environment::Environment>> =
 
 static LOAD_ERROR: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 
+#[cfg(test)]
 fn installed(dir: &Path) -> bool {
-    let present = [ENCODER, DECODER, TOKENIZER]
+    installed_names(dir, &[ENCODER, DECODER, TOKENIZER])
+}
+
+fn installed_files(dir: &Path, files: &[ModelFile]) -> bool {
+    let names: Vec<&str> = files.iter().map(|file| file.local).collect();
+    installed_names(dir, &names)
+}
+
+fn installed_names(dir: &Path, names: &[&str]) -> bool {
+    let present = names
         .iter()
         .all(|name| file_size(&dir.join(name)).is_some_and(|bytes| bytes > 0));
     if !present {
         return false;
     }
-    match recorded_sizes(dir) {
+    match recorded_sizes(dir, names) {
         None => true,
         Some(sizes) => sizes
             .iter()
@@ -517,7 +706,7 @@ pub fn load_error() -> Option<String> {
         .clone()
 }
 
-fn note_load_error(message: Option<String>) {
+pub(crate) fn note_load_error(message: Option<String>) {
     *LOAD_ERROR
         .lock()
         .unwrap_or_else(|poison| poison.into_inner()) = message;
@@ -533,12 +722,51 @@ pub fn evict(keep: Option<&Path>) {
     if drop {
         *cache = None;
     }
+    crate::mlm::evict(keep);
 }
 
 pub fn check(spec: &ModelSpec, text: &str, tone: Tone) -> Vec<Issue> {
+    check_with_context(spec, text, tone, &HashSet::new())
+}
+
+pub fn check_with_context(
+    spec: &ModelSpec,
+    text: &str,
+    tone: Tone,
+    accepted: &HashSet<String>,
+) -> Vec<Issue> {
     if text.trim().is_empty() {
         return Vec::new();
     }
+    let mut issues = match spec.kind {
+        ModelKind::None => Vec::new(),
+        ModelKind::Seq2Seq => check_seq2seq(spec, text, tone),
+        ModelKind::MaskedLm => crate::mlm::check(&spec.dir, text),
+        ModelKind::LocalLlm => {
+            crate::llm::check(&spec.llm_url, &spec.llm_model, text, tone, accepted)
+        }
+    };
+    if spec.kind == ModelKind::Seq2Seq
+        && ModelId::DistilbertMlm.is_installed()
+        && let Some(mlm_dir) = ModelId::DistilbertMlm.dir()
+    {
+        for extra in crate::mlm::check(&mlm_dir, text) {
+            let overlaps = issues.iter().any(|existing| {
+                extra.range.start < existing.range.end && existing.range.start < extra.range.end
+            });
+            if !overlaps {
+                issues.push(extra);
+            }
+        }
+        issues.sort_by_key(|issue| issue.range.start);
+    }
+    issues
+        .into_iter()
+        .filter(|issue| !accepted.contains(&issue.original.trim().to_lowercase()))
+        .collect()
+}
+
+fn check_seq2seq(spec: &ModelSpec, text: &str, tone: Tone) -> Vec<Issue> {
     let Ok(model) = cached(&spec.dir) else {
         return Vec::new();
     };
@@ -684,8 +912,13 @@ impl GecModel {
             Ok(outputs) => outputs,
             Err(_) => return chunk.to_string(),
         };
-        let hidden = match tensor(&outputs, "last_hidden_state") {
-            Some((_, hidden)) => hidden.to_vec(),
+        let (hidden_width, hidden) = match tensor(&outputs, "last_hidden_state") {
+            Some((shape, hidden)) => {
+                let Some(width) = shape.get(2).and_then(|dim| usize::try_from(*dim).ok()) else {
+                    return chunk.to_string();
+                };
+                (width, hidden.to_vec())
+            }
             None => return chunk.to_string(),
         };
         let mut decoded: Vec<i64> = vec![START];
@@ -701,7 +934,7 @@ impl GecModel {
                 break;
             };
             let Ok(hidden_tensor) =
-                Tensor::from_array((vec![1i64, seq as i64, HIDDEN_WIDTH as i64], hidden.clone()))
+                Tensor::from_array((vec![1i64, seq as i64, hidden_width as i64], hidden.clone()))
             else {
                 break;
             };
@@ -747,6 +980,13 @@ impl GecModel {
 
 fn tensor<'a, 'r>(outputs: &'a SessionOutputs<'r>, name: &str) -> Option<(&'a Shape, &'a [f32])> {
     outputs.get(name)?.try_extract_tensor::<f32>().ok()
+}
+
+pub(crate) fn open_session(path: &Path) -> Result<Session, String> {
+    let environment = ENVIRONMENT
+        .as_ref()
+        .ok_or_else(|| "the ONNX runtime could not start".to_string())?;
+    session(environment, path)
 }
 
 fn session(environment: &ort::environment::Environment, path: &Path) -> Result<Session, String> {
@@ -1131,12 +1371,20 @@ fn ok(before: &[String], after: &[String]) -> bool {
         return false;
     }
     for word in after {
-        if !is_function_word(word) && !before.iter().any(|old| inflect(old, word)) {
+        if !is_function_word(word)
+            && !before
+                .iter()
+                .any(|old| inflect(old, word) || crate::mlm::are_confused(old, word))
+        {
             return false;
         }
     }
     for word in before {
-        if !is_function_word(word) && !after.iter().any(|new| inflect(word, new)) {
+        if !is_function_word(word)
+            && !after
+                .iter()
+                .any(|new| inflect(word, new) || crate::mlm::are_confused(word, new))
+        {
             return false;
         }
     }
@@ -1250,7 +1498,7 @@ mod tests {
 
     #[test]
     fn the_catalog_covers_every_id_once() {
-        assert_eq!(ModelId::ALL.len(), 3);
+        assert_eq!(ModelId::ALL.len(), 7);
         for id in ModelId::ALL {
             assert_eq!(id.info().id, id);
             assert_eq!(
@@ -1258,8 +1506,9 @@ mod tests {
                 ModelId::parse(id.info().key).expect("every key parses back")
             );
             assert_eq!(ModelId::parse(&id.info().key.to_uppercase()), Some(id));
-            assert_eq!(id.info().files.is_empty(), id == ModelId::RulesOnly);
-            assert_eq!(id.info().dir_name.is_none(), id == ModelId::RulesOnly);
+            let no_local_files = matches!(id, ModelId::RulesOnly | ModelId::LocalLlm);
+            assert_eq!(id.info().files.is_empty(), no_local_files);
+            assert_eq!(id.info().dir_name.is_none(), no_local_files);
         }
         assert_eq!(ModelId::default(), ModelId::GecT5Small);
         assert!(
@@ -1702,7 +1951,7 @@ mod tests {
         write_model_files(&dir, 16);
         save_manifest(&dir, &[(ENCODER, 16), (DECODER, 16)]).expect("a partial manifest");
         assert_eq!(
-            recorded_sizes(&dir),
+            recorded_sizes(&dir, &[ENCODER, DECODER, TOKENIZER]),
             None,
             "the sizes of a partial manifest are not read"
         );
@@ -1737,7 +1986,7 @@ mod tests {
             .collect();
         assert_eq!(names, vec![MANIFEST.to_string()], "{names:?}");
         assert_eq!(
-            recorded_sizes(&dir),
+            recorded_sizes(&dir, &[ENCODER, DECODER, TOKENIZER]),
             Some(vec![
                 (ENCODER.to_string(), 10),
                 (DECODER.to_string(), 20),
@@ -1850,5 +2099,21 @@ mod tests {
             !Arc::ptr_eq(&first, &fresh),
             "rules only releases the sessions"
         );
+    }
+
+    #[test]
+    fn suggest_keeps_homophone_confusion_swaps() {
+        let issues = casual("i died my hair purple", "i dyed my hair purple");
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].original, "died");
+        assert_eq!(issues[0].replacements, vec!["dyed"]);
+        assert!(issues[0].suggested_only);
+    }
+
+    #[test]
+    fn every_model_key_parses_back_to_its_id() {
+        for id in ModelId::ALL {
+            assert_eq!(ModelId::parse(id.info().key), Some(id));
+        }
     }
 }

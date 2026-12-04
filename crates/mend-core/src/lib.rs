@@ -7,9 +7,11 @@ use harper_core::spell::{Dictionary, FstDictionary, MergedDictionary, MutableDic
 use harper_core::{DictWordMetadata, Document};
 
 pub use harper_core::Dialect;
-pub use model::ModelSpec;
+pub use model::{ModelKind, ModelSpec};
 
 pub mod history;
+pub mod llm;
+pub mod mlm;
 pub mod model;
 pub mod rules;
 pub mod settings;
@@ -355,7 +357,9 @@ impl Checker {
         } else if let Some(spec) = self.model.clone() {
             let mut extra: Vec<Issue> = Vec::new();
             for (offset, segment) in prose_segments(text, format) {
-                for mut suggested in model::check(&spec, segment, self.tone) {
+                for mut suggested in
+                    model::check_with_context(&spec, segment, self.tone, &self.accepted)
+                {
                     suggested.range =
                         (suggested.range.start + offset)..(suggested.range.end + offset);
                     if !issues.iter().any(|issue| touches(issue, &suggested)) {
@@ -1033,7 +1037,7 @@ fn recast(word: &str, casing: Casing) -> String {
     }
 }
 
-fn match_case(original: &str, replacement: &str) -> String {
+pub(crate) fn match_case(original: &str, replacement: &str) -> String {
     let words: Vec<&str> = original.split_whitespace().collect();
     if words.len() < 2 || replacement.is_empty() {
         return replacement.to_string();

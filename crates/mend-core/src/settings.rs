@@ -2,10 +2,18 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::llm;
 use crate::model::{ModelId, ModelSpec};
 use crate::{Dialect, Options, Tone};
 
-pub const KEYS: [&str; 4] = ["tone", "dialect", "brazilian_rules", "model"];
+pub const KEYS: [&str; 6] = [
+    "tone",
+    "dialect",
+    "brazilian_rules",
+    "model",
+    "llm_url",
+    "llm_model",
+];
 
 pub const TONES: [Tone; 2] = [Tone::Casual, Tone::Formal];
 
@@ -25,6 +33,8 @@ pub struct Settings {
     pub model: ModelId,
     pub shortcut: Option<String>,
     pub keep_history: bool,
+    pub llm_url: Option<String>,
+    pub llm_model: Option<String>,
 }
 
 impl Default for Settings {
@@ -36,6 +46,8 @@ impl Default for Settings {
             model: ModelId::default(),
             shortcut: None,
             keep_history: false,
+            llm_url: None,
+            llm_model: None,
         }
     }
 }
@@ -54,6 +66,11 @@ impl Settings {
     pub fn model_spec(&self) -> Option<ModelSpec> {
         if self.model == ModelId::RulesOnly || !self.model.is_installed() {
             return None;
+        }
+        if self.model == ModelId::LocalLlm {
+            let url = self.llm_url.as_deref().unwrap_or(llm::DEFAULT_URL);
+            let name = self.llm_model.as_deref().unwrap_or(llm::DEFAULT_MODEL);
+            return Some(ModelSpec::local_llm(url, name));
         }
         self.model.spec()
     }
@@ -78,6 +95,26 @@ impl Settings {
                 self.model = ModelId::parse(value).ok_or_else(|| {
                     format!("model must be one of {}, not {value:?}", model_names())
                 })?
+            }
+            "llm_url" => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    self.llm_url = None;
+                } else if llm::is_loopback_url(trimmed) {
+                    self.llm_url = Some(trimmed.to_string());
+                } else {
+                    return Err(format!(
+                        "llm_url must be a local http://127.0.0.1, localhost or [::1] URL, not {value:?}"
+                    ));
+                }
+            }
+            "llm_model" => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    self.llm_model = None;
+                } else {
+                    self.llm_model = Some(trimmed.to_string());
+                }
             }
             other => {
                 return Err(format!(
@@ -249,6 +286,25 @@ pub fn save_report(path: &Path, settings: &Settings) -> io::Result<Vec<String>> 
         table.insert(KEEP_HISTORY.to_string(), toml::Value::Boolean(true));
     } else {
         table.remove(KEEP_HISTORY);
+    }
+    match settings.llm_url.as_deref() {
+        Some(url) => {
+            table.insert("llm_url".to_string(), toml::Value::String(url.to_string()));
+        }
+        None => {
+            table.remove("llm_url");
+        }
+    }
+    match settings.llm_model.as_deref() {
+        Some(name) => {
+            table.insert(
+                "llm_model".to_string(),
+                toml::Value::String(name.to_string()),
+            );
+        }
+        None => {
+            table.remove("llm_model");
+        }
     }
     let text = render(&table);
     let staged = parent.join(format!(".{}.{}.next", file_name(path), std::process::id()));
@@ -443,6 +499,32 @@ pub fn parse_report(text: &str) -> Loaded {
             }
         }
     }
+    let mut llm_url = None;
+    if let Some(value) = table.get("llm_url") {
+        match value.as_str() {
+            Some(url) if url.trim().is_empty() => {}
+            Some(url) if llm::is_loopback_url(url) => llm_url = Some(url.trim().to_string()),
+            _ => warnings.push(rejected(
+                "llm_url",
+                "a local http://127.0.0.1, localhost or [::1] URL",
+                value,
+                "the default",
+            )),
+        }
+    }
+    let mut llm_model = None;
+    if let Some(value) = table.get("llm_model") {
+        match value.as_str() {
+            Some(name) if !name.trim().is_empty() => llm_model = Some(name.trim().to_string()),
+            Some(_) => {}
+            None => warnings.push(rejected(
+                "llm_model",
+                "a model name like qwen3:0.6b",
+                value,
+                "the default",
+            )),
+        }
+    }
     Loaded {
         settings: Settings {
             tone,
@@ -451,6 +533,8 @@ pub fn parse_report(text: &str) -> Loaded {
             model,
             shortcut,
             keep_history,
+            llm_url,
+            llm_model,
         },
         warnings,
         error: None,
@@ -485,6 +569,8 @@ mod tests {
             model: ModelId::RulesOnly,
             shortcut: Some("CTRL+ALT+M".into()),
             keep_history: true,
+            llm_url: None,
+            llm_model: None,
         };
         save(&path, &settings).expect("saves the settings");
         assert_eq!(load(&path).expect("loads the settings"), settings);
@@ -831,6 +917,8 @@ mod tests {
                 model: ModelId::RulesOnly,
                 shortcut: None,
                 keep_history: false,
+                llm_url: None,
+                llm_model: None,
             }
         );
         assert!(settings.set("tone", "shouty").is_err());

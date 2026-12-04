@@ -117,6 +117,7 @@ fn typed(ui: &mut Ui, text: &str) {
         input: text.to_string(),
         fixed: fixed.text,
         changes: fixed.applied.len(),
+        suggestions: Vec::new(),
     });
 }
 

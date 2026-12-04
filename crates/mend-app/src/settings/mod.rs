@@ -143,6 +143,9 @@ pub struct Ui {
     pub note: Option<String>,
     pub word_error: Option<String>,
     pub word_edit: TextEdit,
+    pub llm_url_edit: TextEdit,
+    pub llm_model_edit: TextEdit,
+    pub llm_error: Option<String>,
     pub try_edit: TextEdit,
     pub attempt: Option<Attempt>,
     pub asked: String,
@@ -181,6 +184,14 @@ impl Ui {
         } else {
             (false, None)
         };
+        let mut llm_url_edit = TextEdit::default();
+        if let Some(url) = &saved.llm_url {
+            llm_url_edit.replace_text(url.clone());
+        }
+        let mut llm_model_edit = TextEdit::default();
+        if let Some(name) = &saved.llm_model {
+            llm_model_edit.replace_text(name.clone());
+        }
         Ui {
             pane: Pane::General,
             owner,
@@ -199,6 +210,9 @@ impl Ui {
             note: None,
             word_error: None,
             word_edit: TextEdit::default(),
+            llm_url_edit,
+            llm_model_edit,
+            llm_error: None,
             try_edit: TextEdit::default(),
             attempt: None,
             asked: String::new(),
@@ -283,6 +297,30 @@ impl Ui {
         }
         self.saved.brazilian_rules = on;
         self.commit();
+    }
+
+    pub fn save_llm(&mut self) {
+        let url = self.llm_url_edit.text.trim().to_string();
+        if !url.is_empty() && !mend_core::llm::is_loopback_url(&url) {
+            self.llm_error = Some(
+                "Only local URLs (http://127.0.0.1, localhost or [::1]) are allowed.".to_string(),
+            );
+            return;
+        }
+        let model = self.llm_model_edit.text.trim().to_string();
+        self.llm_error = None;
+        self.saved.llm_url = (!url.is_empty()).then_some(url);
+        self.saved.llm_model = (!model.is_empty()).then_some(model);
+        self.commit();
+    }
+
+    pub fn apply_llm_preset(&mut self, url: &str) {
+        self.llm_url_edit.replace_text(url.to_string());
+        if self.llm_model_edit.text.trim().is_empty() {
+            self.llm_model_edit
+                .replace_text(mend_core::llm::DEFAULT_MODEL.to_string());
+        }
+        self.save_llm();
     }
 
     pub fn toggle_login(&mut self, on: bool) {
@@ -1358,6 +1396,7 @@ mod tests {
             input: "I have 25 years".to_string(),
             fixed: "I am 25 years old".to_string(),
             changes: 1,
+            suggestions: Vec::new(),
         });
         poll(&mut rt.state, 0.8, &mut Tx::default());
         rt.frame(0.8);
@@ -1408,6 +1447,7 @@ mod tests {
                 input: "I have 25 years".to_string(),
                 fixed: "I am 25 years old".to_string(),
                 changes: 1,
+                suggestions: Vec::new(),
             });
         });
         rt.frame(1.0);
@@ -1424,6 +1464,7 @@ mod tests {
                 input: "This looks good to me.".to_string(),
                 fixed: "This looks good to me.".to_string(),
                 changes: 0,
+                suggestions: Vec::new(),
             });
         });
         rt.frame(1.0);
@@ -1690,6 +1731,7 @@ mod tests {
             input: "I apreciate it.".to_string(),
             fixed: "I appreciate it.".to_string(),
             changes: 1,
+            suggestions: Vec::new(),
         });
         poll(&mut rt.state, 0.8, &mut Tx::default());
         assert!(
@@ -1752,6 +1794,7 @@ mod tests {
             input: "i think we are good.".to_string(),
             fixed: "i think we are good.".to_string(),
             changes: 0,
+            suggestions: Vec::new(),
         });
         poll(&mut rt.state, 0.8, &mut Tx::default());
         assert!(
@@ -1803,6 +1846,7 @@ mod tests {
             input: "I apreciate it.".to_string(),
             fixed: "I appreciate it.".to_string(),
             changes: 1,
+            suggestions: Vec::new(),
         });
         poll(&mut rt.state, 0.8, &mut Tx::default());
         assert!(

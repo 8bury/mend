@@ -27,11 +27,12 @@ pub enum Event {
     Tick(u64),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Attempt {
     pub input: String,
     pub fixed: String,
     pub changes: usize,
+    pub suggestions: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

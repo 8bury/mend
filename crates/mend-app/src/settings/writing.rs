@@ -1,5 +1,5 @@
 use rune::{Color, El, Tx, col, el, icon, row, text};
-use rune_kit::{Button, SegmentedControl, Switch, TextArea};
+use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, Switch, TextArea, TextInput};
 
 use super::Ui;
 use super::layout::{self, Paint};
@@ -11,6 +11,8 @@ use mend_core::{Dialect, Tone};
 
 const DOT: f32 = 8.0;
 const TRY_MAX: usize = 240;
+const OLLAMA_URL: &str = "http://127.0.0.1:11434/v1";
+const LLAMA_SERVER_URL: &str = "http://127.0.0.1:8080/v1";
 
 const TONES: [(Tone, &str, &str); 2] = [
     (
@@ -37,17 +39,16 @@ pub fn pane(ui: &Ui, p: Paint) -> El {
 }
 
 fn checking_section(ui: &Ui, p: Paint) -> El {
-    layout::section(
-        p,
-        "checking",
-        "Checking",
-        vec![
-            tone_row(ui, p),
-            english_row(ui, p),
-            brazilian_row(ui, p),
-            model_row(ui, p),
-        ],
-    )
+    let mut rows = vec![
+        tone_row(ui, p),
+        english_row(ui, p),
+        brazilian_row(ui, p),
+        model_row(ui, p),
+    ];
+    if ui.saved.model == ModelId::LocalLlm {
+        rows.push(local_llm_row(ui, p));
+    }
+    layout::section(p, "checking", "Checking", rows)
 }
 
 fn tone_row(ui: &Ui, p: Paint) -> El {
@@ -190,15 +191,117 @@ fn load_error_words(message: &str) -> String {
     }
 }
 
+fn local_llm_row(ui: &Ui, p: Paint) -> El {
+    let presets = row()
+        .key("llm-presets")
+        .gap(6.0)
+        .center_y()
+        .child(
+            text("Presets:")
+                .key("llm-presets-label")
+                .font(layout::DESCRIPTION)
+                .color(p.muted()),
+        )
+        .child(
+            Button::new("Ollama")
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .on_press(|ui: &mut Ui| ui.apply_llm_preset(OLLAMA_URL))
+                .build(p.k)
+                .key("llm-preset-ollama"),
+        )
+        .child(
+            Button::new("llama-server")
+                .variant(ButtonVariant::GhostMuted)
+                .control_size(ControlSize::Small)
+                .on_press(|ui: &mut Ui| ui.apply_llm_preset(LLAMA_SERVER_URL))
+                .build(p.k)
+                .key("llm-preset-llama"),
+        );
+    let inputs = row()
+        .key("llm-inputs")
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(
+            TextInput::new(&ui.llm_url_edit)
+                .label("Local server URL")
+                .placeholder(OLLAMA_URL)
+                .width(None)
+                .on_edit(|ui: &mut Ui| &mut ui.llm_url_edit)
+                .on_submit(|ui: &mut Ui, _| ui.save_llm())
+                .build(p.k)
+                .key("llm-url-input")
+                .grow(1.4),
+        )
+        .child(
+            TextInput::new(&ui.llm_model_edit)
+                .label("Local model name")
+                .placeholder(mend_core::llm::DEFAULT_MODEL)
+                .width(None)
+                .on_edit(|ui: &mut Ui| &mut ui.llm_model_edit)
+                .on_submit(|ui: &mut Ui, _| ui.save_llm())
+                .build(p.k)
+                .key("llm-model-input")
+                .grow(1.0),
+        )
+        .child(
+            Button::new("Save")
+                .on_press(|ui: &mut Ui| ui.save_llm())
+                .build(p.k)
+                .key("llm-save"),
+        );
+    let mut block = col()
+        .key("local-llm-row")
+        .w_full()
+        .px(layout::ROW_PX)
+        .py(12.0)
+        .gap(8.0)
+        .child(
+            row()
+                .key("llm-head")
+                .w_full()
+                .justify_between()
+                .center_y()
+                .child(
+                    text("Local LLM server")
+                        .key("llm-title")
+                        .font(p.k.ty.ui_medium)
+                        .color(p.text()),
+                )
+                .child(presets),
+        )
+        .child(inputs)
+        .child(layout::description(
+            p,
+            "Stays on this machine (127.0.0.1 or localhost only). Works with Ollama or llama-server.",
+        ));
+    if let Some(error) = &ui.llm_error {
+        block = block.child(layout::error_text(p.danger(), error.clone()));
+    }
+    block
+}
+
 fn model_words(ui: &Ui) -> String {
     let id = ui.saved.model;
     if id == ModelId::RulesOnly {
         return "Fast built-in checking with no local model.".to_string();
     }
+    if id == ModelId::LocalLlm {
+        return "Connects to your local Ollama or llama-server. Fixes never auto-apply.".to_string();
+    }
     if !ui.model_installed(id) {
         return "Not downloaded yet. Running rules only.".to_string();
     }
-    "Model fixes show as options, never auto-applied.".to_string()
+    match id {
+        ModelId::DistilbertMlm => {
+            "Catches homophones and wrong-word swaps like died/dyed locally.".to_string()
+        }
+        ModelId::CoeditBase | ModelId::CoeditLarge => {
+            "Catches grammar and nuanced phrasing locally. Never auto-applied.".to_string()
+        }
+        _ => "Model fixes show as options, never auto-applied.".to_string(),
+    }
 }
 
 fn try_section(ui: &Ui, p: Paint) -> El {
@@ -241,7 +344,7 @@ fn result(ui: &Ui, p: Paint) -> El {
         .border(p.hair, p.k.c.border_weak);
     match &ui.attempt {
         Some(attempt) if attempt.input == typed => {
-            if attempt.changes == 0 {
+            if attempt.changes == 0 && attempt.suggestions.is_empty() {
                 return box_.child(
                     row()
                         .key("try-clean")
@@ -261,19 +364,46 @@ fn result(ui: &Ui, p: Paint) -> El {
                         ),
                 );
             }
-            box_.child(diff_el(
-                "fixed",
-                &word_diff(&attempt.input, &attempt.fixed),
-                p.k.ty.ui.lh(18.0),
-                p.text(),
-                p.k,
-            ))
-            .child(
-                text(changes(attempt.changes))
-                    .key("changes")
-                    .font(layout::DESCRIPTION)
-                    .color(p.faint()),
-            )
+            let mut out = box_;
+            if attempt.changes > 0 {
+                out = out
+                    .child(diff_el(
+                        "fixed",
+                        &word_diff(&attempt.input, &attempt.fixed),
+                        p.k.ty.ui.lh(18.0),
+                        p.text(),
+                        p.k,
+                    ))
+                    .child(
+                        text(changes(attempt.changes))
+                            .key("changes")
+                            .font(layout::DESCRIPTION)
+                            .color(p.faint()),
+                    );
+            }
+            if !attempt.suggestions.is_empty() {
+                let heading = if attempt.changes > 0 {
+                    "Also suggested in popup:"
+                } else {
+                    "Suggested in popup:"
+                };
+                out = out.child(
+                    text(heading)
+                        .key("suggestions-heading")
+                        .font(layout::DESCRIPTION)
+                        .color(p.faint()),
+                );
+                for (index, item) in attempt.suggestions.iter().enumerate() {
+                    out = out.child(
+                        text(item.clone())
+                            .key(format!("suggestion-{index}"))
+                            .font(p.k.ty.ui)
+                            .color(p.text())
+                            .wrap(),
+                    );
+                }
+            }
+            out
         }
         _ if typed.is_empty() => box_.child(
             text("Type a sentence to see what Mend would send back.")
@@ -435,6 +565,36 @@ mod tests {
         assert_eq!(
             load_error_words("onnx runtime refused the model"),
             "onnx runtime refused the model"
+        );
+    }
+
+    #[test]
+    fn local_llm_controls_appear_only_when_selected_and_validate_loopback() {
+        let rt = frame();
+        assert!(rt.find("local-llm-row").is_none());
+        let mut rt = frame();
+        rt.update(|ui, _| ui.saved.model = ModelId::LocalLlm);
+        rt.frame(1.0);
+        assert!(rt.find("local-llm-row").is_some());
+        assert!(rt.find("llm-url-input").is_some());
+        assert!(rt.find("llm-model-input").is_some());
+        assert!(rt.find("llm-preset-ollama").is_some());
+        assert!(rt.find("llm-preset-llama").is_some());
+        rt.update(|ui, _| {
+            ui.llm_url_edit
+                .replace_text("https://api.example.com/v1".to_string());
+            ui.save_llm();
+        });
+        rt.frame(2.0);
+        assert!(rt.state.llm_error.is_some());
+        assert_eq!(rt.state.saved.llm_url, None);
+        rt.update(|ui, _| ui.apply_llm_preset(LLAMA_SERVER_URL));
+        rt.frame(3.0);
+        assert_eq!(rt.state.llm_error, None);
+        assert_eq!(rt.state.saved.llm_url.as_deref(), Some(LLAMA_SERVER_URL));
+        assert_eq!(
+            rt.state.saved.llm_model.as_deref(),
+            Some(mend_core::llm::DEFAULT_MODEL)
         );
     }
 }
