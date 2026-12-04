@@ -13,6 +13,25 @@ Two backends are available.
     against the expected sentence. Needs ``onnxruntime`` and ``tokenizers``,
     imported lazily and only when ``--onnx-dir`` is passed.
 
+    A directory exported by ``scripts/train/colab/03_export_onnx.py`` carries two
+    extras. ``mend_config.json`` holds the prompt, the gate threshold and whether
+    a cache was exported, and is read automatically so the numbers match what
+    the app would do. The encoder may also return ``needs_edit_logit``; when it
+    does, a sentence scoring below the threshold is left untouched instead of
+    being decoded, and the share of skipped sentences is reported, because
+    skipping is exactly how the app avoids both the latency and the false
+    positive. ``decoder_with_past_model.onnx``, when present, is used for a
+    cached decode and the plain decoder is the fallback.
+
+Suites are either the default Mend corpus or any number of held out JSONL files::
+
+    python3 scripts/train/eval_model.py --onnx-dir build/gec-t5 \
+        --jsonl-suite jfleg=data/eval_jfleg.jsonl \
+        --jsonl-suite wi_locness=data/eval_wi_locness.jsonl
+
+Each suite row is ``{"input": ..., "target": ...}``. ``--no-default-corpus``
+drops the TOML corpus and scores the JSONL suites alone.
+
 Scoring has two levels for an error case:
 
 ``exact``
@@ -60,6 +79,13 @@ REPO_ROOT = SCRIPT_DIR.parents[1]
 DEFAULT_CORPUS_DIR = REPO_ROOT / "crates" / "mend-core" / "tests" / "corpus"
 DEFAULT_EXTRA_CASES = SCRIPT_DIR / "eval_cases.toml"
 DEFAULT_PREFIX = "Fix grammatical errors in this sentence: "
+MEND_CONFIG = "mend_config.json"
+ENCODER_FILE = "encoder_model.onnx"
+DECODER_FILE = "decoder_model.onnx"
+DECODER_PAST_FILE = "decoder_with_past_model.onnx"
+TOKENIZER_FILE = "tokenizer.json"
+PRESENT = "present."
+PAST = "past_key_values."
 
 # Where a locally built binary is likely to be. Relative entries are resolved
 # against the repository root, then ``shutil.which`` gets the last look.
@@ -104,13 +130,14 @@ class EvalError(RuntimeError):
 
 @dataclass(frozen=True)
 class Case:
-    """One sentence pair taken from the corpus."""
+    """One sentence pair taken from the corpus or from a JSONL suite."""
 
     category: str
     input: str
     expected: str
     note: str = ""
     source: str = ""
+    suite: str = ""
 
     @property
     def clean(self) -> bool:
@@ -187,6 +214,82 @@ def load_cases(
         if extra_path.is_file():
             cases.extend(_read_cases(extra_path, "training"))
     return cases
+
+
+# --------------------------------------------------------------------------
+# JSONL suites
+# --------------------------------------------------------------------------
+
+
+def parse_suite_spec(raw: str) -> tuple[str, Path]:
+    """Split one ``--jsonl-suite NAME=PATH`` value."""
+
+    name, separator, path = raw.partition("=")
+    if not separator:
+        raise EvalError(f"--jsonl-suite needs NAME=PATH, got {raw!r}")
+    clean_name = name.strip()
+    clean_path = path.strip()
+    if not clean_name or not clean_path:
+        raise EvalError(f"--jsonl-suite needs NAME=PATH, got {raw!r}")
+    return clean_name, Path(clean_path).expanduser()
+
+
+def load_jsonl_suite(name: str, path: Path | str) -> list[Case]:
+    """Read a held out eval file: one JSON object per line.
+
+    A row holds ``input`` and usually ``target``. ``is_clean`` is ignored here,
+    because whether a case is clean follows from the two sentences and a file
+    that disagrees would only make the scoring dishonest.
+    """
+
+    location = Path(path).expanduser()
+    try:
+        raw = location.read_text(encoding="utf-8")
+    except OSError as error:
+        raise EvalError(f"{location}: {error}") from error
+    cases: list[Case] = []
+    for number, line in enumerate(raw.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise EvalError(f"{location}:{number}: {error}") from error
+        if not isinstance(row, dict):
+            raise EvalError(f"{location}:{number}: every line must be a JSON object")
+        text = row.get("input")
+        if not isinstance(text, str) or not text.strip():
+            raise EvalError(f"{location}:{number}: missing a string `input`")
+        expected = row.get("target")
+        if expected is None:
+            expected = text
+        if not isinstance(expected, str):
+            raise EvalError(f"{location}:{number}: `target` must be a string")
+        cases.append(
+            Case(
+                category=name,
+                input=text,
+                expected=expected,
+                note="",
+                source=str(location),
+                suite=name,
+            )
+        )
+    if not cases:
+        raise EvalError(f"{location}: no cases in the suite")
+    return cases
+
+
+def load_suites(specs: Sequence[str]) -> tuple[list[Case], list[str]]:
+    """Read every ``NAME=PATH`` suite and return the cases plus the names."""
+
+    cases: list[Case] = []
+    names: list[str] = []
+    for spec in specs:
+        name, path = parse_suite_spec(spec)
+        cases.extend(load_jsonl_suite(name, path))
+        names.append(name)
+    return cases, names
 
 
 # --------------------------------------------------------------------------
@@ -473,6 +576,7 @@ class CaseOutcome:
     issues: list[Issue] = field(default_factory=list)
     reconstructed: str = ""
     note: str = ""
+    suite: str = ""
 
 
 def score_case(
@@ -499,6 +603,7 @@ def score_case(
             issues=list(resolved),
             reconstructed=apply_issues(source, resolved),
             note=case.note,
+            suite=case.suite,
         )
     reconstructed = apply_issues(source, resolved)
     exact = normalize(reconstructed) == normalize(case.expected)
@@ -519,6 +624,7 @@ def score_case(
         issues=list(resolved),
         reconstructed=reconstructed,
         note=case.note,
+        suite=case.suite,
     )
 
 
@@ -807,18 +913,230 @@ def onnx_runtime_modules():
     return np, ort, Tokenizer
 
 
-class OnnxSeq2Seq:
-    """Greedy decoder for a T5 style ONNX export."""
+@dataclass(frozen=True)
+class OnnxSettings:
+    """How a model directory asks to be run.
 
-    def __init__(self, directory: Path | str, prefix: str = DEFAULT_PREFIX, max_new_tokens: int = 64):
+    ``gate_threshold`` is ``None`` when the export has no gate, or has one but
+    was never calibrated, in which case every sentence is decoded.
+    """
+
+    prefix: str = DEFAULT_PREFIX
+    gate_threshold: float | None = None
+    use_kv_cache: bool = True
+
+
+def load_mend_config(directory: Path | str) -> dict:
+    """Read ``mend_config.json`` from a model directory, empty when absent."""
+
+    path = Path(directory).expanduser() / MEND_CONFIG
+    if not path.is_file():
+        return {}
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise EvalError(f"{path}: {error}") from error
+    if not isinstance(document, dict):
+        raise EvalError(f"{path}: expected a JSON object")
+    return document
+
+
+def resolve_onnx_settings(
+    directory: Path | str,
+    prefix: str | None = None,
+    gate_threshold: float | None = None,
+    use_kv_cache: bool | None = None,
+) -> OnnxSettings:
+    """Merge the command line over `mend_config.json`, command line first."""
+
+    config = load_mend_config(directory)
+    if prefix is None:
+        configured = config.get("prefix")
+        if configured is not None and not isinstance(configured, str):
+            raise EvalError(f"{directory}/{MEND_CONFIG}: `prefix` must be a string")
+        prefix = configured if configured is not None else DEFAULT_PREFIX
+
+    if gate_threshold is None:
+        configured_threshold = config.get("gate_threshold")
+        if configured_threshold is not None:
+            try:
+                gate_threshold = float(configured_threshold)
+            except (TypeError, ValueError) as error:
+                raise EvalError(
+                    f"{directory}/{MEND_CONFIG}: `gate_threshold` must be a number"
+                ) from error
+    if gate_threshold is not None and not 0.0 <= gate_threshold <= 1.0:
+        raise EvalError("the gate threshold must be between 0 and 1")
+
+    if use_kv_cache is None:
+        use_kv_cache = bool(config.get("use_kv_cache", True))
+    return OnnxSettings(
+        prefix=prefix, gate_threshold=gate_threshold, use_kv_cache=use_kv_cache
+    )
+
+
+def gate_probability(logit: float) -> float:
+    """Sigmoid of one gate logit, without overflowing on large negatives."""
+
+    value = float(logit)
+    if value >= 0.0:
+        return 1.0 / (1.0 + math.exp(-value))
+    scaled = math.exp(value)
+    return scaled / (1.0 + scaled)
+
+
+def should_skip(probability: float | None, threshold: float | None) -> bool:
+    """True when the gate says the sentence needs no edit at all."""
+
+    if probability is None or threshold is None:
+        return False
+    return probability < threshold
+
+
+def decoder_present_names(num_layers: int) -> list[str]:
+    """Cache outputs of a step, in the order a T5 decoder writes them."""
+
+    names: list[str] = []
+    for index in range(num_layers):
+        names.extend(
+            [
+                f"{PRESENT}{index}.decoder.key",
+                f"{PRESENT}{index}.decoder.value",
+                f"{PRESENT}{index}.encoder.key",
+                f"{PRESENT}{index}.encoder.value",
+            ]
+        )
+    return names
+
+
+def decoder_past_names(num_layers: int) -> list[str]:
+    """Cache inputs of a step, one per entry of `decoder_present_names`."""
+
+    return [
+        name.replace(PRESENT, PAST) for name in decoder_present_names(num_layers)
+    ]
+
+
+def cached_layer_count(names: Sequence[str]) -> int:
+    """How many layers a list of ``present.*`` or ``past_key_values.*`` covers."""
+
+    layers = set()
+    for name in names:
+        if not (name.startswith(PRESENT) or name.startswith(PAST)):
+            continue
+        parts = name.split(".")
+        if len(parts) >= 2 and parts[1].isdigit():
+            layers.add(int(parts[1]))
+    return 0 if not layers else max(layers) + 1
+
+
+def past_from_present(present: dict, num_layers: int) -> dict:
+    """Rename one step's cache outputs into the next step's cache inputs."""
+
+    past: dict = {}
+    for index in range(num_layers):
+        for side in ("decoder", "encoder"):
+            for kind in ("key", "value"):
+                source = f"{PRESENT}{index}.{side}.{kind}"
+                if source in present:
+                    past[f"{PAST}{index}.{side}.{kind}"] = present[source]
+    return past
+
+
+def merge_past(previous: dict, present: dict, num_layers: int) -> dict:
+    """Combine this step's cache with the parts that did not change.
+
+    A cached decoder writes only the self attention entries, because the cross
+    attention keys and values come from the encoder and stay valid for the whole
+    decode, so they are carried over from the step that produced them.
+    """
+
+    merged: dict = {}
+    for index in range(num_layers):
+        for side in ("decoder", "encoder"):
+            for kind in ("key", "value"):
+                past_name = f"{PAST}{index}.{side}.{kind}"
+                present_name = f"{PRESENT}{index}.{side}.{kind}"
+                if present_name in present:
+                    merged[past_name] = present[present_name]
+                elif past_name in previous:
+                    merged[past_name] = previous[past_name]
+    return merged
+
+
+def encoder_feeds(input_names: Sequence[str], input_ids, attention_mask) -> dict:
+    """Map the arrays Mend knows onto whatever the encoder graph asks for."""
+
+    feeds = {}
+    for name in input_names:
+        if name == "input_ids":
+            feeds[name] = input_ids
+        elif name == "attention_mask":
+            feeds[name] = attention_mask
+        else:  # pragma: no cover - depends on the export
+            raise EvalError(f"unsupported encoder input `{name}`")
+    return feeds
+
+
+def step_feeds(
+    input_names: Sequence[str],
+    steps,
+    attention_mask,
+    hidden,
+    past: dict | None = None,
+) -> dict:
+    """Map one decode step onto the inputs of a decoder graph."""
+
+    feeds = {}
+    for name in input_names:
+        if name in ("input_ids", "decoder_input_ids"):
+            feeds[name] = steps
+        elif name in ("encoder_attention_mask", "attention_mask"):
+            feeds[name] = attention_mask
+        elif name in ("encoder_hidden_states", "last_hidden_state", "hidden_states"):
+            feeds[name] = hidden
+        elif name.startswith(PAST):
+            if past is None or name not in past:
+                raise EvalError(
+                    f"the decoder asks for `{name}` but the previous step did not "
+                    "produce it; export without a cache or re-export with one"
+                )
+            feeds[name] = past[name]
+        else:  # pragma: no cover - depends on the export
+            raise EvalError(f"unsupported decoder input `{name}`")
+    return feeds
+
+
+class OnnxSeq2Seq:
+    """Greedy decoder for a T5 style ONNX export.
+
+    Three optional behaviours, all driven by what the directory holds:
+
+    * a gate: when the encoder returns ``needs_edit_logit`` and a threshold is
+      known, a sentence below the threshold is returned untouched.
+    * a cache: ``decoder_with_past_model.onnx`` decodes step 1 and later from the
+      step 0 cache, which is linear in tokens instead of quadratic.
+    * a plain decoder: ``decoder_model.onnx``, the fallback when no cache was
+      exported.
+    """
+
+    def __init__(
+        self,
+        directory: Path | str,
+        prefix: str = DEFAULT_PREFIX,
+        max_new_tokens: int = 64,
+        gate_threshold: float | None = None,
+        use_kv_cache: bool = True,
+    ):
         self.directory = Path(directory).expanduser()
         self.prefix = prefix
         self.max_new_tokens = max_new_tokens
+        self.gate_threshold = gate_threshold
         np, ort, Tokenizer = onnx_runtime_modules()
         self.np = np
-        encoder_path = self.directory / "encoder_model.onnx"
-        decoder_path = self.directory / "decoder_model.onnx"
-        tokenizer_path = self.directory / "tokenizer.json"
+        encoder_path = self.directory / ENCODER_FILE
+        decoder_path = self.directory / DECODER_FILE
+        tokenizer_path = self.directory / TOKENIZER_FILE
         for path in (encoder_path, decoder_path, tokenizer_path):
             if not path.is_file():
                 raise EvalError(f"missing {path.name} in {self.directory}")
@@ -829,6 +1147,30 @@ class OnnxSeq2Seq:
         self.decoder = ort.InferenceSession(
             str(decoder_path), sess_options=options, providers=["CPUExecutionProvider"]
         )
+        self.encoder_outputs = [entry.name for entry in self.encoder.get_outputs()]
+        self.encoder_inputs = [entry.name for entry in self.encoder.get_inputs()]
+        self.decoder_inputs = [entry.name for entry in self.decoder.get_inputs()]
+        self.decoder_outputs = [entry.name for entry in self.decoder.get_outputs()]
+        self.num_layers = cached_layer_count(self.decoder_outputs)
+
+        self.cached_session = None
+        cached_path = self.directory / DECODER_PAST_FILE
+        if use_kv_cache and cached_path.is_file():
+            candidate = ort.InferenceSession(
+                str(cached_path), sess_options=options, providers=["CPUExecutionProvider"]
+            )
+            names = [entry.name for entry in candidate.get_outputs()]
+            layers = cached_layer_count(names)
+            if layers and layers == self.num_layers:
+                self.cached_session = candidate
+                self.cached_inputs = [entry.name for entry in candidate.get_inputs()]
+                self.cached_outputs = names
+            elif candidate is not None:
+                raise EvalError(
+                    f"{DECODER_PAST_FILE} covers {layers} layers but "
+                    f"{DECODER_FILE} covers {self.num_layers}; the export is inconsistent"
+                )
+
         self.tokenizer = Tokenizer.from_file(str(tokenizer_path))
         self.tokenizer.no_padding()
         self.tokenizer.no_truncation()
@@ -837,58 +1179,120 @@ class OnnxSeq2Seq:
             raise EvalError("tokenizer.json has no </s> token to stop on")
         start = self.tokenizer.token_to_id("<pad>")
         self.start_id = 0 if start is None else start
+        self.stats = {
+            "encodes": 0,
+            "gate_skips": 0,
+            "cache_steps": 0,
+            "plain_steps": 0,
+            "gate_probability": 0.0,
+        }
 
-    def _encoder_feeds(self, input_ids, attention_mask) -> dict:
-        feeds = {}
-        for entry in self.encoder.get_inputs():
-            if entry.name == "input_ids":
-                feeds[entry.name] = input_ids
-            elif entry.name == "attention_mask":
-                feeds[entry.name] = attention_mask
-            else:  # pragma: no cover - depends on the export
-                raise EvalError(f"unsupported encoder input `{entry.name}`")
-        return feeds
+    @property
+    def has_gate(self) -> bool:
+        return "needs_edit_logit" in self.encoder_outputs
 
-    def _decoder_feeds(self, steps, attention_mask, hidden) -> dict:
-        feeds = {}
-        for entry in self.decoder.get_inputs():
-            name = entry.name
-            if name in ("input_ids", "decoder_input_ids"):
-                feeds[name] = steps
-            elif name in ("encoder_attention_mask", "attention_mask"):
-                feeds[name] = attention_mask
-            elif name in ("encoder_hidden_states", "last_hidden_state", "hidden_states"):
-                feeds[name] = hidden
-            else:  # pragma: no cover - depends on the export
-                raise EvalError(
-                    f"unsupported decoder input `{name}`; export without a past key value cache"
-                )
-        return feeds
-
-    def fix(self, text: str) -> str:
+    def _encode(self, text: str):
         encoded = self.tokenizer.encode(self.prefix + text)
         input_ids = self.np.array([encoded.ids], dtype=self.np.int64)
         attention_mask = self.np.array([encoded.attention_mask], dtype=self.np.int64)
-        hidden = self.encoder.run(None, self._encoder_feeds(input_ids, attention_mask))[0]
+        outputs = self.encoder.run(
+            None, encoder_feeds(self.encoder_inputs, input_ids, attention_mask)
+        )
+        named = dict(zip(self.encoder_outputs, outputs))
+        hidden = named.get("last_hidden_state", outputs[0])
+        self.stats["encodes"] += 1
+        return hidden, attention_mask, named
+
+    def gate_score(self, named: dict) -> float | None:
+        logit = named.get("needs_edit_logit")
+        if logit is None:
+            return None
+        return gate_probability(self.np.asarray(logit).reshape(-1)[0])
+
+    def _decode_plain(self, hidden, attention_mask) -> list[int]:
         generated: list[int] = []
         for _ in range(self.max_new_tokens):
             steps = self.np.array([[self.start_id, *generated]], dtype=self.np.int64)
-            logits = self.decoder.run(
-                None, self._decoder_feeds(steps, attention_mask, hidden)
-            )[0]
+            outputs = self.decoder.run(
+                None, step_feeds(self.decoder_inputs, steps, attention_mask, hidden)
+            )
+            self.stats["plain_steps"] += 1
+            logits = dict(zip(self.decoder_outputs, outputs)).get("logits", outputs[0])
             next_id = int(self.np.argmax(logits[0, -1, :]))
             if next_id == self.eos_id:
                 break
             generated.append(next_id)
+        return generated
+
+    def _decode_cached(self, hidden, attention_mask) -> list[int]:
+        generated: list[int] = []
+        past: dict | None = None
+        token = self.start_id
+        for _ in range(self.max_new_tokens):
+            steps = self.np.array([[token]], dtype=self.np.int64)
+            if past is None:
+                outputs = self.decoder.run(
+                    None, step_feeds(self.decoder_inputs, steps, attention_mask, hidden)
+                )
+                names = self.decoder_outputs
+                self.stats["plain_steps"] += 1
+            else:
+                outputs = self.cached_session.run(
+                    None,
+                    step_feeds(self.cached_inputs, steps, attention_mask, hidden, past),
+                )
+                names = self.cached_outputs
+                self.stats["cache_steps"] += 1
+            named = dict(zip(names, outputs))
+            logits = named.get("logits", outputs[0])
+            present = {
+                name: value for name, value in named.items() if name.startswith(PRESENT)
+            }
+            past = merge_past(past or {}, present, self.num_layers)
+            next_id = int(self.np.argmax(logits[0, -1, :]))
+            if next_id == self.eos_id:
+                break
+            generated.append(next_id)
+            token = next_id
+        return generated
+
+    def fix(self, text: str) -> str:
+        hidden, attention_mask, named = self._encode(text)
+        probability = self.gate_score(named)
+        if probability is not None:
+            self.stats["gate_probability"] += probability
+            if should_skip(probability, self.gate_threshold):
+                self.stats["gate_skips"] += 1
+                return text
+        if self.cached_session is not None:
+            generated = self._decode_cached(hidden, attention_mask)
+        else:
+            generated = self._decode_plain(hidden, attention_mask)
         return self.tokenizer.decode(generated, skip_special_tokens=True).strip()
 
 
 def evaluate_onnx(
     cases: Sequence[Case],
     onnx_dir: Path | str,
-    prefix: str = DEFAULT_PREFIX,
+    prefix: str | None = None,
+    gate_threshold: float | None = None,
+    use_kv_cache: bool | None = None,
+    stats: dict | None = None,
 ) -> list[CaseOutcome]:
-    model = OnnxSeq2Seq(onnx_dir, prefix=prefix)
+    """Score the ONNX export, reading its ``mend_config.json`` for the defaults."""
+
+    settings = resolve_onnx_settings(
+        onnx_dir,
+        prefix=prefix,
+        gate_threshold=gate_threshold,
+        use_kv_cache=use_kv_cache,
+    )
+    model = OnnxSeq2Seq(
+        onnx_dir,
+        prefix=settings.prefix,
+        gate_threshold=settings.gate_threshold,
+        use_kv_cache=settings.use_kv_cache,
+    )
     outcomes: list[CaseOutcome] = []
     for case in cases:
         started = time.perf_counter()
@@ -901,7 +1305,28 @@ def evaluate_onnx(
                 elapsed_ms=elapsed_ms,
             )
         )
+    if stats is not None:
+        stats.update(describe_gate(model))
     return outcomes
+
+
+def describe_gate(model: OnnxSeq2Seq) -> dict:
+    """The gate numbers to report next to the scores."""
+
+    encodes = model.stats.get("encodes", 0)
+    skips = model.stats.get("gate_skips", 0)
+    gate = {
+        "present": model.has_gate,
+        "threshold": model.gate_threshold,
+        "encoded": encodes,
+        "skipped": skips,
+        "skip_pct": _pct(skips, encodes),
+    }
+    if encodes and model.has_gate:
+        gate["mean_probability"] = model.stats.get("gate_probability", 0.0) / encodes
+    if model.cached_session is not None:
+        gate["cache_steps"] = model.stats.get("cache_steps", 0)
+    return gate
 
 
 # --------------------------------------------------------------------------
@@ -942,6 +1367,7 @@ class ModelReport:
     backend: str
     outcomes: list[CaseOutcome]
     warning: str | None = None
+    gate: dict | None = None
 
     @property
     def summary(self) -> dict:
@@ -950,6 +1376,18 @@ class ModelReport:
     @property
     def categories(self) -> list[dict]:
         return summarize_categories(self.outcomes)
+
+    def suite_summary(self, suite: str) -> dict | None:
+        members = [outcome for outcome in self.outcomes if outcome.suite == suite]
+        return summarize(members) if members else None
+
+    def suite_rows(self, suites: Sequence[str]) -> dict:
+        rows = {}
+        for suite in suites:
+            summary = self.suite_summary(suite)
+            if summary is not None:
+                rows[suite] = summary
+        return rows
 
 
 def _failures(report: ModelReport) -> list[CaseOutcome]:
@@ -960,38 +1398,96 @@ def _failures(report: ModelReport) -> list[CaseOutcome]:
     ]
 
 
-def report(reports: Sequence[ModelReport], show_failures: int = 10, out=None) -> None:
+def gate_line(gate: dict | None) -> str | None:
+    """One readable sentence about what the gate did."""
+
+    if not gate or not gate.get("present"):
+        return None
+    threshold = gate.get("threshold")
+    if threshold is None:
+        return (
+            "gate: the export has one but no threshold was configured, "
+            "so every sentence was decoded"
+        )
+    skipped = gate.get("skipped", 0)
+    encoded = gate.get("encoded", 0)
+    share = gate.get("skip_pct")
+    share_text = "n/a" if share is None else f"{share:.1f}%"
+    return (
+        f"gate: skipped {share_text} of the sentences at threshold {threshold:g} "
+        f"({skipped} of {encoded} left untouched)"
+    )
+
+
+def report(
+    reports: Sequence[ModelReport],
+    show_failures: int = 10,
+    out=None,
+    suites: Sequence[str] = (),
+) -> None:
     stream = sys.stdout if out is None else out
     print("", file=stream)
+    show_gate = any(entry.gate and entry.gate.get("present") for entry in reports)
+    headers = ["Model", "Caught %", "Exact %", "Clean FP %"]
+    if show_gate:
+        headers.append("Gate skip %")
+    headers.extend(["Avg ms", "P95 ms"])
     rows = []
     for report_entry in reports:
         summary = report_entry.summary
-        rows.append(
-            [
-                report_entry.name,
-                _number(summary["caught_pct"]),
-                _number(summary["exact_pct"]),
-                _number(summary["false_positive_pct"]),
-                _number(summary["avg_ms"]),
-                _number(summary["p95_ms"]),
-            ]
-        )
-    print(
-        format_table(
-            ["Model", "Caught %", "Exact %", "Clean FP %", "Avg ms", "P95 ms"], rows
-        ),
-        file=stream,
-    )
+        row = [
+            report_entry.name,
+            _number(summary["caught_pct"]),
+            _number(summary["exact_pct"]),
+            _number(summary["false_positive_pct"]),
+        ]
+        if show_gate:
+            gate = report_entry.gate or {}
+            row.append(_number(gate.get("skip_pct")))
+        row.extend([_number(summary["avg_ms"]), _number(summary["p95_ms"])])
+        rows.append(row)
+    print(format_table(headers, rows), file=stream)
     first = reports[0].summary if reports else {"cases": 0}
     print(
-        f"\n{first['cases']} cases from the corpus "
+        f"\n{first['cases']} cases scored "
         f"({first.get('error_cases', 0)} with errors, {first.get('clean_cases', 0)} clean).",
         file=stream,
     )
+    for report_entry in reports:
+        line = gate_line(report_entry.gate)
+        if line is not None:
+            print(f"{report_entry.name}: {line}", file=stream)
     if any(entry.backend == "cli" for entry in reports):
         print(
             "Timings include starting the mend binary once per case, "
             "so compare models within one build.",
+            file=stream,
+        )
+
+    if suites:
+        print("\nScores by suite", file=stream)
+        suite_rows = []
+        for report_entry in reports:
+            for suite in suites:
+                summary = report_entry.suite_summary(suite)
+                if summary is None:
+                    continue
+                suite_rows.append(
+                    [
+                        report_entry.name,
+                        suite,
+                        str(summary["cases"]),
+                        _number(summary["caught_pct"]),
+                        _number(summary["exact_pct"]),
+                        _number(summary["false_positive_pct"]),
+                        _number(summary["avg_ms"]),
+                    ]
+                )
+        print(
+            format_table(
+                ["Model", "Suite", "Cases", "Caught %", "Exact %", "Clean FP %", "Avg ms"],
+                suite_rows,
+            ),
             file=stream,
         )
 
@@ -1046,22 +1542,36 @@ def report(reports: Sequence[ModelReport], show_failures: int = 10, out=None) ->
 
 
 def build_payload(reports: Sequence[ModelReport], cases: Sequence[Case], args) -> dict:
+    suites = sorted({case.suite for case in cases if case.suite})
     return {
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "corpus": {
             "directory": str(args.corpus_dir),
             "extra": None if args.extra_cases is None else str(args.extra_cases),
-            "cases": len(cases),
-            "clean": sum(1 for case in cases if case.clean),
-            "errors": sum(1 for case in cases if not case.clean),
+            "cases": sum(1 for case in cases if not case.suite),
+            "clean": sum(1 for case in cases if not case.suite and case.clean),
+            "errors": sum(1 for case in cases if not case.suite and not case.clean),
         },
+        "suites": [
+            {
+                "name": suite,
+                "cases": sum(1 for case in cases if case.suite == suite),
+                "clean": sum(1 for case in cases if case.suite == suite and case.clean),
+                "errors": sum(
+                    1 for case in cases if case.suite == suite and not case.clean
+                ),
+            }
+            for suite in suites
+        ],
         "models": [
             {
                 "model": entry.name,
                 "backend": entry.backend,
                 "warning": entry.warning,
+                "gate": entry.gate,
                 "summary": entry.summary,
                 "categories": entry.categories,
+                "suites": entry.suite_rows(suites),
                 "failures": [
                     {
                         "category": outcome.category,
@@ -1129,8 +1639,35 @@ def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--prefix",
-        default=DEFAULT_PREFIX,
-        help=f"Prompt put in front of each input in ONNX mode (default: {DEFAULT_PREFIX!r})",
+        default=None,
+        help="Prompt put in front of each input in ONNX mode "
+        f"(default: mend_config.json, then {DEFAULT_PREFIX!r})",
+    )
+    parser.add_argument(
+        "--gate-threshold",
+        type=float,
+        default=None,
+        metavar="P",
+        help="Skip the decoder when the gate scores a sentence below P "
+        "(default: mend_config.json, then no skipping)",
+    )
+    parser.add_argument(
+        "--no-kv-cache",
+        action="store_true",
+        help="Ignore decoder_with_past_model.onnx and decode without a cache",
+    )
+    parser.add_argument(
+        "--jsonl-suite",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="Score a held out JSONL suite as well, repeatable "
+        "(for example --jsonl-suite jfleg=data/eval_jfleg.jsonl)",
+    )
+    parser.add_argument(
+        "--no-default-corpus",
+        action="store_true",
+        help="Skip the TOML corpus and score the --jsonl-suite files alone",
     )
     parser.add_argument(
         "--corpus-dir",
@@ -1193,9 +1730,18 @@ def model_keys(raw: str | None) -> list[str]:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_arguments(argv)
     extra = None if args.no_extra_cases else args.extra_cases
-    cases = load_cases(args.corpus_dir, extra)
+    corpus_cases = [] if args.no_default_corpus else load_cases(args.corpus_dir, extra)
+    try:
+        suite_cases, suite_names = load_suites(args.jsonl_suite)
+    except EvalError as error:
+        print(f"mend-eval: {error}", file=sys.stderr)
+        return 2
+    cases = corpus_cases + suite_cases
     if not cases:
-        print("no cases found; check --corpus-dir and --extra-cases", file=sys.stderr)
+        print(
+            "no cases found; check --corpus-dir, --extra-cases and --jsonl-suite",
+            file=sys.stderr,
+        )
         return 2
     if args.limit > 0:
         cases = cases[: args.limit]
@@ -1204,11 +1750,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         keys = model_keys(args.models)
         if args.onnx_dir:
+            gate_stats: dict = {}
             reports.append(
                 ModelReport(
                     name=f"onnx:{Path(args.onnx_dir).name}",
                     backend="onnx",
-                    outcomes=evaluate_onnx(cases, args.onnx_dir, prefix=args.prefix),
+                    outcomes=evaluate_onnx(
+                        cases,
+                        args.onnx_dir,
+                        prefix=args.prefix,
+                        gate_threshold=args.gate_threshold,
+                        use_kv_cache=False if args.no_kv_cache else None,
+                        stats=gate_stats,
+                    ),
+                    gate=gate_stats,
                 )
             )
         if keys or args.model_dir or not reports:
@@ -1234,7 +1789,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"mend-eval: {error}", file=sys.stderr)
         return 2
 
-    report(reports, show_failures=args.show_failures)
+    report(reports, show_failures=args.show_failures, suites=suite_names)
     if args.json_out:
         payload = build_payload(reports, cases, args)
         destination = Path(args.json_out).expanduser()

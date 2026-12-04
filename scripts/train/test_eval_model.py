@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import types
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -827,6 +828,750 @@ class EntryPointTests(unittest.TestCase):
                     ]
                 )
         self.assertEqual(code, 2)
+
+    def test_jsonl_suite_replaces_the_corpus(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            binary = self.fake_binary(
+                directory,
+                'cat > /dev/null\n'
+                'printf \'1:3 Spelling[SpellCheck] "recieve" -> receive  (Spelling.)\\n\'\n'
+                "exit 1\n",
+            )
+            suite = directory / "eval_jfleg.jsonl"
+            suite.write_text(
+                '{"input": "i recieve teh file", "target": "i receive the file"}\n',
+                encoding="utf-8",
+            )
+            target = directory / "suite.json"
+            stream = io.StringIO()
+            with redirect_stdout(stream):
+                code = ev.main(
+                    [
+                        "--no-default-corpus",
+                        "--jsonl-suite",
+                        f"jfleg={suite}",
+                        "--mend-bin",
+                        str(binary),
+                        "--models",
+                        "rules-only",
+                        "--json-out",
+                        str(target),
+                    ]
+                )
+            payload = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(code, 0)
+        self.assertIn("Scores by suite", stream.getvalue())
+        self.assertEqual(payload["corpus"]["cases"], 0)
+        self.assertEqual(payload["suites"][0]["name"], "jfleg")
+        self.assertEqual(payload["suites"][0]["cases"], 1)
+
+    def test_bad_suite_spec_exits_two(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            stream = io.StringIO()
+            with redirect_stderr(stream):
+                code = ev.main(
+                    ["--no-default-corpus", "--jsonl-suite", "not-a-spec"]
+                )
+        self.assertEqual(code, 2)
+        self.assertIn("NAME=PATH", stream.getvalue())
+
+    def test_no_cases_without_the_corpus_exits_two(self):
+        stream = io.StringIO()
+        with redirect_stderr(stream):
+            code = ev.main(["--no-default-corpus"])
+        self.assertEqual(code, 2)
+        self.assertIn("no cases", stream.getvalue())
+
+
+class MendConfigTests(unittest.TestCase):
+    def write_config(self, directory: Path, document) -> Path:
+        path = directory / ev.MEND_CONFIG
+        body = document if isinstance(document, str) else json.dumps(document)
+        path.write_text(body, encoding="utf-8")
+        return path
+
+    def test_missing_config_is_empty(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            self.assertEqual(ev.load_mend_config(Path(workspace)), {})
+
+    def test_config_is_read_and_applied(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            self.write_config(
+                directory,
+                {"prefix": "gec: ", "gate_threshold": 0.3, "use_kv_cache": False},
+            )
+            settings = ev.resolve_onnx_settings(directory)
+        self.assertEqual(settings.prefix, "gec: ")
+        self.assertAlmostEqual(settings.gate_threshold, 0.3)
+        self.assertFalse(settings.use_kv_cache)
+
+    def test_defaults_without_a_config(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            settings = ev.resolve_onnx_settings(Path(workspace))
+        self.assertEqual(settings.prefix, ev.DEFAULT_PREFIX)
+        self.assertIsNone(settings.gate_threshold)
+        self.assertTrue(settings.use_kv_cache)
+
+    def test_cli_overrides_the_config(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            self.write_config(
+                directory,
+                {"prefix": "gec: ", "gate_threshold": 0.3, "use_kv_cache": True},
+            )
+            settings = ev.resolve_onnx_settings(
+                directory, prefix="fix: ", gate_threshold=0.5, use_kv_cache=False
+            )
+        self.assertEqual(settings.prefix, "fix: ")
+        self.assertAlmostEqual(settings.gate_threshold, 0.5)
+        self.assertFalse(settings.use_kv_cache)
+
+    def test_broken_config_is_reported(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            self.write_config(directory, "{not json")
+            with self.assertRaises(ev.EvalError):
+                ev.load_mend_config(directory)
+
+    def test_config_must_be_an_object(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            self.write_config(directory, [1, 2])
+            with self.assertRaises(ev.EvalError):
+                ev.resolve_onnx_settings(directory)
+
+    def test_prefix_must_be_a_string(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            self.write_config(directory, {"prefix": 7})
+            with self.assertRaises(ev.EvalError):
+                ev.resolve_onnx_settings(directory)
+
+    def test_non_numeric_threshold_is_reported(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            self.write_config(directory, {"gate_threshold": "high"})
+            with self.assertRaises(ev.EvalError):
+                ev.resolve_onnx_settings(directory)
+
+    def test_threshold_outside_the_unit_range_is_rejected(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            for value in (-0.1, 1.5):
+                with self.assertRaises(ev.EvalError):
+                    ev.resolve_onnx_settings(directory, gate_threshold=value)
+
+
+class GateSkipTests(unittest.TestCase):
+    def test_probability_is_a_sigmoid(self):
+        self.assertAlmostEqual(ev.gate_probability(0.0), 0.5)
+        self.assertAlmostEqual(ev.gate_probability(2.0), 0.8807970779778823)
+        self.assertAlmostEqual(ev.gate_probability(-2.0), 0.11920292202211755)
+
+    def test_probability_does_not_overflow(self):
+        self.assertEqual(ev.gate_probability(-1000.0), 0.0)
+        self.assertAlmostEqual(ev.gate_probability(1000.0), 1.0)
+
+    def test_skip_decision(self):
+        self.assertTrue(ev.should_skip(0.2, 0.35))
+        self.assertFalse(ev.should_skip(0.35, 0.35))
+        self.assertFalse(ev.should_skip(0.6, 0.35))
+
+    def test_missing_threshold_never_skips(self):
+        self.assertFalse(ev.should_skip(0.01, None))
+        self.assertFalse(ev.should_skip(None, 0.35))
+
+    def test_gate_line_reports_the_share(self):
+        line = ev.gate_line(
+            {"present": True, "threshold": 0.35, "skipped": 3, "encoded": 10, "skip_pct": 30.0}
+        )
+        self.assertIn("30.0%", line)
+        self.assertIn("threshold 0.35", line)
+        self.assertIn("3 of 10", line)
+
+    def test_gate_line_without_a_threshold(self):
+        line = ev.gate_line({"present": True, "threshold": None, "encoded": 4})
+        self.assertIn("no threshold", line)
+
+    def test_no_gate_means_no_line(self):
+        self.assertIsNone(ev.gate_line(None))
+        self.assertIsNone(ev.gate_line({"present": False, "encoded": 3}))
+
+    def test_describe_gate_counts_the_skips(self):
+        model = types.SimpleNamespace(
+            has_gate=True,
+            gate_threshold=0.4,
+            cached_session=None,
+            stats={
+                "encodes": 4,
+                "gate_skips": 1,
+                "plain_steps": 8,
+                "cache_steps": 0,
+                "gate_probability": 2.0,
+            },
+        )
+        gate = ev.describe_gate(model)
+        self.assertTrue(gate["present"])
+        self.assertEqual(gate["skipped"], 1)
+        self.assertAlmostEqual(gate["skip_pct"], 25.0)
+        self.assertAlmostEqual(gate["mean_probability"], 0.5)
+        self.assertNotIn("cache_steps", gate)
+
+    def test_describe_gate_mentions_the_cache_when_used(self):
+        model = types.SimpleNamespace(
+            has_gate=False,
+            gate_threshold=None,
+            cached_session=object(),
+            stats={"encodes": 2, "gate_skips": 0, "plain_steps": 2, "cache_steps": 40},
+        )
+        gate = ev.describe_gate(model)
+        self.assertEqual(gate["cache_steps"], 40)
+        self.assertNotIn("mean_probability", gate)
+
+
+class KvCacheTests(unittest.TestCase):
+    def test_present_names_cover_four_entries_per_layer(self):
+        names = ev.decoder_present_names(2)
+        self.assertEqual(len(names), 8)
+        self.assertEqual(names[0], "present.0.decoder.key")
+        self.assertEqual(names[1], "present.0.decoder.value")
+        self.assertEqual(names[2], "present.0.encoder.key")
+        self.assertEqual(names[3], "present.0.encoder.value")
+        self.assertEqual(names[-1], "present.1.encoder.value")
+
+    def test_past_names_mirror_the_present_names(self):
+        self.assertEqual(
+            ev.decoder_past_names(3),
+            [name.replace(ev.PRESENT, ev.PAST) for name in ev.decoder_present_names(3)],
+        )
+        self.assertEqual(ev.decoder_past_names(1)[0], "past_key_values.0.decoder.key")
+
+    def test_layer_count_from_names(self):
+        self.assertEqual(ev.cached_layer_count(ev.decoder_present_names(6)), 6)
+        self.assertEqual(ev.cached_layer_count(["logits", "present.0.decoder.key"]), 1)
+        self.assertEqual(ev.cached_layer_count(["logits"]), 0)
+        self.assertEqual(ev.cached_layer_count([]), 0)
+
+    def test_past_from_present_renames_and_drops_logits(self):
+        present = {
+            "logits": "logits",
+            "present.0.decoder.key": "dk",
+            "present.0.encoder.value": "ev",
+        }
+        past = ev.past_from_present(present, 1)
+        self.assertEqual(past["past_key_values.0.decoder.key"], "dk")
+        self.assertEqual(past["past_key_values.0.encoder.value"], "ev")
+        self.assertNotIn("logits", past)
+
+    def test_merge_past_keeps_the_encoder_entries(self):
+        previous = {"past_key_values.0.encoder.key": "old encoder key"}
+        present = {
+            "logits": "logits",
+            "present.0.decoder.key": "new decoder key",
+        }
+        merged = ev.merge_past(previous, present, 1)
+        self.assertEqual(merged["past_key_values.0.decoder.key"], "new decoder key")
+        self.assertEqual(
+            merged["past_key_values.0.encoder.key"], "old encoder key"
+        )
+
+    def test_step_feeds_maps_the_three_step_zero_inputs(self):
+        feeds = ev.step_feeds(
+            ["encoder_attention_mask", "input_ids", "encoder_hidden_states"],
+            "steps",
+            "mask",
+            "hidden",
+        )
+        self.assertEqual(
+            feeds,
+            {
+                "encoder_attention_mask": "mask",
+                "input_ids": "steps",
+                "encoder_hidden_states": "hidden",
+            },
+        )
+
+    def test_step_feeds_requires_the_cache_it_is_asked_for(self):
+        with self.assertRaises(ev.EvalError):
+            ev.step_feeds(["input_ids", "past_key_values.0.decoder.key"], "s", "m", "h")
+        feeds = ev.step_feeds(
+            ["input_ids", "past_key_values.0.decoder.key"],
+            "steps",
+            "mask",
+            "hidden",
+            past={"past_key_values.0.decoder.key": "cached"},
+        )
+        self.assertEqual(feeds["past_key_values.0.decoder.key"], "cached")
+
+    def test_unknown_inputs_are_rejected(self):
+        with self.assertRaises(ev.EvalError):
+            ev.step_feeds(["mystery"], "s", "m", "h")
+        with self.assertRaises(ev.EvalError):
+            ev.encoder_feeds(["mystery"], "ids", "mask")
+
+    def test_encoder_feeds_ignores_the_order_of_the_graph(self):
+        feeds = ev.encoder_feeds(["attention_mask", "input_ids"], "ids", "mask")
+        self.assertEqual(feeds, {"attention_mask": "mask", "input_ids": "ids"})
+
+
+class JsonlSuiteTests(unittest.TestCase):
+    def write_suite(self, directory: Path, name: str, rows: list[dict]) -> Path:
+        path = directory / name
+        path.write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+        return path
+
+    def test_suite_spec_is_split(self):
+        self.assertEqual(
+            ev.parse_suite_spec("jfleg=/tmp/a.jsonl"), ("jfleg", Path("/tmp/a.jsonl"))
+        )
+
+    def test_suite_spec_needs_both_halves(self):
+        for raw in ("jfleg", "=/tmp/a.jsonl", "jfleg="):
+            with self.assertRaises(ev.EvalError):
+                ev.parse_suite_spec(raw)
+
+    def test_rows_become_cases(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            path = self.write_suite(
+                directory,
+                "eval_jfleg.jsonl",
+                [
+                    {"input": "i recieve teh file", "target": "i receive the file"},
+                    {"input": "he died yesterday", "target": "he died yesterday"},
+                    {"input": "only an input"},
+                ],
+            )
+            cases = ev.load_jsonl_suite("jfleg", path)
+        self.assertEqual([case.category for case in cases], ["jfleg"] * 3)
+        self.assertEqual([case.suite for case in cases], ["jfleg"] * 3)
+        self.assertFalse(cases[0].clean)
+        self.assertTrue(cases[1].clean)
+        self.assertTrue(cases[2].clean)
+        self.assertEqual(cases[0].source, str(path))
+
+    def test_missing_file_is_reported(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            with self.assertRaises(ev.EvalError):
+                ev.load_jsonl_suite("jfleg", Path(workspace) / "absent.jsonl")
+
+    def test_empty_suite_is_reported(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            path = directory / "empty.jsonl"
+            path.write_text("\n\n", encoding="utf-8")
+            with self.assertRaises(ev.EvalError) as raised:
+                ev.load_jsonl_suite("jfleg", path)
+        self.assertIn("no cases", str(raised.exception))
+
+    def test_broken_line_reports_its_number(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            path = directory / "broken.jsonl"
+            path.write_text('{"input": "fine"}\n{"input": \n', encoding="utf-8")
+            with self.assertRaises(ev.EvalError) as raised:
+                ev.load_jsonl_suite("jfleg", path)
+        self.assertIn(":2:", str(raised.exception))
+
+    def test_row_without_input_is_reported(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            path = directory / "bad.jsonl"
+            path.write_text('{"target": "x"}\n', encoding="utf-8")
+            with self.assertRaises(ev.EvalError):
+                ev.load_jsonl_suite("jfleg", path)
+
+    def test_target_must_be_a_string(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            path = directory / "bad.jsonl"
+            path.write_text('{"input": "x", "target": 3}\n', encoding="utf-8")
+            with self.assertRaises(ev.EvalError):
+                ev.load_jsonl_suite("jfleg", path)
+
+    def test_load_suites_keeps_the_names_in_order(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            first = self.write_suite(directory, "a.jsonl", [{"input": "a line"}])
+            second = self.write_suite(directory, "b.jsonl", [{"input": "b line"}])
+            cases, names = ev.load_suites(
+                [f"jfleg={first}", f"wi_locness={second}"]
+            )
+        self.assertEqual(names, ["jfleg", "wi_locness"])
+        self.assertEqual([case.suite for case in cases], ["jfleg", "wi_locness"])
+
+
+class SuiteReportingTests(unittest.TestCase):
+    def reports(self) -> list[ev.ModelReport]:
+        outcomes = []
+        for name, text, expected in [
+            ("jfleg", "the people is happy", "the people are happy"),
+            ("jfleg", "he died yesterday", "he died yesterday"),
+            ("wi_locness", "i recieve teh file", "i receive the file"),
+        ]:
+            case = ev.Case(category=name, input=text, expected=expected, suite=name)
+            issues = [] if case.clean else ev.issues_from_edit(text, expected)
+            outcomes.append(ev.score_case(case, issues, elapsed_ms=5.0))
+        return [
+            ev.ModelReport(
+                name="onnx:test",
+                backend="onnx",
+                outcomes=outcomes,
+                gate={"present": True, "threshold": 0.35, "skipped": 1, "encoded": 3, "skip_pct": 33.333},
+            )
+        ]
+
+    def test_gate_column_appears_when_a_gate_is_reported(self):
+        stream = io.StringIO()
+        ev.report(self.reports(), show_failures=0, out=stream)
+        self.assertIn("Gate skip %", stream.getvalue())
+        self.assertIn("33.3", stream.getvalue())
+        self.assertIn("gate: skipped 33.3%", stream.getvalue())
+
+    def test_gate_column_is_absent_without_a_gate(self):
+        reports = self.reports()
+        reports[0].gate = None
+        stream = io.StringIO()
+        ev.report(reports, show_failures=0, out=stream)
+        self.assertNotIn("Gate skip %", stream.getvalue())
+
+    def test_suite_table_lists_every_suite(self):
+        stream = io.StringIO()
+        ev.report(
+            self.reports(),
+            show_failures=0,
+            out=stream,
+            suites=["jfleg", "wi_locness"],
+        )
+        output = stream.getvalue()
+        self.assertIn("Scores by suite", output)
+        self.assertIn("jfleg", output)
+        self.assertIn("wi_locness", output)
+        self.assertIn("Suite", output)
+
+    def test_suite_summary_ignores_other_suites(self):
+        report = self.reports()[0]
+        summary = report.suite_summary("jfleg")
+        self.assertEqual(summary["cases"], 2)
+        self.assertIsNone(report.suite_summary("absent"))
+        self.assertEqual(list(report.suite_rows(["jfleg"])), ["jfleg"])
+
+    def test_payload_carries_suites_and_gate(self):
+        args = ev.parse_arguments(["--no-extra-cases"])
+        cases = [
+            ev.Case(category="jfleg", input="a line", expected="a line", suite="jfleg"),
+            ev.Case(category="brazilian", input="b line", expected="b line"),
+        ]
+        payload = ev.build_payload(self.reports(), cases, args)
+        self.assertEqual(payload["corpus"]["cases"], 1)
+        self.assertEqual(payload["suites"][0]["name"], "jfleg")
+        self.assertEqual(payload["models"][0]["gate"]["skipped"], 1)
+        self.assertEqual(payload["models"][0]["suites"]["jfleg"]["cases"], 2)
+        json.dumps(payload)
+
+
+class FakeVector(list):
+    def reshape(self, *shape):
+        return self
+
+
+class FakeLogits:
+    """Stands in for a logits tensor: `logits[0, -1, :]` and `argmax` only."""
+
+    def __init__(self, row: list[float]) -> None:
+        self.row = row
+
+    def __getitem__(self, key):
+        return self
+
+
+class FakeNumpy:
+    """The handful of numpy calls the ONNX decoder makes."""
+
+    int64 = "int64"
+
+    @staticmethod
+    def array(values, dtype=None):
+        return values
+
+    @staticmethod
+    def asarray(values):
+        return FakeVector(values)
+
+    @staticmethod
+    def argmax(logits):
+        row = logits.row if isinstance(logits, FakeLogits) else logits
+        return int(row.index(max(row)))
+
+
+class FakeTokenizer:
+    def __init__(self, path=None) -> None:
+        self.path = path
+
+    @classmethod
+    def from_file(cls, path):
+        return cls(path)
+
+    def no_padding(self) -> None:
+        return None
+
+    def no_truncation(self) -> None:
+        return None
+
+    def token_to_id(self, token):
+        return {"</s>": 1, "<pad>": 0}.get(token)
+
+    def encode(self, text):
+        return types.SimpleNamespace(ids=[5, 6, 7], attention_mask=[1, 1, 1])
+
+    def decode(self, ids, skip_special_tokens=True):
+        return " ".join(str(value) for value in ids)
+
+
+class FakeSession:
+    def __init__(self, inputs, outputs, runner) -> None:
+        self.inputs = inputs
+        self.outputs = outputs
+        self.runner = runner
+        self.feeds = None
+
+    def get_inputs(self):
+        return [types.SimpleNamespace(name=name) for name in self.inputs]
+
+    def get_outputs(self):
+        return [types.SimpleNamespace(name=name) for name in self.outputs]
+
+    def run(self, output_names, feeds):
+        self.feeds = dict(feeds)
+        return self.runner(self.feeds)
+
+
+class FakeRuntime:
+    """Scripted stand in for onnxruntime, good enough to drive the decoder."""
+
+    def __init__(
+        self,
+        plan=(11, 12, 1),
+        gate_logit=-3.0,
+        layers=2,
+        with_gate=True,
+        cached=True,
+        cached_layers=None,
+    ) -> None:
+        self.plan = list(plan)
+        self.gate_logit = gate_logit
+        self.layers = layers
+        self.with_gate = with_gate
+        self.cached = cached
+        self.cached_layers = layers if cached_layers is None else cached_layers
+        self.step = 0
+        self.encoder_runs = 0
+        self.decoder_runs = 0
+        self.cached_runs = 0
+        self.sessions: dict[str, FakeSession] = {}
+
+    def self_present_names(self) -> list[str]:
+        names = []
+        for index in range(self.cached_layers):
+            names.extend(
+                [
+                    f"present.{index}.decoder.key",
+                    f"present.{index}.decoder.value",
+                ]
+            )
+        return names
+
+    def next_row(self) -> FakeLogits:
+        token = self.plan[min(self.step, len(self.plan) - 1)]
+        self.step += 1
+        row = [0.0] * 16
+        row[token] = 1.0
+        return FakeLogits(row)
+
+    def encoder_run(self, feeds):
+        self.encoder_runs += 1
+        outputs = ["hidden state"]
+        if self.with_gate:
+            outputs.append([self.gate_logit])
+        return outputs
+
+    def decoder_run(self, feeds):
+        self.decoder_runs += 1
+        present = [f"cache {name}" for name in ev.decoder_present_names(self.layers)]
+        return [self.next_row(), *present]
+
+    def cached_run(self, feeds):
+        self.cached_runs += 1
+        present = [f"cache {name}" for name in self.self_present_names()]
+        return [self.next_row(), *present]
+
+    def session(self, name: str) -> FakeSession:
+        if name not in self.sessions:
+            if name == ev.ENCODER_FILE:
+                outputs = ["last_hidden_state"]
+                if self.with_gate:
+                    outputs.append("needs_edit_logit")
+                session = FakeSession(
+                    ["input_ids", "attention_mask"], outputs, self.encoder_run
+                )
+            elif name == ev.DECODER_FILE:
+                session = FakeSession(
+                    ["encoder_attention_mask", "input_ids", "encoder_hidden_states"],
+                    ["logits", *ev.decoder_present_names(self.layers)],
+                    self.decoder_run,
+                )
+            elif name == ev.DECODER_PAST_FILE:
+                session = FakeSession(
+                    [
+                        "encoder_attention_mask",
+                        "input_ids",
+                        *ev.decoder_past_names(self.cached_layers),
+                    ],
+                    ["logits", *self.self_present_names()],
+                    self.cached_run,
+                )
+            else:
+                session = FakeSession(
+                    ["input_ids"], ["logits"], self.decoder_run
+                )
+            self.sessions[name] = session
+        return self.sessions[name]
+
+    def ort(self):
+        runtime = self
+
+        class FakeOrt:
+            @staticmethod
+            def SessionOptions():
+                return object()
+
+            @staticmethod
+            def InferenceSession(path, sess_options=None, providers=None):
+                return runtime.session(Path(path).name)
+
+        return FakeOrt
+
+
+class OnnxBackendTests(unittest.TestCase):
+    """Drive `OnnxSeq2Seq` with a scripted runtime: no onnxruntime needed."""
+
+    def model(
+        self,
+        runtime: FakeRuntime,
+        threshold=None,
+        use_kv_cache=True,
+        directory: Path | None = None,
+    ) -> ev.OnnxSeq2Seq:
+        workspace = directory or Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in (ev.ENCODER_FILE, ev.DECODER_FILE, ev.TOKENIZER_FILE):
+            (workspace / name).write_bytes(b"stub")
+        if runtime.cached:
+            (workspace / ev.DECODER_PAST_FILE).write_bytes(b"stub")
+        self.addCleanup(setattr, ev, "onnx_runtime_modules", ev.onnx_runtime_modules)
+        ev.onnx_runtime_modules = lambda: (FakeNumpy, runtime.ort(), FakeTokenizer)
+        return ev.OnnxSeq2Seq(
+            workspace, gate_threshold=threshold, use_kv_cache=use_kv_cache
+        )
+
+    def test_cached_decode_uses_step_zero_then_the_cache(self):
+        runtime = FakeRuntime(plan=(11, 12, 1))
+        model = self.model(runtime)
+        self.assertIsNotNone(model.cached_session)
+        self.assertEqual(model.num_layers, 2)
+        self.assertEqual(model.fix("any sentence"), "11 12")
+        self.assertEqual(runtime.decoder_runs, 1)
+        self.assertEqual(runtime.cached_runs, 2)
+        self.assertEqual(model.stats["plain_steps"], 1)
+        self.assertEqual(model.stats["cache_steps"], 2)
+
+    def test_decode_without_a_cache_file(self):
+        runtime = FakeRuntime(plan=(11, 12, 1), cached=False)
+        model = self.model(runtime)
+        self.assertIsNone(model.cached_session)
+        self.assertEqual(model.fix("any sentence"), "11 12")
+        self.assertEqual(runtime.cached_runs, 0)
+        self.assertEqual(model.stats["plain_steps"], 3)
+
+    def test_cache_can_be_switched_off(self):
+        runtime = FakeRuntime(plan=(11, 12, 1))
+        model = self.model(runtime, use_kv_cache=False)
+        self.assertIsNone(model.cached_session)
+        self.assertEqual(model.fix("any sentence"), "11 12")
+        self.assertEqual(runtime.cached_runs, 0)
+
+    def test_gate_skips_the_decoder_entirely(self):
+        runtime = FakeRuntime(plan=(11, 12, 1), gate_logit=-4.0)
+        model = self.model(runtime, threshold=0.35)
+        self.assertEqual(model.fix("already fine"), "already fine")
+        self.assertEqual(runtime.decoder_runs, 0)
+        self.assertEqual(runtime.cached_runs, 0)
+        gate = ev.describe_gate(model)
+        self.assertTrue(gate["present"])
+        self.assertEqual(gate["skipped"], 1)
+        self.assertAlmostEqual(gate["skip_pct"], 100.0)
+
+    def test_gate_lets_errors_through(self):
+        runtime = FakeRuntime(plan=(11, 12, 1), gate_logit=4.0)
+        model = self.model(runtime, threshold=0.35)
+        self.assertEqual(model.fix("needs work"), "11 12")
+        gate = ev.describe_gate(model)
+        self.assertEqual(gate["skipped"], 0)
+
+    def test_no_threshold_means_no_skipping(self):
+        runtime = FakeRuntime(plan=(11, 12, 1), gate_logit=-4.0)
+        model = self.model(runtime, threshold=None)
+        self.assertEqual(model.fix("already fine"), "11 12")
+        self.assertEqual(model.stats["gate_skips"], 0)
+        self.assertTrue(ev.describe_gate(model)["present"])
+
+    def test_encoder_without_a_gate_output(self):
+        runtime = FakeRuntime(plan=(11, 12, 1), with_gate=False)
+        model = self.model(runtime, threshold=0.35)
+        self.assertFalse(model.has_gate)
+        self.assertEqual(model.fix("any sentence"), "11 12")
+        self.assertEqual(model.stats["gate_skips"], 0)
+
+    def test_inconsistent_layer_counts_are_rejected(self):
+        runtime = FakeRuntime(layers=2, cached_layers=4)
+        with self.assertRaises(ev.EvalError) as raised:
+            self.model(runtime)
+        self.assertIn("inconsistent", str(raised.exception))
+
+    def test_missing_files_are_reported(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            runtime = FakeRuntime()
+            self.addCleanup(
+                setattr, ev, "onnx_runtime_modules", ev.onnx_runtime_modules
+            )
+            ev.onnx_runtime_modules = lambda: (FakeNumpy, runtime.ort(), FakeTokenizer)
+            with self.assertRaises(ev.EvalError) as raised:
+                ev.OnnxSeq2Seq(Path(workspace))
+        self.assertIn("missing", str(raised.exception))
+
+    def test_evaluate_onnx_reads_the_config_and_reports_the_gate(self):
+        runtime = FakeRuntime(plan=(11, 12, 1), gate_logit=-4.0)
+        with tempfile.TemporaryDirectory() as workspace:
+            directory = Path(workspace)
+            model = self.model(runtime, directory=directory)
+            self.assertIsNotNone(model)
+            (directory / ev.MEND_CONFIG).write_text(
+                json.dumps({"prefix": "gec: ", "gate_threshold": 0.35}),
+                encoding="utf-8",
+            )
+            cases = [
+                ev.Case(category="jfleg", input="a b c", expected="a b d", suite="jfleg")
+            ]
+            stats: dict = {}
+            outcomes = ev.evaluate_onnx(cases, directory, stats=stats)
+        self.assertEqual(len(outcomes), 1)
+        self.assertEqual(stats["skipped"], 1)
+        self.assertEqual(outcomes[0].reconstructed, "a b c")
+        self.assertEqual(outcomes[0].suite, "jfleg")
 
 
 class LazyImportTests(unittest.TestCase):
