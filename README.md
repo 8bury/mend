@@ -23,7 +23,11 @@ the text **never** leaves your machine.
 
 this project is possible because of:
 
-- [Harper](https://github.com/Automattic/harper) (amazing project, go check it out!)
 - [Hex](https://github.com/anomalyco/hex) (the biggest inspiration for this project)
+- [Harper](https://github.com/Automattic/harper) (amazing project, go check it out!)
 
-also, you can choose to use an optional grammar model, which can be quite useful as the harper rules don't catch every mistake. the models are downloaded from huggingface and are completely optional.
+also, you can choose to use an optional grammar model, which can be quite useful as the harper rules don't catch every mistake. 
+
+the models are downloaded from huggingface and are completely optional.
+
+currently, only tested on arch linux.
