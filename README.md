@@ -5,6 +5,12 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://github.com/8bury/mend/releases/latest"><img src="https://img.shields.io/github/v/release/8bury/mend?label=release&color=blue" alt="release"></a>
+  <a href="https://github.com/8bury/mend/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/8bury/mend/ci.yml?branch=main&label=CI&logo=github" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/8bury/mend?label=license&color=blue" alt="license"></a>
+</p>
+
 mend is a local-only english spelling and grammar checker for all platforms.
 
 this project was born of my own needs:
