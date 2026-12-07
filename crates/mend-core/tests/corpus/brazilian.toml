@@ -123,3 +123,23 @@ note = "since takes an article with few or couple"
 input = "She works in the internet of things team."
 expected = "She works in the internet of things team."
 note = "the internet of things is a compound, not a place"
+
+[[case]]
+input = "also remove this eyebrow, it doesnt help in nothing"
+expected = "also remove this eyebrow, it doesnt help at all"
+note = "nao ajuda em nada, from the history log"
+
+[[case]]
+input = "nah i won't spend any money with signing now"
+expected = "nah i won't spend any money on signing now"
+note = "gastar dinheiro com, from the history log"
+
+[[case]]
+input = "okay, i'm preparing the app to the public launch"
+expected = "okay, i'm preparing the app for the public launch"
+note = "preparar para o lancamento, from the history log"
+
+[[case]]
+input = "address the issue 100, lets use posthog free which you have connected"
+expected = "address the issue 100, let's use posthog free which you have connected"
+note = "a suggestion takes let's, from the history log"

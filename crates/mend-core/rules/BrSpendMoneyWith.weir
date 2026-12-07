@@ -1,0 +1,28 @@
+expr verbs [spend, spends, spent, spending]
+expr amounts [any, no, much, more, less, some, all, the, my, our, your, his, her, their, this, that, extra, real, too]
+expr money [money, cash, dollars, reais, bucks, euros, budget, savings]
+expr people [me, us, you, him, her, them, my, our, your, his, their, a, an, the, this, that, care, caution, friends, family, people, PROPN]
+
+expr main [<(@verbs @money with !@people), with>, <(@verbs @amounts @money with !@people), with>, <(@verbs @amounts much @money with !@people), with>, <(@verbs @amounts @amounts @money with !@people), with>]
+
+let message "You spend money `on` something: `spend money on ads`."
+let description "Changes `spend money with` to `spend money on` when a thing or an activity follows, a calque of `gastar dinheiro com`."
+let kind "Usage"
+let becomes "on"
+
+test "nah i won't spend any money with signing now" "nah i won't spend any money on signing now"
+test "We spent money with ads last month." "We spent money on ads last month."
+test "I don't want to spend more money with servers." "I don't want to spend more money on servers."
+test "She spends all her savings with clothes." "She spends all her savings on clothes."
+test "Stop spending money with useless tools." "Stop spending money on useless tools."
+test "We spent money with Stripe last year." "We spent money on Stripe last year."
+test "They spent too much money with hosting." "They spent too much money on hosting."
+
+allows "I spent time with my family."
+allows "We spend money on ads."
+allows "Spend your money with care."
+allows "I spent money with friends at the bar."
+allows "She spent the money with her sister."
+allows "They spend their weekends with us."
+allows "I spent the whole budget on hosting."
+allows "We spent money with the agency."

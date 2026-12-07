@@ -1,0 +1,22 @@
+expr leads [ok, okay, so, then, and, but, yeah, yes, yep, now, alright, cool, great, nice, guys, please]
+expr verbs [go, use, do, see, try, make, talk, get, start, ship, build, add, keep, move, check, fix, wait, just, not, be, focus, think, open, push, merge, test, deploy, create, remove, write, put, take, call, meet, finish, discuss, review, plan, change]
+
+expr main [<(@leads lets @verbs), lets>, <(, lets @verbs), lets>]
+
+let message "When you suggest doing something, write `let's` (let us); `lets` means `allows`."
+let description "Changes `lets` to `let's` when it opens a suggestion like `lets use` or `lets go`."
+let kind "Punctuation"
+let becomes "let's"
+let scope "Sentence"
+
+test "address the issue 100, lets use posthog free which you have connected" "address the issue 100, let's use posthog free which you have connected"
+test "ok lets go" "ok let's go"
+test "Cool, lets ship it." "Cool, let's ship it."
+test "so lets just wait" "so let's just wait"
+
+allows "This lets us use the cache."
+allows "The app lets users sign up."
+allows "She lets go of the rope."
+allows "and it lets you try it for free"
+allows "Let's go."
+allows "so it lets me deploy"

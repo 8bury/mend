@@ -1,0 +1,23 @@
+expr negs [doesn't, don't, didn't, won't, wouldn't, can't, couldn't, isn't, wasn't, doesnt, dont, didnt, wont, wouldnt, cant, couldnt, not, never]
+expr verbs [help, helps, helped, helping]
+
+expr main [<(@negs @verbs in nothing), (in nothing)>, <(@negs @verbs * in nothing), (in nothing)>]
+
+let message "English closes a negative with `at all`: `it doesn't help at all`."
+let description "Changes `doesn't help in nothing` to `doesn't help at all`, a calque of `não ajuda em nada`."
+let kind "Grammar"
+let becomes "at all"
+
+test "also remove this eyebrow, it doesnt help in nothing" "also remove this eyebrow, it doesnt help at all"
+test "It doesn't help in nothing." "It doesn't help at all."
+test "This change didn't help in nothing." "This change didn't help at all."
+test "That won't help us in nothing." "That won't help us at all."
+test "Restarting is not helping in nothing." "Restarting is not helping at all."
+
+allows "It doesn't help at all."
+allows "It helps in many ways."
+allows "We didn't help in the end."
+allows "He found joy in nothing."
+allows "It doesn't help in any way."
+allows "Nothing helps in this case."
+allows "She believes in nothing."

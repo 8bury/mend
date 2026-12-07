@@ -87,3 +87,43 @@ note = "an internet cafe is a place you sit inside"
 input = "It happened at the first day of the trial."
 expected = "It happened at the first day of the trial."
 note = "a day takes on, so in the first day would be a new mistake"
+
+[[case]]
+input = "I spent time with my family."
+expected = "I spent time with my family."
+note = "time spent with people keeps with"
+
+[[case]]
+input = "Spend your money with care."
+expected = "Spend your money with care."
+note = "with care is how, not what the money buys"
+
+[[case]]
+input = "We are preparing to launch next week."
+expected = "We are preparing to launch next week."
+note = "prepare to plus a verb is correct"
+
+[[case]]
+input = "We are preparing a response to the release."
+expected = "We are preparing a response to the release."
+note = "a response is addressed to something"
+
+[[case]]
+input = "The app lets users sign up."
+expected = "The app lets users sign up."
+note = "lets means allows after a subject"
+
+[[case]]
+input = "She lets go of the rope."
+expected = "She lets go of the rope."
+note = "lets go after a subject is the verb, not let's"
+
+[[case]]
+input = "It helps in many ways."
+expected = "It helps in many ways."
+note = "help in is fine without a closing nothing"
+
+[[case]]
+input = "i'm thinking of recommending these packs to people in r/drums"
+expected = "i'm thinking of recommending these packs to people in r/drums"
+note = "a subreddit name is not a misspelling, from the history log"

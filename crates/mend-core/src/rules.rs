@@ -34,6 +34,10 @@ const WEIR_RULES: &[(&str, &str)] = &[
     ("BrGoInEvent", include_str!("../rules/BrGoInEvent.weir")),
     ("BrHaveADoubt", include_str!("../rules/BrHaveADoubt.weir")),
     (
+        "BrHelpInNothing",
+        include_str!("../rules/BrHelpInNothing.weir"),
+    ),
+    (
         "BrInTheInternet",
         include_str!("../rules/BrInTheInternet.weir"),
     ),
@@ -41,8 +45,17 @@ const WEIR_RULES: &[(&str, &str)] = &[
         "BrInTheWeekend",
         include_str!("../rules/BrInTheWeekend.weir"),
     ),
+    ("BrLetsUse", include_str!("../rules/BrLetsUse.weir")),
     ("BrMarriedWith", include_str!("../rules/BrMarriedWith.weir")),
+    (
+        "BrPrepareToTheLaunch",
+        include_str!("../rules/BrPrepareToTheLaunch.weir"),
+    ),
     ("BrSearchAJob", include_str!("../rules/BrSearchAJob.weir")),
+    (
+        "BrSpendMoneyWith",
+        include_str!("../rules/BrSpendMoneyWith.weir"),
+    ),
     ("BrUtil", include_str!("../rules/BrUtil.weir")),
 ];
 
