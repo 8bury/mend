@@ -1,0 +1,29 @@
+expr verbs [prepare, prepares, preparing]
+expr dets [the, a, an, our, my, your, their, this, that]
+expr events [launch, release, interview, interviews, exam, exams, trip, deploy, demo, presentation, competition, season, future, worst, winter, storm, migration, audit, rush, debut, premiere, holidays]
+expr replies [response, responses, reply, replies, answer, answers, letter, letters, comment, comments, feedback, note, notes, message, messages, email, emails, statement, introduction, patch, patches, speech, toast, gift, gifts, report, reports, slides, apology, a, an, the]
+
+expr main [<(@verbs !@replies to @dets @events), to>, <(@verbs !@replies to @dets ADJ @events), to>, <(@verbs @dets !@replies to @dets @events), to>, <(@verbs @dets !@replies to @dets ADJ @events), to>]
+
+let message "You get ready `for` an event: `prepare the app for the launch`."
+let description "Changes `prepare X to the launch` to `prepare X for the launch`, a calque of `preparar X para o lançamento`."
+let kind "Usage"
+let becomes "for"
+
+test "okay, i'm preparing loopea to the public launch" "okay, i'm preparing loopea for the public launch"
+test "i'm preparing it to the launch" "i'm preparing it for the launch"
+test "We are preparing everything to the release." "We are preparing everything for the release."
+test "She is preparing herself to the interview." "She is preparing herself for the interview."
+test "Prepare yourself to the worst." "Prepare yourself for the worst."
+test "I need to prepare the team to the migration, then ship." "I need to prepare the team for the migration, then ship."
+
+allows "I'm preparing loopea for the public launch."
+allows "We are preparing to launch next week."
+allows "She is preparing to leave."
+allows "I prepared the slides yesterday to the meeting."
+allows "He sent the prepared report to the review board."
+allows "I'm preparing letters to the conference organizers."
+allows "We are preparing a response to the release."
+allows "I'm preparing my reply to the launch post."
+allows "We prepare to go to the game."
+allows "I'm preparing the slides to the launch team."

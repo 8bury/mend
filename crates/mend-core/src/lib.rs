@@ -1267,7 +1267,16 @@ fn prefer_near_spelling(lints: &mut Vec<Ruled>, source: &[char]) {
 
 fn is_handle_or_version(lint: &Lint, source: &[char], flagged: &str) -> bool {
     let lead = lint.span.start.checked_sub(1).and_then(|i| source.get(i));
-    matches!(lead, Some('#') | Some('@')) || is_version_token(flagged)
+    matches!(lead, Some('#') | Some('@'))
+        || is_version_token(flagged)
+        || is_community_prefix(lint, source, flagged)
+}
+
+fn is_community_prefix(lint: &Lint, source: &[char], flagged: &str) -> bool {
+    let lead = lint.span.start.checked_sub(1).and_then(|i| source.get(i));
+    matches!(flagged, "r" | "u")
+        && source.get(lint.span.end) == Some(&'/')
+        && lead.is_none_or(|c| !c.is_alphanumeric())
 }
 
 fn is_version_token(word: &str) -> bool {
@@ -1437,6 +1446,25 @@ mod tests {
                 .all(|i| i.message.contains("offensive language")),
             "{strict:#?}"
         );
+    }
+
+    #[test]
+    fn community_prefixes_are_not_misspellings() {
+        for text in [
+            "people in r/drumkits love it",
+            "ask u/someone about it",
+            "R/rust is a good place",
+        ] {
+            let issues = Checker::new().check(text, Format::Plain);
+            assert!(
+                issues
+                    .iter()
+                    .all(|i| !matches!(i.original.as_str(), "r" | "u" | "R")),
+                "{text:?}: {issues:#?}"
+            );
+        }
+        let issues = Checker::new().check("the bar/r value", Format::Plain);
+        assert!(issues.iter().all(|i| i.original != "bar"), "{issues:#?}");
     }
 
     #[test]
