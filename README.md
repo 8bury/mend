@@ -37,3 +37,5 @@ also, you can choose to use an optional grammar model, which can be quite useful
 the models are downloaded from huggingface and are completely optional.
 
 currently, only tested on arch linux.
+
+contributions are welcome :)
