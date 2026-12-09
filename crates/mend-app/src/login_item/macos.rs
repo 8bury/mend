@@ -3,9 +3,10 @@ use std::path::Path;
 use objc2::rc::autoreleasepool;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
-const APPROVAL: &str = "Approve Mend in System Settings > General > Login Items";
-const NEWER: &str = "launch at login needs macOS 13 or later";
-const BUNDLE: &str = "launch at login works only from Mend's app bundle";
+use super::Login;
+
+const NEWER: &str = "Launch at login needs macOS 13 or later.";
+const BUNDLE: &str = "Launch at login works only from Mend's app bundle";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoginStatus {
@@ -29,22 +30,38 @@ fn change(on: bool, status: LoginStatus) -> Change {
     }
 }
 
+fn report(status: LoginStatus) -> Login {
+    match status {
+        LoginStatus::Enabled => Login {
+            on: true,
+            note: None,
+        },
+        LoginStatus::NeedsApproval => super::pending_login(),
+        LoginStatus::Off => Login {
+            on: false,
+            note: None,
+        },
+    }
+}
+
 pub fn supported() -> bool {
     std::env::current_exe().is_ok_and(|executable| in_app_bundle(&executable))
 }
 
-pub fn enabled() -> Result<bool, String> {
-    if !supported() {
-        return Ok(false);
-    }
+pub fn login() -> Result<Login, String> {
     if !objc2::available!(macos = 13.0) {
-        return Ok(false);
+        return Ok(Login {
+            on: false,
+            note: Some(NEWER.to_string()),
+        });
     }
-    autoreleasepool(|_| match approval()? {
-        LoginStatus::Enabled => Ok(true),
-        LoginStatus::NeedsApproval => Err(APPROVAL.into()),
-        LoginStatus::Off => Ok(false),
-    })
+    if !supported() {
+        return Ok(Login {
+            on: false,
+            note: Some(BUNDLE.to_string()),
+        });
+    }
+    autoreleasepool(|_| Ok(report(approval()?)))
 }
 
 pub fn set(on: bool) -> Result<(), String> {
@@ -68,9 +85,6 @@ pub fn set(on: bool) -> Result<(), String> {
                 })?;
             }
             Change::Nothing => {}
-        }
-        if on && approval()? == LoginStatus::NeedsApproval {
-            return Err(APPROVAL.into());
         }
         Ok(())
     })
@@ -108,12 +122,13 @@ mod tests {
     }
 
     #[test]
-    fn waiting_for_approval_is_not_reported_as_ready() {
-        assert_ne!(LoginStatus::NeedsApproval, LoginStatus::Enabled);
-        assert!(
-            APPROVAL.contains("Login Items"),
-            "the hint names the pane to open"
-        );
+    fn waiting_for_approval_keeps_the_switch_on() {
+        let waiting = report(LoginStatus::NeedsApproval);
+        assert!(waiting.on);
+        assert!(waiting.note.is_some(), "the row says what to approve");
+        assert!(!report(LoginStatus::Off).on);
+        assert!(report(LoginStatus::Off).note.is_none());
+        assert!(report(LoginStatus::Enabled).on);
     }
 
     #[test]

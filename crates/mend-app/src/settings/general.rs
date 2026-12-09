@@ -149,6 +149,8 @@ fn startup_section(ui: &Ui, p: Paint) -> El {
     let control = if ui.login_supported {
         if let Some(message) = &ui.login_error {
             lines.push(layout::error_text(p.danger(), message.clone()));
+        } else if let Some(note) = &ui.login_note {
+            lines.push(layout::description(p, note.clone()));
         } else {
             lines.push(layout::description(p, "Opens Mend when you log in."));
         }
@@ -161,7 +163,9 @@ fn startup_section(ui: &Ui, p: Paint) -> El {
     } else {
         lines.push(layout::description(
             p,
-            "This desktop does not let Mend start with your session.",
+            ui.login_note.clone().unwrap_or_else(|| {
+                "This desktop does not let Mend start with your session.".to_string()
+            }),
         ));
         rune::el().key("login-none")
     };

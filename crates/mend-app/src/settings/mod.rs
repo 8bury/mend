@@ -139,6 +139,7 @@ pub struct Ui {
     pub shortcut_error: Option<String>,
     pub login_supported: bool,
     pub login_on: bool,
+    pub login_note: Option<String>,
     pub login_error: Option<String>,
     pub note: Option<String>,
     pub word_error: Option<String>,
@@ -176,14 +177,6 @@ impl Ui {
         let words = store.words();
         let persisted = saved.clone();
         let login_supported = store.login_supported();
-        let (login_on, login_error) = if login_supported {
-            match store.login_enabled() {
-                Ok(on) => (on, None),
-                Err(message) => (false, Some(message)),
-            }
-        } else {
-            (false, None)
-        };
         let mut llm_url_edit = TextEdit::default();
         if let Some(url) = &saved.llm_url {
             llm_url_edit.replace_text(url.clone());
@@ -192,7 +185,7 @@ impl Ui {
         if let Some(name) = &saved.llm_model {
             llm_model_edit.replace_text(name.clone());
         }
-        Ui {
+        let mut ui = Ui {
             pane: Pane::General,
             owner,
             dark: None,
@@ -205,8 +198,9 @@ impl Ui {
             recorder: ShortcutRecorderState::new(Some(keys.shortcut())),
             shortcut_error: None,
             login_supported,
-            login_on,
-            login_error,
+            login_on: false,
+            login_note: None,
+            login_error: None,
             note: None,
             word_error: None,
             word_edit: TextEdit::default(),
@@ -225,6 +219,23 @@ impl Ui {
             keys,
             link,
             quit: None,
+        };
+        ui.refresh_login();
+        ui
+    }
+
+    fn refresh_login(&mut self) {
+        match self.store.login() {
+            Ok(login) => {
+                self.login_on = login.on;
+                self.login_note = login.note;
+                self.login_error = None;
+            }
+            Err(message) => {
+                self.login_on = false;
+                self.login_note = None;
+                self.login_error = Some(message);
+            }
         }
     }
 
@@ -339,10 +350,7 @@ impl Ui {
 
     pub fn toggle_login(&mut self, on: bool) {
         match self.store.set_login(on) {
-            Ok(()) => {
-                self.login_on = on;
-                self.login_error = None;
-            }
+            Ok(()) => self.refresh_login(),
             Err(message) => self.login_error = Some(message),
         }
     }
@@ -2257,6 +2265,55 @@ mod tests {
         );
         let note = rt.state.note.clone().expect("the row says the save failed");
         assert!(note.contains("Could not save"), "{note}");
+    }
+
+    fn login_ui(store: Memory) -> Ui {
+        Ui::new(
+            Box::new(store),
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::detached(),
+            Vec::new(),
+            Owner::App,
+        )
+    }
+
+    fn approval() -> crate::login_item::Login {
+        crate::login_item::Login {
+            on: true,
+            note: Some("Approve Mend in System Settings > General > Login Items.".to_string()),
+        }
+    }
+
+    #[test]
+    fn a_login_item_waiting_for_approval_shows_on_with_a_note() {
+        let store = Memory::default();
+        store.login_switch().set(Some(approval()));
+        let state = login_ui(store);
+        assert!(state.login_on, "macOS kept the registration");
+        assert!(state.login_error.is_none(), "waiting is not an error");
+        assert!(state.login_note.is_some(), "the row says what to approve");
+        let rt = frame(state);
+        assert!(rt.find("login-switch").is_some());
+        assert!(alert(&rt, "login").is_none(), "the row shows no error");
+    }
+
+    #[test]
+    fn turning_off_an_item_waiting_for_approval_unregisters_it() {
+        let store = Memory::default();
+        let switch = store.login_switch();
+        switch.set(Some(approval()));
+        let mut state = login_ui(store);
+        assert!(state.login_on);
+        state.toggle_login(false);
+        assert!(!state.login_on, "the switch follows macOS");
+        assert!(state.login_note.is_none());
+        assert_eq!(
+            switch.get(),
+            Some(crate::login_item::Login {
+                on: false,
+                note: None
+            })
+        );
     }
 
     #[test]
