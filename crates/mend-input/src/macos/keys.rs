@@ -139,6 +139,10 @@ pub(crate) fn trusted() -> bool {
     AXIsProcessTrusted()
 }
 
+fn claim(prompted: &AtomicBool) -> bool {
+    !prompted.swap(true, Ordering::Relaxed)
+}
+
 pub(crate) fn prompt_for_trust() {
     if trusted() || !claim(&PROMPTED) {
         return;
@@ -171,10 +175,6 @@ pub(crate) fn prompt_for_post_event(split: bool) {
         return;
     }
     CGRequestPostEventAccess();
-}
-
-fn claim(prompted: &AtomicBool) -> bool {
-    !prompted.swap(true, Ordering::Relaxed)
 }
 
 pub(crate) fn secure_input() -> bool {
