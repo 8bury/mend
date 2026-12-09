@@ -543,8 +543,6 @@ impl Ui {
     }
 }
 
-/// Points the macOS traffic lights take at the top of the sidebar. The settings window draws
-/// under a transparent titlebar there, and AppKit puts the buttons in its top 20 points.
 const TRAFFIC_LIGHTS_BAND: f32 = 24.0;
 
 fn sidebar(ui: &Ui, p: Paint, traffic_lights: bool) -> El {
