@@ -5,6 +5,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use objc2::rc::autoreleasepool;
+use objc2_foundation::NSProcessInfo;
+
 use crate::Error;
 use crate::job::{MODIFIER_WAIT_LIMIT, wait_for_modifiers};
 
@@ -62,6 +65,7 @@ const REMOTE_CONTROL_FAMILIES: &[&str] = &[
 ];
 
 static PROMPTED: AtomicBool = AtomicBool::new(false);
+static POST_EVENT_PROMPTED: AtomicBool = AtomicBool::new(false);
 
 type EventRef = *mut c_void;
 
@@ -75,6 +79,12 @@ unsafe extern "C" {
     safe fn AXIsProcessTrusted() -> bool;
     static kAXTrustedCheckOptionPrompt: *const c_void;
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    safe fn CGPreflightPostEventAccess() -> bool;
+    safe fn CGRequestPostEventAccess() -> bool;
 }
 
 #[link(name = "Carbon", kind = "framework")]
@@ -149,6 +159,25 @@ pub(crate) fn prompt_for_trust() {
         AXIsProcessTrustedWithOptions(options);
         CFRelease(options.cast_const());
     }
+}
+
+pub(crate) fn posts_events() -> bool {
+    CGPreflightPostEventAccess()
+}
+
+pub(crate) fn prompt_for_post_event(split: bool) {
+    if !split || posts_events() || POST_EVENT_PROMPTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    CGRequestPostEventAccess();
+}
+
+pub(crate) fn operating_system_version() -> (usize, usize) {
+    let version = autoreleasepool(|_| NSProcessInfo::processInfo().operatingSystemVersion());
+    (
+        usize::try_from(version.majorVersion).unwrap_or_default(),
+        usize::try_from(version.minorVersion).unwrap_or_default(),
+    )
 }
 
 pub(crate) fn post_command(character: char, gap: Duration) -> Result<(), Error> {
