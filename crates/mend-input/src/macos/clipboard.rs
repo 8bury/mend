@@ -1,13 +1,16 @@
 use std::ffi::{c_char, c_void};
 use std::ptr;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_app_kit::{
-    NSPasteboard, NSPasteboardAccessBehavior, NSPasteboardItem, NSPasteboardTypeString,
-    NSPasteboardWriting,
+    NSPasteboard, NSPasteboardAccessBehavior, NSPasteboardItem, NSPasteboardItemDataProvider,
+    NSPasteboardType, NSPasteboardTypeString, NSPasteboardWriting,
 };
-use objc2_foundation::{NSArray, NSData, NSString};
+use objc2_foundation::{NSArray, NSData, NSDefaultRunLoopMode, NSObject, NSRunLoop, NSString};
 
 use crate::Error;
 
@@ -34,6 +37,10 @@ const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 const CAP: usize = 32 * 1024 * 1024;
 
 const BLOCKED: &str = "macOS blocked Mend from reading the clipboard: allow Mend in System Settings > Privacy & Security > Paste from Other Apps";
+
+pub(crate) const PASTE_READ_DEADLINE: Duration = Duration::from_secs(2);
+
+const MODE_POLL: Duration = Duration::from_millis(50);
 
 const TEXT_FLAVORS: [&str; 4] = [
     "public.utf8-plain-text",
@@ -139,6 +146,71 @@ unsafe extern "C" {
         is_external_representation: u8,
     ) -> CfStringRef;
     fn CFRelease(value: CfTypeRef);
+}
+
+struct OfferedText {
+    text: String,
+    read: SyncSender<()>,
+}
+
+define_class!(
+    #[unsafe(super = NSObject)]
+    #[ivars = OfferedText]
+    struct MendClipboardText;
+
+    unsafe impl NSObjectProtocol for MendClipboardText {}
+
+    unsafe impl NSPasteboardItemDataProvider for MendClipboardText {
+        #[unsafe(method(pasteboard:item:provideDataForType:))]
+        fn provide(
+            &self,
+            _pasteboard: Option<&NSPasteboard>,
+            item: &NSPasteboardItem,
+            data_type: &NSPasteboardType,
+        ) {
+            let offered = self.ivars();
+            item.setString_forType(&NSString::from_str(&offered.text), data_type);
+            let _ = offered.read.try_send(());
+        }
+    }
+);
+
+impl MendClipboardText {
+    fn new(text: &str, read: SyncSender<()>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(OfferedText {
+            text: text.to_owned(),
+            read,
+        });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+pub(crate) struct Offer {
+    read: Receiver<()>,
+    written: u64,
+    _supplier: Retained<MendClipboardText>,
+}
+
+impl Offer {
+    pub(crate) fn written(&self) -> u64 {
+        self.written
+    }
+
+    pub(crate) fn await_read(&self, deadline: Instant, servable: impl Fn() -> bool) -> bool {
+        awaits(&self.read, deadline, servable)
+    }
+}
+
+fn awaits(read: &Receiver<()>, deadline: Instant, servable: impl Fn() -> bool) -> bool {
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match read.recv_timeout(left.min(MODE_POLL)) {
+            Ok(()) => return true,
+            Err(RecvTimeoutError::Disconnected) => return false,
+            Err(RecvTimeoutError::Timeout) if left <= MODE_POLL || !servable() => return false,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
 }
 
 struct PasteboardHandle(PasteboardRef);
@@ -384,6 +456,41 @@ pub(crate) fn clear() -> Result<(), Error> {
     })
 }
 
+pub(crate) fn offer(text: &str) -> Result<Offer, Error> {
+    autoreleasepool(|_| {
+        let (sent, read) = sync_channel(1);
+        let supplier = MendClipboardText::new(text, sent);
+        let item = NSPasteboardItem::new();
+        let marker = NSData::with_bytes(&[]);
+        let markers_written = CLIPBOARD_MANAGER_MARKERS
+            .iter()
+            .all(|name| item.setData_forType(&marker, &NSString::from_str(name)));
+        let types = NSArray::from_slice(&[unsafe { NSPasteboardTypeString }]);
+        let provider_set =
+            item.setDataProvider_forTypes(ProtocolObject::from_ref(&*supplier), &types);
+        if !(markers_written && provider_set) {
+            return Err(Error::Failed("could not prepare the clipboard text".into()));
+        }
+        let pasteboard = NSPasteboard::generalPasteboard();
+        pasteboard.clearContents();
+        write_items(&pasteboard, &[item])?;
+        Ok(Offer {
+            read,
+            written: change_count_of(&pasteboard),
+            _supplier: supplier,
+        })
+    })
+}
+
+pub(crate) fn reads_can_be_served() -> bool {
+    autoreleasepool(|_| {
+        let Some(mode) = NSRunLoop::mainRunLoop().currentMode() else {
+            return false;
+        };
+        &*mode == unsafe { NSDefaultRunLoopMode }
+    })
+}
+
 pub(crate) fn write_text(text: &str, transient: bool) -> Result<u64, Error> {
     autoreleasepool(|_| {
         let pasteboard = NSPasteboard::generalPasteboard();
@@ -624,6 +731,34 @@ mod tests {
         );
         assert!(preferred("public.plain-text").is_some());
         assert_eq!(preferred("public.rtf"), None);
+    }
+
+    #[test]
+    fn a_read_ends_the_wait_and_silence_or_a_busy_main_loop_does_not_count() {
+        let (sent, read) = sync_channel(1);
+        sent.try_send(()).unwrap();
+        let soon = Instant::now() + Duration::from_secs(5);
+        assert!(awaits(&read, soon, || true), "read");
+
+        let started = Instant::now();
+        assert!(!awaits(&read, started + Duration::from_millis(120), || {
+            true
+        }));
+        assert!(started.elapsed() >= Duration::from_millis(100), "waited");
+
+        let started = Instant::now();
+        assert!(!awaits(&read, started + Duration::from_secs(5), || false));
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "a main loop that cannot answer ends the wait early"
+        );
+
+        drop(sent);
+        assert!(!awaits(
+            &read,
+            Instant::now() + Duration::from_secs(5),
+            || true
+        ));
     }
 
     #[test]

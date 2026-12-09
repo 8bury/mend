@@ -1,5 +1,5 @@
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
@@ -35,6 +35,21 @@ pub(crate) fn frontmost_bundle_id() -> Option<String> {
             .bundleIdentifier()
             .map(|id| id.to_string())
     })
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum AfterPaste {
+    LeaveAlone,
+    Restore,
+    KeepText,
+}
+
+fn after_paste(holds: Result<bool, Error>, read: Option<bool>) -> AfterPaste {
+    match holds {
+        Ok(false) => AfterPaste::LeaveAlone,
+        _ if read == Some(false) => AfterPaste::KeepText,
+        _ => AfterPaste::Restore,
+    }
 }
 
 impl ClipboardJob for Job {
@@ -77,20 +92,93 @@ impl ClipboardJob for Job {
             ));
         }
         keys::wait_for_modifier_release()?;
-        let written = clipboard::write_text(text, true)?;
-        keys::post_command(keys::PASTE, self.gap())?;
         let Some(original) = original else {
+            clipboard::write_text(text, true)?;
+            keys::post_command(keys::PASTE, self.gap())?;
             return Ok(());
         };
+        let deadline = Instant::now() + clipboard::PASTE_READ_DEADLINE;
+        let offered = if clipboard::reads_can_be_served() {
+            clipboard::offer(text).ok()
+        } else {
+            None
+        };
+        let written = match &offered {
+            Some(offer) => offer.written(),
+            None => clipboard::write_text(text, true)?,
+        };
+        keys::post_command(keys::PASTE, self.gap())?;
         thread::sleep(CLIPBOARD_RESTORE_DELAY);
+        let read = offered
+            .as_ref()
+            .map(|offer| offer.await_read(deadline, clipboard::reads_can_be_served));
         let holds = clipboard::change_count().map(|current| current == written);
-        if let Some(problem) = put_back_after_paste(holds, || clipboard::restore(&original)) {
-            warn(problem);
+        match after_paste(holds, read) {
+            AfterPaste::LeaveAlone => {}
+            AfterPaste::Restore => {
+                if let Some(problem) =
+                    put_back_after_paste(Ok(true), || clipboard::restore(&original))
+                {
+                    warn(problem);
+                }
+            }
+            AfterPaste::KeepText => {
+                if let Err(problem) = clipboard::write_text(text, true) {
+                    warn(problem);
+                }
+            }
         }
         Ok(())
     }
 
     fn restore(&mut self, snapshot: Self::Snapshot) -> Result<(), Error> {
         clipboard::restore(&snapshot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paste_that_was_read_puts_the_old_clipboard_back() {
+        assert_eq!(
+            after_paste(Ok(true), Some(true)),
+            AfterPaste::Restore,
+            "the target has the text, so the clipboard can go back"
+        );
+        assert_eq!(
+            after_paste(Ok(true), None),
+            AfterPaste::Restore,
+            "a paste that was written out is restored on the timer"
+        );
+    }
+
+    #[test]
+    fn a_paste_nobody_read_is_left_on_the_clipboard() {
+        assert_eq!(
+            after_paste(Ok(true), Some(false)),
+            AfterPaste::KeepText,
+            "the correction must not be thrown away with the clipboard"
+        );
+    }
+
+    #[test]
+    fn a_clipboard_that_is_no_longer_ours_is_left_alone() {
+        assert_eq!(after_paste(Ok(false), Some(false)), AfterPaste::LeaveAlone);
+        assert_eq!(after_paste(Ok(false), Some(true)), AfterPaste::LeaveAlone);
+        assert_eq!(after_paste(Ok(false), None), AfterPaste::LeaveAlone);
+    }
+
+    #[test]
+    fn an_unreadable_clipboard_is_treated_as_ours() {
+        assert_eq!(
+            after_paste(Err(Error::Failed("unreadable".into())), Some(true)),
+            AfterPaste::Restore
+        );
+        assert_eq!(
+            after_paste(Err(Error::Failed("unreadable".into())), Some(false)),
+            AfterPaste::KeepText
+        );
     }
 }
