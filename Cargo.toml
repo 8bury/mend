@@ -4,7 +4,7 @@ members = ["crates/mend-core", "crates/mend-cli", "crates/mend-app", "crates/men
 default-members = ["crates/mend-core", "crates/mend-cli", "crates/mend-input", "crates/no-comments"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
 
