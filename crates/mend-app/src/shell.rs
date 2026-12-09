@@ -324,7 +324,15 @@ fn view(_: &Shell, _: &mut Cx<Shell>) -> El {
         .h_full()
         .padding(24.0)
         .center()
-        .child(text("Mend is in the tray"))
+        .child(text(format!("Mend is in the {}", place())))
+}
+
+fn place() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "menu bar"
+    } else {
+        "tray"
+    }
 }
 
 fn poll(shell: &mut Shell, _t: f64, tx: &mut Tx) -> bool {
@@ -411,7 +419,7 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
     shell.tooltip = Some(tip.clone());
     match tray(handle.clone(), press, window, &problems, tip) {
         Ok(tray) => shell.tray = Some(tray),
-        Err(error) => eprintln!("mend: the tray icon is unavailable: {error}"),
+        Err(error) => eprintln!("mend: the {} icon is unavailable: {error}", place()),
     }
     #[cfg(target_os = "linux")]
     if let Err(error) = crate::login_item::tidy() {
@@ -778,6 +786,15 @@ mod tests {
             assert_eq!(&shown[..3], &[0, 0, 0], "white would vanish on it");
             assert_eq!(shown[3], mark[3], "the shape is the same");
         }
+    }
+
+    #[test]
+    fn the_greeting_names_the_place_the_icon_lives() {
+        let line = format!("Mend is in the {}", place());
+        #[cfg(target_os = "macos")]
+        assert_eq!(line, "Mend is in the menu bar");
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(line, "Mend is in the tray");
     }
 
     #[test]
