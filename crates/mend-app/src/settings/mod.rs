@@ -543,7 +543,16 @@ impl Ui {
     }
 }
 
-fn sidebar(ui: &Ui, p: Paint) -> El {
+/// Points the macOS traffic lights take at the top of the sidebar. The settings window draws
+/// under a transparent titlebar there, and AppKit puts the buttons in its top 20 points.
+const TRAFFIC_LIGHTS_BAND: f32 = 24.0;
+
+fn sidebar(ui: &Ui, p: Paint, traffic_lights: bool) -> El {
+    let top = if traffic_lights {
+        14.0 + TRAFFIC_LIGHTS_BAND
+    } else {
+        14.0
+    };
     let mut nav = col().key("nav").w_full().gap(NAV_GAP);
     for pane in Pane::ALL {
         nav = nav.child(nav_row(ui, p, pane));
@@ -553,7 +562,7 @@ fn sidebar(ui: &Ui, p: Paint) -> El {
         .role("navigation")
         .w(SIDEBAR_W)
         .h_full()
-        .pt(14.0)
+        .pt(top)
         .pb(12.0)
         .px(8.0)
         .child(brand_row(p))
@@ -788,7 +797,7 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
         .w_full()
         .h_full()
         .fill(p.k.c.bg_deep)
-        .child(sidebar(ui, p))
+        .child(sidebar(ui, p, cx.titlebar_inset() > 0.0))
         .child(panel(ui, p));
     rune_kit::root(window, picker::overlays(ui, p))
 }
@@ -1287,6 +1296,24 @@ mod tests {
             Some("the network went away")
         );
         assert_eq!(rt.state.saved.model, ModelId::MendV1Base);
+    }
+
+    #[test]
+    fn the_brand_clears_the_macos_traffic_lights() {
+        let mut rt = frame(ui());
+        let bare = rt.presented("brand").expect("the brand is on screen").0;
+        rt.set_titlebar_inset(67.0);
+        rt.frame(1.0);
+        let under = rt.presented("brand").expect("the brand is on screen").0;
+        assert!(
+            under[1] >= 20.0 + 12.0,
+            "the brand starts below the traffic lights: {under:?}"
+        );
+        assert_eq!(
+            under[1] - bare[1],
+            TRAFFIC_LIGHTS_BAND,
+            "and only moves down where they are drawn"
+        );
     }
 
     #[test]
