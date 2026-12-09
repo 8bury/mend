@@ -164,6 +164,16 @@ fn dock_height(
     (gap / scale) as f32
 }
 
+const KEEPS_KEYS_UNTIL_HIDDEN: bool = cfg!(target_os = "macos");
+
+pub fn hides_to_release_keys(keys: bool, held: bool) -> bool {
+    needs_hide(keys, held, KEEPS_KEYS_UNTIL_HIDDEN)
+}
+
+fn needs_hide(keys: bool, held: bool, keeps_until_hidden: bool) -> bool {
+    !keys && held && keeps_until_hidden
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,5 +425,16 @@ Thanks for the help, I apreciate your patience with me.";
         assert_eq!(margin(0.0), MARGIN);
         assert_eq!(margin(70.0), MARGIN + 70.0);
         assert_eq!(margin(-4.0), MARGIN, "a work area past the screen edge");
+    }
+
+    #[test]
+    fn a_card_that_takes_no_keys_hides_the_overlay_to_give_them_back() {
+        assert!(needs_hide(false, true, true));
+        assert!(
+            !needs_hide(false, true, false),
+            "wayland releases them where they are"
+        );
+        assert!(!needs_hide(true, true, true), "a review keeps the keys");
+        assert!(!needs_hide(false, false, true), "nothing to give back");
     }
 }
