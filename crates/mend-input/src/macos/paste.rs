@@ -41,7 +41,7 @@ impl ClipboardJob for Job {
     type Snapshot = clipboard::Snapshot;
 
     fn begin(&mut self) -> Result<Option<Self::Snapshot>, Error> {
-        Ok(clipboard::snapshot().ok())
+        clipboard::snapshot().map(Some)
     }
 
     fn clear(&mut self) -> Result<(), Error> {

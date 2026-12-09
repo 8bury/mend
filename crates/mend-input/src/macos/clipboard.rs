@@ -68,6 +68,12 @@ struct Offered {
     data_type: String,
 }
 
+struct Saving {
+    budget: usize,
+    offered: usize,
+    skipped: Vec<String>,
+}
+
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn PasteboardCreate(name: CfStringRef, pasteboard: *mut PasteboardRef) -> i32;
@@ -150,8 +156,11 @@ pub(crate) fn snapshot() -> Result<Snapshot, Error> {
         if item_count == 0 {
             return Ok(EMPTY_SNAPSHOT);
         }
-        let mut budget = CAP;
-        let mut skipped = Vec::new();
+        let mut saving = Saving {
+            budget: CAP,
+            offered: 0,
+            skipped: Vec::new(),
+        };
         let mut items = Vec::with_capacity(item_count);
         for index in 1..=item_count {
             let mut item = ptr::null_mut();
@@ -159,17 +168,22 @@ pub(crate) fn snapshot() -> Result<Snapshot, Error> {
                 unsafe { PasteboardGetItemIdentifier(pasteboard.0, index as isize, &mut item) },
                 "identify a clipboard item",
             )?;
-            items.push(item_flavors(pasteboard.0, item, &mut budget, &mut skipped)?);
+            items.push(item_flavors(pasteboard.0, item, &mut saving)?);
         }
-        Ok(Snapshot { items, skipped })
+        if items.iter().all(Vec::is_empty) && !saving.skipped.is_empty() {
+            return Err(nothing_readable(saving.offered, &saving.skipped));
+        }
+        Ok(Snapshot {
+            items,
+            skipped: saving.skipped,
+        })
     })
 }
 
 fn item_flavors(
     pasteboard: PasteboardRef,
     item: PasteboardItemId,
-    budget: &mut usize,
-    skipped: &mut Vec<String>,
+    saving: &mut Saving,
 ) -> Result<Vec<Flavor>, Error> {
     let mut flavors = ptr::null();
     check(
@@ -180,7 +194,7 @@ fn item_flavors(
         return Err(Error::Failed("could not list the clipboard formats".into()));
     }
     let result = offered_flavors(pasteboard, item, flavors)
-        .and_then(|offered| read_flavors(pasteboard, item, &offered, budget, skipped));
+        .and_then(|offered| read_flavors(pasteboard, item, &offered, saving));
     unsafe { CFRelease(flavors) };
     result
 }
@@ -214,12 +228,12 @@ fn read_flavors(
     pasteboard: PasteboardRef,
     item: PasteboardItemId,
     offered: &[Offered],
-    budget: &mut usize,
-    skipped: &mut Vec<String>,
+    saving: &mut Saving,
 ) -> Result<Vec<Flavor>, Error> {
     let has_authoritative = offered
         .iter()
         .any(|flavor| flavor.flags & SYSTEM_TRANSLATED_FLAVOR == 0);
+    saving.offered += offered.len();
     let mut order: Vec<usize> = (0..offered.len()).collect();
     order.sort_by_key(|index| preferred(&offered[*index].data_type).unwrap_or(usize::MAX));
     let mut kept = Vec::new();
@@ -231,11 +245,16 @@ fn read_flavors(
         if is_unfulfilled_file_promise(flavor.flags, &flavor.data_type) {
             continue;
         }
-        let Some(data) = read_flavor(pasteboard, item, flavor)? else {
-            continue;
+        let data = match read_flavor(pasteboard, item, flavor) {
+            Ok(Some(data)) => data,
+            Ok(None) => continue,
+            Err(_) => {
+                saving.skipped.push(flavor.data_type.clone());
+                continue;
+            }
         };
-        if !fits(budget, data.len()) {
-            skipped.push(flavor.data_type.clone());
+        if !fits(&mut saving.budget, data.len()) {
+            saving.skipped.push(flavor.data_type.clone());
             continue;
         }
         kept.push(Flavor {
@@ -302,8 +321,11 @@ fn partial(skipped: &[String]) -> Error {
     ))
 }
 
-fn nothing_saved(snapshot: &Snapshot) -> bool {
-    snapshot.items.iter().all(Vec::is_empty) && !snapshot.skipped.is_empty()
+fn nothing_readable(offered: usize, skipped: &[String]) -> Error {
+    Error::Failed(format!(
+        "the clipboard could not be saved, so Mend left it untouched: none of its {offered} formats could be read ({})",
+        names(skipped)
+    ))
 }
 
 fn should_preserve_flavor(flags: u32, has_authoritative_flavor: bool) -> bool {
@@ -356,9 +378,6 @@ pub(crate) fn write_text(text: &str, transient: bool) -> Result<u64, Error> {
 
 pub(crate) fn restore(snapshot: &Snapshot) -> Result<(), Error> {
     autoreleasepool(|_| {
-        if nothing_saved(snapshot) {
-            return Err(partial(&snapshot.skipped));
-        }
         let pasteboard = open()?;
         unsafe { PasteboardSynchronize(pasteboard.0) };
         check(
@@ -580,17 +599,19 @@ mod tests {
     }
 
     #[test]
-    fn a_snapshot_that_kept_nothing_never_clears_the_clipboard() {
-        let lost = Snapshot {
-            items: vec![Vec::new()],
-            skipped: vec!["public.tiff".to_owned()],
-        };
+    fn a_clipboard_that_could_not_be_read_is_never_emptied() {
+        let skipped = [
+            "public.tiff".to_owned(),
+            "public.utf8-plain-text".to_owned(),
+        ];
 
-        assert!(nothing_saved(&lost));
-        assert!(partial(&lost.skipped).to_string().contains("public.tiff"));
+        let problem = nothing_readable(2, &skipped).to_string();
+
+        assert!(problem.contains("none of its 2 formats"), "{problem}");
+        assert!(problem.contains("public.tiff"), "{problem}");
         assert!(
-            !nothing_saved(&EMPTY_SNAPSHOT),
-            "a clipboard that was empty is restored as empty"
+            problem.contains("left it untouched"),
+            "the message says the clipboard still holds the user's copy: {problem}"
         );
     }
 
