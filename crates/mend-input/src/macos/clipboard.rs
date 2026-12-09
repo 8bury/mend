@@ -28,7 +28,19 @@ const DUPLICATE_PASTEBOARD_FLAVOR: i32 = -25134;
 
 const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 
-const EMPTY_SNAPSHOT: Snapshot = Snapshot { items: Vec::new() };
+const CAP: usize = 32 * 1024 * 1024;
+
+const TEXT_FLAVORS: [&str; 4] = [
+    "public.utf8-plain-text",
+    "NSStringPboardType",
+    "public.plain-text",
+    "public.utf16-external-plain-text",
+];
+
+const EMPTY_SNAPSHOT: Snapshot = Snapshot {
+    items: Vec::new(),
+    skipped: Vec::new(),
+};
 
 type PasteboardRef = *const c_void;
 type PasteboardItemId = *mut c_void;
@@ -40,6 +52,7 @@ type CfDataRef = *const c_void;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Snapshot {
     items: Vec<Vec<Flavor>>,
+    skipped: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -47,6 +60,12 @@ struct Flavor {
     data_type: String,
     data: Vec<u8>,
     flags: u32,
+}
+
+struct Offered {
+    flavor: CfStringRef,
+    flags: u32,
+    data_type: String,
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -131,6 +150,8 @@ pub(crate) fn snapshot() -> Result<Snapshot, Error> {
         if item_count == 0 {
             return Ok(EMPTY_SNAPSHOT);
         }
+        let mut budget = CAP;
+        let mut skipped = Vec::new();
         let mut items = Vec::with_capacity(item_count);
         for index in 1..=item_count {
             let mut item = ptr::null_mut();
@@ -138,13 +159,18 @@ pub(crate) fn snapshot() -> Result<Snapshot, Error> {
                 unsafe { PasteboardGetItemIdentifier(pasteboard.0, index as isize, &mut item) },
                 "identify a clipboard item",
             )?;
-            items.push(item_flavors(pasteboard.0, item)?);
+            items.push(item_flavors(pasteboard.0, item, &mut budget, &mut skipped)?);
         }
-        Ok(Snapshot { items })
+        Ok(Snapshot { items, skipped })
     })
 }
 
-fn item_flavors(pasteboard: PasteboardRef, item: PasteboardItemId) -> Result<Vec<Flavor>, Error> {
+fn item_flavors(
+    pasteboard: PasteboardRef,
+    item: PasteboardItemId,
+    budget: &mut usize,
+    skipped: &mut Vec<String>,
+) -> Result<Vec<Flavor>, Error> {
     let mut flavors = ptr::null();
     check(
         unsafe { PasteboardCopyItemFlavors(pasteboard, item, &mut flavors) },
@@ -153,8 +179,18 @@ fn item_flavors(pasteboard: PasteboardRef, item: PasteboardItemId) -> Result<Vec
     if flavors.is_null() {
         return Err(Error::Failed("could not list the clipboard formats".into()));
     }
-    let count = unsafe { CFArrayGetCount(flavors) };
-    let result = (0..count)
+    let result = offered_flavors(pasteboard, item, flavors)
+        .and_then(|offered| read_flavors(pasteboard, item, &offered, budget, skipped));
+    unsafe { CFRelease(flavors) };
+    result
+}
+
+fn offered_flavors(
+    pasteboard: PasteboardRef,
+    item: PasteboardItemId,
+    flavors: CfArrayRef,
+) -> Result<Vec<Offered>, Error> {
+    (0..unsafe { CFArrayGetCount(flavors) })
         .map(|index| {
             let flavor = unsafe { CFArrayGetValueAtIndex(flavors, index) };
             if flavor.is_null() {
@@ -165,46 +201,109 @@ fn item_flavors(pasteboard: PasteboardRef, item: PasteboardItemId) -> Result<Vec
                 unsafe { PasteboardGetItemFlavorFlags(pasteboard, item, flavor, &mut flags) },
                 "inspect a clipboard format",
             )?;
-            Ok((flavor, flags))
+            Ok(Offered {
+                flavor,
+                flags,
+                data_type: flavor_name(flavor)?,
+            })
         })
-        .collect::<Result<Vec<_>, Error>>()
-        .and_then(|entries| {
-            let has_authoritative = entries
-                .iter()
-                .any(|&(_, flags)| flags & SYSTEM_TRANSLATED_FLAVOR == 0);
-            entries
-                .into_iter()
-                .map(|(flavor, flags)| {
-                    let data_type = flavor_name(flavor)?;
-                    if !should_preserve_flavor(flags, has_authoritative) {
-                        return Ok(None);
-                    }
-                    if is_unfulfilled_file_promise(flags, &data_type) {
-                        return Ok(None);
-                    }
-                    let mut data = ptr::null();
-                    let status = unsafe {
-                        PasteboardCopyItemFlavorData(pasteboard, item, flavor, &mut data)
-                    };
-                    if status == BAD_PASTEBOARD_FLAVOR {
-                        return Ok(None);
-                    }
-                    check(status, "read a clipboard format")?;
-                    if data.is_null() {
-                        return Err(Error::Failed("a clipboard format had no data".into()));
-                    }
-                    let bytes = cf_data(data);
-                    unsafe { CFRelease(data) };
-                    Ok(Some(Flavor {
-                        data_type,
-                        data: bytes?,
-                        flags: flags & 0x0f,
-                    }))
-                })
-                .collect::<Result<Vec<_>, Error>>()
+        .collect()
+}
+
+fn read_flavors(
+    pasteboard: PasteboardRef,
+    item: PasteboardItemId,
+    offered: &[Offered],
+    budget: &mut usize,
+    skipped: &mut Vec<String>,
+) -> Result<Vec<Flavor>, Error> {
+    let has_authoritative = offered
+        .iter()
+        .any(|flavor| flavor.flags & SYSTEM_TRANSLATED_FLAVOR == 0);
+    let mut order: Vec<usize> = (0..offered.len()).collect();
+    order.sort_by_key(|index| preferred(&offered[*index].data_type).unwrap_or(usize::MAX));
+    let mut kept = Vec::new();
+    for index in order {
+        let flavor = &offered[index];
+        if !should_preserve_flavor(flavor.flags, has_authoritative) {
+            continue;
+        }
+        if is_unfulfilled_file_promise(flavor.flags, &flavor.data_type) {
+            continue;
+        }
+        let Some(data) = read_flavor(pasteboard, item, flavor)? else {
+            continue;
+        };
+        if !fits(budget, data.len()) {
+            skipped.push(flavor.data_type.clone());
+            continue;
+        }
+        kept.push(Flavor {
+            data_type: flavor.data_type.clone(),
+            data,
+            flags: flavor.flags & 0x0f,
         });
-    unsafe { CFRelease(flavors) };
-    Ok(result?.into_iter().flatten().collect())
+    }
+    Ok(kept)
+}
+
+fn read_flavor(
+    pasteboard: PasteboardRef,
+    item: PasteboardItemId,
+    flavor: &Offered,
+) -> Result<Option<Vec<u8>>, Error> {
+    let mut data = ptr::null();
+    let status =
+        unsafe { PasteboardCopyItemFlavorData(pasteboard, item, flavor.flavor, &mut data) };
+    if status == BAD_PASTEBOARD_FLAVOR {
+        return Ok(None);
+    }
+    check(status, "read a clipboard format")?;
+    if data.is_null() {
+        return Err(Error::Failed("a clipboard format had no data".into()));
+    }
+    let bytes = cf_data(data);
+    unsafe { CFRelease(data) };
+    bytes.map(Some)
+}
+
+fn fits(budget: &mut usize, length: usize) -> bool {
+    if length > *budget {
+        return false;
+    }
+    *budget -= length;
+    true
+}
+
+fn preferred(data_type: &str) -> Option<usize> {
+    TEXT_FLAVORS
+        .iter()
+        .position(|name| name.eq_ignore_ascii_case(data_type))
+}
+
+fn names(skipped: &[String]) -> String {
+    const SHOWN: usize = 8;
+    let mut listed = skipped
+        .iter()
+        .take(SHOWN)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if skipped.len() > SHOWN {
+        listed.push_str(&format!(", +{} more", skipped.len() - SHOWN));
+    }
+    listed
+}
+
+fn partial(skipped: &[String]) -> Error {
+    Error::Failed(format!(
+        "the clipboard was only partly restored: {} could not be read",
+        names(skipped)
+    ))
+}
+
+fn nothing_saved(snapshot: &Snapshot) -> bool {
+    snapshot.items.iter().all(Vec::is_empty) && !snapshot.skipped.is_empty()
 }
 
 fn should_preserve_flavor(flags: u32, has_authoritative_flavor: bool) -> bool {
@@ -257,6 +356,9 @@ pub(crate) fn write_text(text: &str, transient: bool) -> Result<u64, Error> {
 
 pub(crate) fn restore(snapshot: &Snapshot) -> Result<(), Error> {
     autoreleasepool(|_| {
+        if nothing_saved(snapshot) {
+            return Err(partial(&snapshot.skipped));
+        }
         let pasteboard = open()?;
         unsafe { PasteboardSynchronize(pasteboard.0) };
         check(
@@ -291,7 +393,10 @@ pub(crate) fn restore(snapshot: &Snapshot) -> Result<(), Error> {
                 check(status, "restore a clipboard format")?;
             }
         }
-        Ok(())
+        if snapshot.skipped.is_empty() {
+            return Ok(());
+        }
+        Err(partial(&snapshot.skipped))
     })
 }
 
@@ -447,5 +552,66 @@ mod tests {
     #[test]
     fn an_empty_snapshot_has_nothing_to_restore() {
         assert!(EMPTY_SNAPSHOT.items.is_empty());
+        assert!(EMPTY_SNAPSHOT.skipped.is_empty());
+    }
+
+    #[test]
+    fn a_snapshot_never_keeps_more_than_the_size_cap() {
+        let mut budget = CAP;
+        assert!(fits(&mut budget, CAP - 1024));
+        assert_eq!(budget, 1024);
+        assert!(!fits(&mut budget, 2048), "a format over the cap is skipped");
+        assert!(fits(&mut budget, 1024), "a smaller format still fits");
+        assert!(!fits(&mut budget, 1), "the budget is spent");
+    }
+
+    #[test]
+    fn the_plain_text_of_a_screenshot_is_read_before_its_image() {
+        let text = preferred("public.utf8-plain-text").expect("plain text is preferred");
+        let image = preferred("public.tiff").unwrap_or(usize::MAX);
+
+        assert!(text < image);
+        assert!(
+            preferred("PUBLIC.UTF8-PLAIN-TEXT").is_some(),
+            "format names are compared without case"
+        );
+        assert!(preferred("public.plain-text").is_some());
+        assert_eq!(preferred("public.rtf"), None);
+    }
+
+    #[test]
+    fn a_snapshot_that_kept_nothing_never_clears_the_clipboard() {
+        let lost = Snapshot {
+            items: vec![Vec::new()],
+            skipped: vec!["public.tiff".to_owned()],
+        };
+
+        assert!(nothing_saved(&lost));
+        assert!(partial(&lost.skipped).to_string().contains("public.tiff"));
+        assert!(
+            !nothing_saved(&EMPTY_SNAPSHOT),
+            "a clipboard that was empty is restored as empty"
+        );
+    }
+
+    #[test]
+    fn a_skipped_format_is_named_in_the_partial_restore() {
+        let skipped = ["public.png".to_owned(), "public.tiff".to_owned()];
+
+        let problem = partial(&skipped).to_string();
+
+        assert!(problem.contains("public.png, public.tiff"), "{problem}");
+    }
+
+    #[test]
+    fn only_the_first_skipped_formats_are_named() {
+        let skipped = (0..10)
+            .map(|index| format!("type{index}"))
+            .collect::<Vec<_>>();
+
+        let problem = partial(&skipped).to_string();
+
+        assert!(problem.contains("type0, type1"), "{problem}");
+        assert!(problem.contains("+2 more"), "{problem}");
     }
 }
