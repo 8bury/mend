@@ -1,12 +1,9 @@
-use std::path::Path;
-
 use objc2::rc::autoreleasepool;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use super::Login;
 
 const NEWER: &str = "Launch at login needs macOS 13 or later.";
-const BUNDLE: &str = "Launch at login works only from Mend's app bundle";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoginStatus {
@@ -44,8 +41,15 @@ fn report(status: LoginStatus) -> Login {
     }
 }
 
+fn refusal() -> Option<&'static str> {
+    match std::env::current_exe() {
+        Ok(executable) => super::bundle_refusal(&executable),
+        Err(_) => Some(super::BUNDLE),
+    }
+}
+
 pub fn supported() -> bool {
-    std::env::current_exe().is_ok_and(|executable| in_app_bundle(&executable))
+    refusal().is_none()
 }
 
 pub fn login() -> Result<Login, String> {
@@ -55,18 +59,18 @@ pub fn login() -> Result<Login, String> {
             note: Some(NEWER.to_string()),
         });
     }
-    if !supported() {
+    if let Some(note) = refusal() {
         return Ok(Login {
             on: false,
-            note: Some(BUNDLE.to_string()),
+            note: Some(note.to_string()),
         });
     }
     autoreleasepool(|_| Ok(report(approval()?)))
 }
 
 pub fn set(on: bool) -> Result<(), String> {
-    if !supported() {
-        return Err(BUNDLE.into());
+    if let Some(note) = refusal() {
+        return Err(note.into());
     }
     if !objc2::available!(macos = 13.0) {
         return Err(NEWER.into());
@@ -100,26 +104,9 @@ fn approval() -> Result<LoginStatus, String> {
     }
 }
 
-fn in_app_bundle(executable: &Path) -> bool {
-    executable
-        .components()
-        .any(|component| component.as_os_str().to_string_lossy().ends_with(".app"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_bundle_counts() {
-        assert!(in_app_bundle(Path::new(
-            "/Applications/Mend.app/Contents/MacOS/mend-app"
-        )));
-        assert!(!in_app_bundle(Path::new(
-            "/Users/me/mend/target/debug/mend-app"
-        )));
-        assert!(!in_app_bundle(Path::new("/tmp/application/mend-app")));
-    }
 
     #[test]
     fn waiting_for_approval_keeps_the_switch_on() {
