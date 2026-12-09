@@ -16,6 +16,9 @@ const READ_MISSING: &str = "Mend needs permission to read the selected text in o
 const KEYSTROKE_MISSING: &str = "Mend cannot press Command C or Command V in other apps";
 const RESTART_HINT: &str = "then restart Mend";
 
+const SECURE_READ: &str = "Secure input is on (a password field or Terminal's Secure Keyboard Entry), so Mend cannot read the selection";
+const SECURE_WRITE: &str = "Secure input is on (a password field or Terminal's Secure Keyboard Entry), so Mend cannot paste the fix";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Grant {
     Read,
@@ -28,6 +31,7 @@ pub struct Held {
 
 pub fn capture() -> Result<(String, Held), Error> {
     require_grants()?;
+    refuse_when_secure(keys::secure_input(), SECURE_READ)?;
     let mut job = paste::Job::new();
     let (text, snapshot) = capture_job(&mut job, TIMING)?;
     Ok((text, Held { snapshot }))
@@ -35,6 +39,7 @@ pub fn capture() -> Result<(String, Held), Error> {
 
 pub fn replace(original: String, held: Held, text: &str) -> Result<(), Error> {
     require_grants()?;
+    refuse_when_secure(keys::secure_input(), SECURE_WRITE)?;
     let mut job = paste::Job::new();
     replace_job(&mut job, &original, text, held.snapshot, TIMING)
 }
@@ -74,6 +79,13 @@ fn pending_grants(version: (usize, usize)) -> Vec<Grant> {
         keys::prompt_for_post_event(split);
     }
     missing
+}
+
+fn refuse_when_secure(enabled: bool, why: &str) -> Result<(), Error> {
+    if !enabled {
+        return Ok(());
+    }
+    Err(Error::Failed(why.to_owned()))
 }
 
 fn missing_grants(trusted: bool, split: bool, posts_events: bool) -> Vec<Grant> {
@@ -218,5 +230,34 @@ mod tests {
             assert_ne!(refused.to_string(), Error::NothingSelected.to_string());
             assert!(refused.to_string().starts_with("Mend "), "{refused}");
         }
+    }
+
+    #[test]
+    fn nothing_is_refused_while_secure_input_is_off() {
+        assert!(refuse_when_secure(false, SECURE_READ).is_ok());
+        assert!(refuse_when_secure(false, SECURE_WRITE).is_ok());
+    }
+
+    #[test]
+    fn secure_input_is_named_as_the_reason_instead_of_the_selection() {
+        for why in [SECURE_READ, SECURE_WRITE] {
+            let refused = refuse_when_secure(true, why).unwrap_err();
+            let message = refused.to_string();
+
+            assert!(matches!(refused, Error::Failed(_)), "{refused:?}");
+            assert!(message.contains("Secure input is on"), "{message}");
+            assert!(
+                message.contains("Secure Keyboard Entry"),
+                "the terminal setting is named too: {message}"
+            );
+            assert_ne!(message, Error::NothingSelected.to_string());
+        }
+    }
+
+    #[test]
+    fn reading_and_pasting_under_secure_input_are_told_apart() {
+        assert!(SECURE_READ.contains("read the selection"), "{SECURE_READ}");
+        assert!(SECURE_WRITE.contains("paste the fix"), "{SECURE_WRITE}");
+        assert_ne!(SECURE_READ, SECURE_WRITE);
     }
 }

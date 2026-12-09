@@ -89,6 +89,7 @@ unsafe extern "C" {
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
+    safe fn IsSecureEventInputEnabled() -> u8;
     fn TISCopyCurrentKeyboardLayoutInputSource() -> CfTypeRef;
     fn TISCopyCurrentASCIICapableKeyboardLayoutInputSource() -> CfTypeRef;
     fn TISGetInputSourceProperty(source: CfTypeRef, key: CfTypeRef) -> CfTypeRef;
@@ -174,6 +175,10 @@ pub(crate) fn prompt_for_post_event(split: bool) {
 
 fn claim(prompted: &AtomicBool) -> bool {
     !prompted.swap(true, Ordering::Relaxed)
+}
+
+pub(crate) fn secure_input() -> bool {
+    IsSecureEventInputEnabled() != 0
 }
 
 pub(crate) fn operating_system_version() -> (usize, usize) {
