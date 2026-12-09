@@ -18,7 +18,12 @@ use crate::worker;
 const BUSY_TICK: Duration = Duration::from_millis(25);
 const IDLE_TICK: Duration = Duration::from_millis(200);
 const QUIT_GRACE: Duration = Duration::from_secs(3);
+#[cfg(any(target_os = "macos", test))]
+const PROBLEM_RECHECK: Duration = Duration::from_secs(3);
 const STOPPED: &str = "the checker is not responding, reopen Mend";
+#[cfg(target_os = "macos")]
+const ICON: u32 = 44;
+#[cfg(not(target_os = "macos"))]
 const ICON: u32 = 32;
 
 pub struct Shell {
@@ -29,6 +34,8 @@ pub struct Shell {
     inbox: Receiver<Event>,
     tray: Option<Tray>,
     problems: Vec<String>,
+    #[cfg(target_os = "macos")]
+    problems_checked: Instant,
     app: Option<AppHandle<Shell>>,
     settings: Option<AppHandle<Ui>>,
     started: Instant,
@@ -61,6 +68,8 @@ impl Shell {
             inbox,
             tray: None,
             problems,
+            #[cfg(target_os = "macos")]
+            problems_checked: Instant::now(),
             app,
             settings: None,
             started: Instant::now(),
@@ -210,9 +219,13 @@ impl Shell {
     fn tick(&mut self) -> bool {
         self.install();
         self.refresh_tooltip();
-        #[cfg(target_os = "linux")]
         if self.note_popup() {
             self.refresh_menu();
+        }
+        #[cfg(target_os = "macos")]
+        if self.recheck_problems() {
+            self.refresh_menu();
+            self.show_problems();
         }
         let mut events: Vec<Event> = Vec::new();
         while let Ok(event) = self.inbox.try_recv() {
@@ -235,7 +248,6 @@ impl Shell {
         changed
     }
 
-    #[cfg(target_os = "linux")]
     fn note_popup(&mut self) -> bool {
         let wanted = self
             .overlay
@@ -246,6 +258,30 @@ impl Shell {
         }
         self.popup_problem = wanted;
         true
+    }
+
+    #[cfg(target_os = "macos")]
+    fn recheck_problems(&mut self) -> bool {
+        if !recheck_due(&self.problems, self.problems_checked.elapsed()) {
+            return false;
+        }
+        self.problems_checked = Instant::now();
+        let problems = mend_input::problems();
+        if problems == self.problems {
+            return false;
+        }
+        self.problems = problems;
+        true
+    }
+
+    #[cfg(target_os = "macos")]
+    fn show_problems(&self) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        let problems = self.problems.clone();
+        settings.update(move |ui, _| ui.problems = problems);
+        settings.wake();
     }
 
     fn refresh_menu(&self) {
@@ -330,7 +366,15 @@ fn view(_: &Shell, _: &mut Cx<Shell>) -> El {
         .h_full()
         .padding(24.0)
         .center()
-        .child(text("Mend is in the tray"))
+        .child(text(format!("Mend is in the {}", place())))
+}
+
+fn place() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "menu bar"
+    } else {
+        "tray"
+    }
 }
 
 fn poll(shell: &mut Shell, _t: f64, tx: &mut Tx) -> bool {
@@ -346,15 +390,19 @@ fn tooltip(shortcut: &Shortcut) -> String {
     )
 }
 
-#[cfg(target_os = "linux")]
 fn popup_problem(availability: rune::Availability, failure: Option<String>) -> Option<String> {
     if availability != rune::Availability::Unavailable {
         return None;
     }
     Some(match failure {
         Some(reason) => format!("the review popup could not open: {reason}"),
-        None => "the review popup could not open: Mend cannot reach your display".to_string(),
+        None => "the review popup could not open: no window could be shown".to_string(),
     })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn recheck_due(warnings: &[String], since: Duration) -> bool {
+    !warnings.is_empty() && since >= PROBLEM_RECHECK
 }
 
 fn reopened(shell: &mut Shell, _visible: bool, _tx: &mut Tx) -> bool {
@@ -417,7 +465,7 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
     shell.tooltip = Some(tip.clone());
     match tray(handle.clone(), press, window, &problems, tip) {
         Ok(tray) => shell.tray = Some(tray),
-        Err(error) => eprintln!("mend: the tray icon is unavailable: {error}"),
+        Err(error) => eprintln!("mend: the {} icon is unavailable: {error}", place()),
     }
     #[cfg(target_os = "linux")]
     if let Err(error) = crate::login_item::tidy() {
@@ -434,13 +482,26 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
     WindowSpec::from_app("mend", app).boxed()
 }
 
-#[cfg(target_os = "macos")]
-const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
+#[cfg(any(target_os = "macos", test))]
+const COLLECTION_MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
+#[cfg(any(target_os = "macos", test))]
+const COLLECTION_MANAGED: usize = 1 << 2;
+#[cfg(any(target_os = "macos", test))]
+const COLLECTION_PARTICIPATES_IN_CYCLE: usize = 1 << 5;
+#[cfg(any(target_os = "macos", test))]
+const COLLECTION_FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+
+#[cfg(any(target_os = "macos", test))]
+const SETTINGS_COLLECTION_BEHAVIOR: usize = COLLECTION_MOVE_TO_ACTIVE_SPACE
+    | COLLECTION_MANAGED
+    | COLLECTION_PARTICIPATES_IN_CYCLE
+    | COLLECTION_FULL_SCREEN_AUXILIARY;
 
 #[cfg(target_os = "macos")]
 fn settings_window(ui: Ui) -> WindowSpec<Ui> {
-    settings::window_spec(ui)
-        .macos_window(rune::MacWindowOptions::default().collection_behavior(MOVE_TO_ACTIVE_SPACE))
+    settings::window_spec(ui).macos_window(
+        rune::MacWindowOptions::default().collection_behavior(SETTINGS_COLLECTION_BEHAVIOR),
+    )
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -743,7 +804,6 @@ mod tests {
         assert!(matches!(&items[6], TrayItem::Action { id, .. } if id == "quit"));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_popup_that_could_not_open_says_why() {
         use rune::Availability;
@@ -756,14 +816,14 @@ mod tests {
         .expect("an unavailable popup is a problem");
         assert!(refused.contains("no layer-shell"), "{refused}");
         let silent = popup_problem(Availability::Unavailable, None).expect("a problem");
-        assert!(silent.contains("display"), "{silent}");
+        assert!(silent.contains("window"), "{silent}");
     }
 
     #[test]
     fn the_tray_icon_draws_the_highlight_and_caret_mark() {
-        let pixels = icon_pixels(ICON, 255);
-        assert_eq!(pixels.len() as u32, ICON * ICON * 4);
-        let alpha = |x: u32, y: u32| pixels[((y * ICON + x) * 4 + 3) as usize];
+        let pixels = icon_pixels(32, 255);
+        assert_eq!(pixels.len() as u32, 32 * 32 * 4);
+        let alpha = |x: u32, y: u32| pixels[((y * 32 + x) * 4 + 3) as usize];
         assert_eq!(alpha(0, 0), 0, "the corner stays clear");
         assert!(alpha(5, 16) > 200, "the left highlight block is solid");
         assert_eq!(alpha(7, 16), 0, "the gap left of the caret stays clear");
@@ -776,6 +836,16 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_bar_icon_is_drawn_for_a_retina_bar() {
+        let pixels = icon_pixels(ICON, 255);
+        assert_eq!(pixels.len() as u32, ICON * ICON * 4);
+        #[cfg(target_os = "macos")]
+        assert_eq!(ICON, 44, "22 points at 2x");
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(ICON, 32);
+    }
+
+    #[test]
     fn a_light_taskbar_gets_the_same_mark_in_black() {
         let dark = icon_pixels(ICON, 255);
         let light = icon_pixels(ICON, 0);
@@ -784,6 +854,53 @@ mod tests {
             assert_eq!(&shown[..3], &[0, 0, 0], "white would vanish on it");
             assert_eq!(shown[3], mark[3], "the shape is the same");
         }
+    }
+
+    #[test]
+    fn the_greeting_names_the_place_the_icon_lives() {
+        let line = format!("Mend is in the {}", place());
+        #[cfg(target_os = "macos")]
+        assert_eq!(line, "Mend is in the menu bar");
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(line, "Mend is in the tray");
+    }
+
+    #[test]
+    fn a_warning_is_asked_about_again_only_while_it_lasts() {
+        let warning = vec!["Mend needs Accessibility access".to_string()];
+        assert!(
+            !recheck_due(&warning, Duration::ZERO),
+            "the menu is not rebuilt on every tick"
+        );
+        assert!(
+            recheck_due(&warning, PROBLEM_RECHECK),
+            "a warning the user may have granted is re-read"
+        );
+        assert!(
+            !recheck_due(&[], Duration::from_secs(60)),
+            "a clean start costs no permission calls"
+        );
+    }
+
+    #[test]
+    fn the_settings_window_stays_managed_and_follows_the_active_space() {
+        assert_eq!(
+            COLLECTION_MOVE_TO_ACTIVE_SPACE, 2,
+            "NSWindowCollectionBehaviorMoveToActiveSpace"
+        );
+        assert_eq!(COLLECTION_MANAGED, 4, "NSWindowCollectionBehaviorManaged");
+        assert_eq!(
+            COLLECTION_PARTICIPATES_IN_CYCLE, 32,
+            "NSWindowCollectionBehaviorParticipatesInCycle"
+        );
+        assert_eq!(
+            COLLECTION_FULL_SCREEN_AUXILIARY, 256,
+            "NSWindowCollectionBehaviorFullScreenAuxiliary"
+        );
+        assert_eq!(
+            SETTINGS_COLLECTION_BEHAVIOR, 294,
+            "a managed window that follows the user onto a full-screen Space"
+        );
     }
 
     #[test]
