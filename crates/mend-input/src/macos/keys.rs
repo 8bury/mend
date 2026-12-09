@@ -236,14 +236,53 @@ unsafe extern "C" fn answer_layout_query(context: *mut c_void) {
 }
 
 fn lookup_key_code(character: char) -> Option<u16> {
-    let source = layout_source()?;
-    let layout = layout_bytes(&source)?;
+    let current = current_layout_source();
+    let ascii = ascii_capable_source();
+    let layouts = [
+        current.as_ref().and_then(layout_bytes),
+        ascii.as_ref().and_then(layout_bytes),
+    ];
+    layout_fallbacks(layouts[0].is_some(), layouts[1].is_some())
+        .iter()
+        .filter_map(|kind| layouts[kind.slot()])
+        .find_map(|layout| key_from_layout(layout, character))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LayoutKind {
+    Current,
+    AsciiCapable,
+}
+
+impl LayoutKind {
+    const fn slot(self) -> usize {
+        match self {
+            Self::Current => 0,
+            Self::AsciiCapable => 1,
+        }
+    }
+}
+
+const CURRENT_THEN_ASCII: [LayoutKind; 2] = [LayoutKind::Current, LayoutKind::AsciiCapable];
+const CURRENT_ONLY: [LayoutKind; 1] = [LayoutKind::Current];
+const ASCII_ONLY: [LayoutKind; 1] = [LayoutKind::AsciiCapable];
+const NO_LAYOUT: [LayoutKind; 0] = [];
+
+const fn layout_fallbacks(current_layout: bool, ascii_capable: bool) -> &'static [LayoutKind] {
+    match (current_layout, ascii_capable) {
+        (true, true) => &CURRENT_THEN_ASCII,
+        (true, false) => &CURRENT_ONLY,
+        (false, true) => &ASCII_ONLY,
+        (false, false) => &NO_LAYOUT,
+    }
+}
+
+fn key_from_layout(layout: *const u8, character: char) -> Option<u16> {
     resolved_key_code(
         |key_code| translated(layout, key_code, COMMAND_MODIFIER_STATE),
         |key_code| translated(layout, key_code, NO_MODIFIER_STATE),
         character,
     )
-    .or_else(|| ascii_capable_key_code(character))
 }
 
 fn resolved_key_code(
@@ -277,11 +316,9 @@ impl Drop for LayoutSource {
     }
 }
 
-fn layout_source() -> Option<LayoutSource> {
-    let current = unsafe { TISCopyCurrentKeyboardLayoutInputSource() };
-    (!current.is_null())
-        .then_some(LayoutSource(current))
-        .or_else(ascii_capable_source)
+fn current_layout_source() -> Option<LayoutSource> {
+    let source = unsafe { TISCopyCurrentKeyboardLayoutInputSource() };
+    (!source.is_null()).then_some(LayoutSource(source))
 }
 
 fn ascii_capable_source() -> Option<LayoutSource> {
@@ -296,18 +333,6 @@ fn layout_bytes(source: &LayoutSource) -> Option<*const u8> {
     }
     let bytes = unsafe { CFDataGetBytePtr(data) };
     (!bytes.is_null()).then_some(bytes)
-}
-
-fn ascii_capable_key_code(character: char) -> Option<u16> {
-    if !character.is_ascii_alphabetic() {
-        return None;
-    }
-    let source = ascii_capable_source()?;
-    let layout = layout_bytes(&source)?;
-    typed_key_code(
-        |key_code| translated(layout, key_code, NO_MODIFIER_STATE),
-        character,
-    )
 }
 
 fn translated(layout: *const u8, key_code: u16, modifier_state: u32) -> Option<String> {
@@ -487,6 +512,42 @@ mod tests {
         assert_eq!(typed_key_code(&dvorak, PASTE), Some(47));
         assert_eq!(typed_key_code(&dvorak, SELECT_ALL), Some(0));
         assert_eq!(typed_key_code(&dvorak, COPY), Some(8));
+    }
+
+    #[test]
+    fn an_input_source_without_layout_data_falls_back_to_the_ascii_capable_layout() {
+        assert_eq!(
+            layout_fallbacks(false, true),
+            &[LayoutKind::AsciiCapable],
+            "an IME carries no key layout, so its keyboard layout is the ASCII-capable one"
+        );
+    }
+
+    #[test]
+    fn a_keyboard_layout_is_read_before_the_ascii_capable_one() {
+        assert_eq!(
+            layout_fallbacks(true, true),
+            &[LayoutKind::Current, LayoutKind::AsciiCapable]
+        );
+        assert_eq!(layout_fallbacks(true, false), &[LayoutKind::Current]);
+    }
+
+    #[test]
+    fn a_system_without_a_layout_to_read_locates_no_key() {
+        assert!(layout_fallbacks(false, false).is_empty());
+    }
+
+    #[test]
+    fn an_ime_leaves_the_ascii_capable_layout_to_name_the_key() {
+        let ime = layout_of(&[]);
+        let azerty = layout_of(&[(0, "a"), (8, "c"), (9, "v")]);
+
+        assert_eq!(
+            resolved_key_code(&ime, &azerty, SELECT_ALL),
+            Some(0),
+            "the ASCII-capable layout answers for the IME instead of the ANSI table"
+        );
+        assert_eq!(resolved_key_code(&ime, &azerty, PASTE), Some(9));
     }
 
     #[test]
