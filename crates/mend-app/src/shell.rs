@@ -433,13 +433,25 @@ pub fn window(problems: Vec<String>) -> AnyWindowSpec {
     WindowSpec::from_app("mend", app).boxed()
 }
 
-#[cfg(target_os = "macos")]
-const MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
+#[cfg(any(target_os = "macos", test))]
+const COLLECTION_MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
+#[cfg(any(target_os = "macos", test))]
+const COLLECTION_MANAGED: usize = 1 << 2;
+#[cfg(any(target_os = "macos", test))]
+const COLLECTION_PARTICIPATES_IN_CYCLE: usize = 1 << 5;
+#[cfg(any(target_os = "macos", test))]
+const COLLECTION_FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+
+#[cfg(any(target_os = "macos", test))]
+const SETTINGS_COLLECTION_BEHAVIOR: usize = COLLECTION_MOVE_TO_ACTIVE_SPACE
+    | COLLECTION_MANAGED
+    | COLLECTION_PARTICIPATES_IN_CYCLE
+    | COLLECTION_FULL_SCREEN_AUXILIARY;
 
 #[cfg(target_os = "macos")]
 fn settings_window(ui: Ui) -> WindowSpec<Ui> {
     settings::window_spec(ui)
-        .macos_window(rune::MacWindowOptions::default().collection_behavior(MOVE_TO_ACTIVE_SPACE))
+        .macos_window(rune::MacWindowOptions::default().collection_behavior(SETTINGS_COLLECTION_BEHAVIOR))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -792,6 +804,27 @@ mod tests {
         assert_eq!(line, "Mend is in the menu bar");
         #[cfg(not(target_os = "macos"))]
         assert_eq!(line, "Mend is in the tray");
+    }
+
+    #[test]
+    fn the_settings_window_stays_managed_and_follows_the_active_space() {
+        assert_eq!(
+            COLLECTION_MOVE_TO_ACTIVE_SPACE, 2,
+            "NSWindowCollectionBehaviorMoveToActiveSpace"
+        );
+        assert_eq!(COLLECTION_MANAGED, 4, "NSWindowCollectionBehaviorManaged");
+        assert_eq!(
+            COLLECTION_PARTICIPATES_IN_CYCLE, 32,
+            "NSWindowCollectionBehaviorParticipatesInCycle"
+        );
+        assert_eq!(
+            COLLECTION_FULL_SCREEN_AUXILIARY, 256,
+            "NSWindowCollectionBehaviorFullScreenAuxiliary"
+        );
+        assert_eq!(
+            SETTINGS_COLLECTION_BEHAVIOR, 294,
+            "a managed window that follows the user onto a full-screen Space"
+        );
     }
 
     #[test]
