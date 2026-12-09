@@ -36,6 +36,39 @@ also, you can choose to use an optional grammar model, which can be quite useful
 
 the models are downloaded from huggingface and are completely optional.
 
-currently, only tested on arch linux.
+## install
+
+download the package for your platform from
+[releases](https://github.com/8bury/mend/releases/latest); linux and windows instructions are in the
+release notes.
+
+currently, only tested on arch linux. macOS on apple silicon builds and ships too, arm64 only, the
+release notes say why.
+
+### macOS (apple silicon)
+
+1. open the `.dmg` and drag **Mend.app** to **Applications**. needs macOS 15 or newer.
+2. mend is signed but not notarized (that needs a paid apple developer account), so macOS blocks the
+   first launch. that is expected, your download is fine. open mend once, let macOS refuse it, then
+   click **Open Anyway** in **System Settings > Privacy & Security**. control-click > open does not
+   get you past gatekeeper on macOS 15 and later. or skip the dialog:
+
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/Mend.app
+   ```
+
+3. grant **Accessibility** in **System Settings > Privacy & Security > Accessibility**. mend needs it
+   to read and replace your selection, and only you can grant it. on macOS 27.3 and later, grant
+   **System & App Protection Override** in the same pane too, then restart mend.
+
+the signing certificate is the same in every release, so you grant accessibility once, not after
+every update.
+
+the `mend` command line tool ships inside the bundle and is not on your `PATH`:
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo ln -sf /Applications/Mend.app/Contents/MacOS/mend /usr/local/bin/mend
+```
 
 contributions are welcome :)

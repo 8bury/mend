@@ -53,6 +53,27 @@ macOS and Windows need nothing beyond Rust.
 cargo run -p mend-app
 ```
 
+On macOS, `cargo run -p mend-app` gives you an ad-hoc signed binary, and macOS ties the
+**Accessibility** grant to the signature. Every rebuild is a new hash, so the next run has no
+permission while **System Settings > Privacy & Security > Accessibility** still lists mend as
+enabled, and the app reports that it needs Accessibility. After a rebuild, switch mend off and on in
+that list, remove the stale entry and add the new binary, or drop mend's grant and give it again:
+
+```bash
+tccutil reset Accessibility app.mend
+```
+
+`app.mend` is the bundle id in [packaging/macos/Info.plist](packaging/macos/Info.plist), which is
+also why `tccutil` only reaches the packaged app: a `cargo run` binary has no bundle id. For the menu
+bar (`LSUIElement`), launch at login or the DMG, test the bundle instead. It is ad-hoc signed too, so
+a rebuild needs the same re-grant.
+
+```bash
+cargo build --release -p mend-app -p mend-cli --bin mend-app --bin mend
+bash scripts/package-macos.sh arm64
+open target/packaging/macos-arm64/Mend.app
+```
+
 The quickest way to try a change to the checker is the CLI:
 
 ```bash
