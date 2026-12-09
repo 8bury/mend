@@ -19,6 +19,9 @@ const BUSY_TICK: Duration = Duration::from_millis(25);
 const IDLE_TICK: Duration = Duration::from_millis(200);
 const QUIT_GRACE: Duration = Duration::from_secs(3);
 const STOPPED: &str = "the checker is not responding, reopen Mend";
+#[cfg(target_os = "macos")]
+const ICON: u32 = 44;
+#[cfg(not(target_os = "macos"))]
 const ICON: u32 = 32;
 
 pub struct Shell {
@@ -450,8 +453,9 @@ const SETTINGS_COLLECTION_BEHAVIOR: usize = COLLECTION_MOVE_TO_ACTIVE_SPACE
 
 #[cfg(target_os = "macos")]
 fn settings_window(ui: Ui) -> WindowSpec<Ui> {
-    settings::window_spec(ui)
-        .macos_window(rune::MacWindowOptions::default().collection_behavior(SETTINGS_COLLECTION_BEHAVIOR))
+    settings::window_spec(ui).macos_window(
+        rune::MacWindowOptions::default().collection_behavior(SETTINGS_COLLECTION_BEHAVIOR),
+    )
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -769,12 +773,11 @@ mod tests {
         assert!(silent.contains("window"), "{silent}");
     }
 
-
     #[test]
     fn the_tray_icon_draws_the_highlight_and_caret_mark() {
-        let pixels = icon_pixels(ICON, 255);
-        assert_eq!(pixels.len() as u32, ICON * ICON * 4);
-        let alpha = |x: u32, y: u32| pixels[((y * ICON + x) * 4 + 3) as usize];
+        let pixels = icon_pixels(32, 255);
+        assert_eq!(pixels.len() as u32, 32 * 32 * 4);
+        let alpha = |x: u32, y: u32| pixels[((y * 32 + x) * 4 + 3) as usize];
         assert_eq!(alpha(0, 0), 0, "the corner stays clear");
         assert!(alpha(5, 16) > 200, "the left highlight block is solid");
         assert_eq!(alpha(7, 16), 0, "the gap left of the caret stays clear");
@@ -784,6 +787,16 @@ mod tests {
         );
         assert!(alpha(11, 16) < 40, "the gap right of the caret stays clear");
         assert!(alpha(20, 16) > 200, "the right highlight block is solid");
+    }
+
+    #[test]
+    fn the_menu_bar_icon_is_drawn_for_a_retina_bar() {
+        let pixels = icon_pixels(ICON, 255);
+        assert_eq!(pixels.len() as u32, ICON * ICON * 4);
+        #[cfg(target_os = "macos")]
+        assert_eq!(ICON, 44, "22 points at 2x");
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(ICON, 32);
     }
 
     #[test]
