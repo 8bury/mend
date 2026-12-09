@@ -3,7 +3,10 @@ use std::ptr;
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
-use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPasteboardWriting};
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardAccessBehavior, NSPasteboardItem, NSPasteboardTypeString,
+    NSPasteboardWriting,
+};
 use objc2_foundation::{NSArray, NSData, NSString};
 
 use crate::Error;
@@ -29,6 +32,8 @@ const DUPLICATE_PASTEBOARD_FLAVOR: i32 = -25134;
 const CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 
 const CAP: usize = 32 * 1024 * 1024;
+
+const BLOCKED: &str = "macOS blocked Mend from reading the clipboard: allow Mend in System Settings > Privacy & Security > Paste from Other Apps";
 
 const TEXT_FLAVORS: [&str; 4] = [
     "public.utf8-plain-text",
@@ -146,6 +151,9 @@ impl Drop for PasteboardHandle {
 
 pub(crate) fn snapshot() -> Result<Snapshot, Error> {
     autoreleasepool(|_| {
+        if let Some(error) = denial(access_behavior()) {
+            return Err(error);
+        }
         let pasteboard = open()?;
         unsafe { PasteboardSynchronize(pasteboard.0) };
         let mut item_count = 0;
@@ -339,10 +347,30 @@ fn is_unfulfilled_file_promise(flags: u32, data_type: &str) -> bool {
 pub(crate) fn text() -> Result<Option<String>, Error> {
     autoreleasepool(|_| {
         let pasteboard = NSPasteboard::generalPasteboard();
-        Ok(pasteboard
+        let text = pasteboard
             .stringForType(unsafe { NSPasteboardTypeString })
-            .map(|text| text.to_string()))
+            .map(|text| text.to_string());
+        if text.is_none()
+            && let Some(error) = denial(access_behavior())
+        {
+            return Err(error);
+        }
+        Ok(text)
     })
+}
+
+fn access_behavior() -> NSPasteboardAccessBehavior {
+    if !objc2::available!(macos = 15.4) {
+        return NSPasteboardAccessBehavior::Default;
+    }
+    NSPasteboard::generalPasteboard().accessBehavior()
+}
+
+fn denial(behavior: NSPasteboardAccessBehavior) -> Option<Error> {
+    if behavior != NSPasteboardAccessBehavior::AlwaysDeny {
+        return None;
+    }
+    Some(Error::Failed(BLOCKED.to_owned()))
 }
 
 pub(crate) fn change_count() -> Result<u64, Error> {
@@ -596,6 +624,26 @@ mod tests {
         );
         assert!(preferred("public.plain-text").is_some());
         assert_eq!(preferred("public.rtf"), None);
+    }
+
+    #[test]
+    fn only_a_pasteboard_the_user_denied_is_reported_as_blocked() {
+        let denied = denial(NSPasteboardAccessBehavior::AlwaysDeny).expect("a denied pasteboard");
+
+        assert!(
+            denied.to_string().contains("Paste from Other Apps"),
+            "the message names the System Settings pane: {denied}"
+        );
+        for allowed in [
+            NSPasteboardAccessBehavior::Default,
+            NSPasteboardAccessBehavior::Ask,
+            NSPasteboardAccessBehavior::AlwaysAllow,
+        ] {
+            assert!(
+                denial(allowed).is_none(),
+                "an empty clipboard is not a blocked one: {allowed:?}"
+            );
+        }
     }
 
     #[test]
