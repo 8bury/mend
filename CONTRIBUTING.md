@@ -64,9 +64,9 @@ tccutil reset Accessibility app.mend
 ```
 
 `app.mend` is the bundle id in [packaging/macos/Info.plist](packaging/macos/Info.plist), which is
-also why `tccutil` only reaches the packaged app: a `cargo run` binary has no bundle id. For the menu
-bar (`LSUIElement`), launch at login or the DMG, test the bundle instead. It is ad-hoc signed too, so
-a rebuild needs the same re-grant.
+also why `tccutil` only reaches the packaged app: a `cargo run` binary has no bundle id. For anything
+the bundle decides, the menu bar (`LSUIElement`), launch at login or the DMG itself, build it
+instead. It is ad-hoc signed too, so a rebuild needs the same re-grant.
 
 ```bash
 cargo build --release -p mend-app -p mend-cli --bin mend-app --bin mend
