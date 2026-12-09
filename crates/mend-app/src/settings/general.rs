@@ -161,16 +161,23 @@ fn startup_section(ui: &Ui, p: Paint) -> El {
             .build(p.k)
             .key("login-switch")
     } else {
-        lines.push(layout::description(
-            p,
-            ui.login_note.clone().unwrap_or_else(|| {
-                "This desktop does not let Mend start with your session.".to_string()
-            }),
-        ));
+        let note = ui
+            .login_note
+            .clone()
+            .unwrap_or_else(|| startup_note(cfg!(target_os = "macos")).to_string());
+        lines.push(layout::description(p, note));
         rune::el().key("login-none")
     };
     let row = layout::plain_row(p, "login", "Launch at login", lines, control);
     layout::section(p, "startup", "Startup", vec![row])
+}
+
+fn startup_note(macos: bool) -> &'static str {
+    if macos {
+        "Launch at login works only when Mend runs from Applications."
+    } else {
+        "This desktop does not let Mend start with your session."
+    }
 }
 
 fn setup_section(ui: &Ui, p: Paint) -> El {
@@ -315,6 +322,46 @@ mod tests {
             label[0] + label[2],
             card[0] + card[2]
         );
+    }
+
+    #[test]
+    fn the_startup_row_names_the_macos_reason_when_it_cannot_start_at_login() {
+        assert!(
+            startup_note(true).contains("Applications"),
+            "macOS is about where the app runs from, not about the desktop"
+        );
+        assert!(!startup_note(true).contains("This desktop"));
+        assert_eq!(
+            startup_note(false),
+            "This desktop does not let Mend start with your session."
+        );
+    }
+
+    #[test]
+    fn the_startup_row_says_why_launch_at_login_is_unavailable() {
+        let mut state = Ui::detached();
+        state.pane = Pane::General;
+        state.dark = Some(true);
+        state.login_supported = false;
+        state.login_note = Some("Move Mend to Applications to start at login.".to_string());
+        let mut rt = Runtime::new(
+            state,
+            view,
+            (860.0, 620.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        assert!(rt.find("login-none").is_some());
+        let shown = rt
+            .elements()
+            .into_iter()
+            .filter(|e| e.path.contains("login"))
+            .filter_map(|e| e.text)
+            .any(|words| words.contains("Move Mend to Applications"));
+        assert!(shown, "the row says where Mend has to live");
     }
 
     #[test]
