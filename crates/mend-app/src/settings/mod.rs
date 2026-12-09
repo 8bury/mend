@@ -630,6 +630,12 @@ fn nav_row(ui: &Ui, p: Paint, pane: Pane) -> El {
     )
 }
 
+fn quit_mend(ui: &mut Ui, tx: &mut Tx) {
+    if !ui.quit() {
+        tx.quit();
+    }
+}
+
 fn quit_row(p: Paint) -> El {
     row()
         .key("quit")
@@ -641,11 +647,7 @@ fn quit_row(p: Paint) -> El {
         .radius(p.k.radius.sm)
         .hover(p.k.c.hover)
         .press(p.k.c.pressed)
-        .on_press_tx(|ui: &mut Ui, tx: &mut Tx| {
-            if !ui.quit() {
-                tx.quit();
-            }
-        })
+        .on_press_tx(quit_mend)
         .child(
             text("Quit Mend")
                 .key("label")
@@ -962,6 +964,10 @@ fn desktop_floats_windows(desktops: &str) -> bool {
 
 pub fn window_spec(ui: Ui) -> WindowSpec<Ui> {
     let mut app = App::new(spec()).init(move || ui);
+    #[cfg(target_os = "macos")]
+    {
+        app = app.menu_item(quit_menu_item());
+    }
     let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     if !desktop_floats_windows(&desktops) {
         app = app.float_on_open();
@@ -973,10 +979,27 @@ pub fn window_spec(ui: Ui) -> WindowSpec<Ui> {
     WindowSpec::from_app("settings", app).options(options)
 }
 
+#[cfg(any(target_os = "macos", test))]
+const QUIT_CHORD: &str = "super+q";
+
+#[cfg(target_os = "macos")]
+fn quit_menu_item() -> rune::MenuItem<Ui> {
+    let cmd_q: Shortcut = QUIT_CHORD.parse().expect("the quit chord parses");
+    rune::MenuItem::new("Quit Mend", quit_mend)
+        .id("quit")
+        .key_equivalent(cmd_q)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rune::{Env, Runtime};
+
+    #[test]
+    fn the_quit_menu_chord_is_command_q() {
+        let cmd_q: Shortcut = QUIT_CHORD.parse().expect("the quit chord parses");
+        assert_eq!(cmd_q.to_string(), "super+q", "⌘ alone, on the Q key");
+    }
 
     #[test]
     fn tiling_desktops_float_the_window_and_floating_desktops_do_not() {
