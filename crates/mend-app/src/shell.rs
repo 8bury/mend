@@ -18,6 +18,8 @@ use crate::worker;
 const BUSY_TICK: Duration = Duration::from_millis(25);
 const IDLE_TICK: Duration = Duration::from_millis(200);
 const QUIT_GRACE: Duration = Duration::from_secs(3);
+#[cfg(any(target_os = "macos", test))]
+const PROBLEM_RECHECK: Duration = Duration::from_secs(3);
 const STOPPED: &str = "the checker is not responding, reopen Mend";
 #[cfg(target_os = "macos")]
 const ICON: u32 = 44;
@@ -32,6 +34,8 @@ pub struct Shell {
     inbox: Receiver<Event>,
     tray: Option<Tray>,
     problems: Vec<String>,
+    #[cfg(target_os = "macos")]
+    problems_checked: Instant,
     app: Option<AppHandle<Shell>>,
     settings: Option<AppHandle<Ui>>,
     started: Instant,
@@ -64,6 +68,8 @@ impl Shell {
             inbox,
             tray: None,
             problems,
+            #[cfg(target_os = "macos")]
+            problems_checked: Instant::now(),
             app,
             settings: None,
             started: Instant::now(),
@@ -210,6 +216,11 @@ impl Shell {
         if self.note_popup() {
             self.refresh_menu();
         }
+        #[cfg(target_os = "macos")]
+        if self.recheck_problems() {
+            self.refresh_menu();
+            self.show_problems();
+        }
         let mut events: Vec<Event> = Vec::new();
         while let Ok(event) = self.inbox.try_recv() {
             events.push(event);
@@ -241,6 +252,30 @@ impl Shell {
         }
         self.popup_problem = wanted;
         true
+    }
+
+    #[cfg(target_os = "macos")]
+    fn recheck_problems(&mut self) -> bool {
+        if !recheck_due(&self.problems, self.problems_checked.elapsed()) {
+            return false;
+        }
+        self.problems_checked = Instant::now();
+        let problems = mend_input::problems();
+        if problems == self.problems {
+            return false;
+        }
+        self.problems = problems;
+        true
+    }
+
+    #[cfg(target_os = "macos")]
+    fn show_problems(&self) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        let problems = self.problems.clone();
+        settings.update(move |ui, _| ui.problems = problems);
+        settings.wake();
     }
 
     fn refresh_menu(&self) {
@@ -357,6 +392,11 @@ fn popup_problem(availability: rune::Availability, failure: Option<String>) -> O
         Some(reason) => format!("the review popup could not open: {reason}"),
         None => "the review popup could not open: no window could be shown".to_string(),
     })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn recheck_due(warnings: &[String], since: Duration) -> bool {
+    !warnings.is_empty() && since >= PROBLEM_RECHECK
 }
 
 fn reopened(shell: &mut Shell, _visible: bool, _tx: &mut Tx) -> bool {
@@ -817,6 +857,23 @@ mod tests {
         assert_eq!(line, "Mend is in the menu bar");
         #[cfg(not(target_os = "macos"))]
         assert_eq!(line, "Mend is in the tray");
+    }
+
+    #[test]
+    fn a_warning_is_asked_about_again_only_while_it_lasts() {
+        let warning = vec!["Mend needs Accessibility access".to_string()];
+        assert!(
+            !recheck_due(&warning, Duration::ZERO),
+            "the menu is not rebuilt on every tick"
+        );
+        assert!(
+            recheck_due(&warning, PROBLEM_RECHECK),
+            "a warning the user may have granted is re-read"
+        );
+        assert!(
+            !recheck_due(&[], Duration::from_secs(60)),
+            "a clean start costs no permission calls"
+        );
     }
 
     #[test]
