@@ -29,6 +29,7 @@ use layout::{NAV_GAP, Paint, ROW_H_COMPACT, SIDEBAR_W};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TRY_DELAY: f64 = 0.18;
+const LOGIN_TICK: f64 = 2.0;
 const KEY_TICK: Duration = Duration::from_millis(400);
 const DOWNLOAD_TICK: Duration = Duration::from_millis(80);
 
@@ -152,6 +153,7 @@ pub struct Ui {
     pub asked: String,
     pub picker: PickerState,
     due: Option<(String, f64)>,
+    login_clock: f64,
     persisted: Saved,
     download_pick: Option<ModelId>,
     installed: bool,
@@ -212,6 +214,7 @@ impl Ui {
             asked: String::new(),
             picker: PickerState::default(),
             due: None,
+            login_clock: 0.0,
             persisted,
             download_pick: None,
             installed: false,
@@ -224,19 +227,18 @@ impl Ui {
         ui
     }
 
-    fn refresh_login(&mut self) {
-        match self.store.login() {
-            Ok(login) => {
-                self.login_on = login.on;
-                self.login_note = login.note;
-                self.login_error = None;
-            }
-            Err(message) => {
-                self.login_on = false;
-                self.login_note = None;
-                self.login_error = Some(message);
-            }
+    fn refresh_login(&mut self) -> bool {
+        let (on, note, error) = match self.store.login() {
+            Ok(login) => (login.on, login.note, None),
+            Err(message) => (false, None, Some(message)),
+        };
+        let changed = self.login_on != on || self.login_note != note || self.login_error != error;
+        if changed {
+            self.login_on = on;
+            self.login_note = note;
+            self.login_error = error;
         }
+        changed
     }
 
     pub fn on_quit(&mut self, ask: impl Fn() + Send + Sync + 'static) {
@@ -272,6 +274,7 @@ impl Ui {
     pub fn show(&mut self, pane: Pane) {
         self.pane = pane;
         self.words_changed();
+        self.refresh_login();
         #[cfg(target_os = "macos")]
         drop_builtin_quit();
     }
@@ -350,7 +353,9 @@ impl Ui {
 
     pub fn toggle_login(&mut self, on: bool) {
         match self.store.set_login(on) {
-            Ok(()) => self.refresh_login(),
+            Ok(()) => {
+                self.refresh_login();
+            }
             Err(message) => self.login_error = Some(message),
         }
     }
@@ -826,6 +831,10 @@ fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
     }
     if ui.shortcut_error.is_none() && !ui.keys.resolved() {
         tx.wake_after(KEY_TICK);
+    }
+    if ui.login_supported && clock - ui.login_clock >= LOGIN_TICK {
+        ui.login_clock = clock;
+        changed |= ui.refresh_login();
     }
     if let Some(attempt) = ui.link.take() {
         ui.adopt(attempt);
@@ -2314,6 +2323,38 @@ mod tests {
                 note: None
             })
         );
+    }
+
+    #[test]
+    fn opening_the_settings_window_rereads_the_login_item() {
+        let store = Memory::default();
+        let switch = store.login_switch();
+        let mut state = login_ui(store);
+        assert!(state.login_on);
+        switch.set(Some(crate::login_item::Login {
+            on: false,
+            note: None,
+        }));
+        state.show(Pane::General);
+        assert!(!state.login_on, "the row follows System Settings");
+        switch.set(Some(approval()));
+        state.show(Pane::General);
+        assert!(state.login_on);
+        assert!(state.login_note.is_some(), "and says what to approve");
+    }
+
+    #[test]
+    fn a_later_frame_picks_up_a_login_change_made_meanwhile() {
+        let store = Memory::default();
+        let switch = store.login_switch();
+        let mut rt = frame(login_ui(store));
+        assert!(rt.state.login_on);
+        switch.set(Some(crate::login_item::Login {
+            on: false,
+            note: None,
+        }));
+        rt.frame(LOGIN_TICK);
+        assert!(!rt.state.login_on, "a later frame rereads the login item");
     }
 
     #[test]
