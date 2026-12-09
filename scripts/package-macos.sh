@@ -159,8 +159,23 @@ install -m644 README.md "$app/Contents/Resources/README.md"
 
 # A stable identity keeps the Accessibility grant across updates: macOS ties the
 # grant to the signing certificate. Ad-hoc ("-") ties it to the binary's hash,
-# so every new build looks like a different app. Local builds stay ad-hoc.
-sign_id="${MEND_SIGN_IDENTITY:--}"
+# so every new build looks like a different app. Local builds stay ad-hoc, but a
+# CI build must name the certificate: an unset value there fails instead of
+# silently shipping an ad-hoc app. Pass "-" to ask for ad-hoc on purpose.
+in_ci=0
+if [[ -n "${CI+set}" || -n "${GITHUB_ACTIONS+set}" ]]; then
+  in_ci=1
+fi
+if [[ -z "${MEND_SIGN_IDENTITY:-}" ]]; then
+  if [[ "$in_ci" -eq 1 ]]; then
+    echo "MEND_SIGN_IDENTITY is unset: refusing to ad-hoc sign a CI build." >&2
+    echo "The Accessibility grant is tied to the certificate. Pass the signing identity, or \"-\" to ad-hoc on purpose." >&2
+    exit 1
+  fi
+  sign_id="-"
+else
+  sign_id="$MEND_SIGN_IDENTITY"
+fi
 for dylib in "$app"/Contents/Frameworks/*; do
   if [[ -f "$dylib" ]]; then
     codesign --force --sign "$sign_id" "$dylib"

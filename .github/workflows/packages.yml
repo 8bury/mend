@@ -244,13 +244,26 @@ jobs:
           security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          security find-certificate -c "Mend Code Signing" -p "$keychain" > "$RUNNER_TEMP/signing.pem"
+          if ! security find-certificate -c "Mend Code Signing" -p "$keychain" > "$RUNNER_TEMP/signing.pem"; then
+            echo "The Mend Code Signing certificate is not in the imported keychain" >&2
+            exit 1
+          fi
+          if [[ ! -s "$RUNNER_TEMP/signing.pem" ]]; then
+            echo "The Mend Code Signing certificate exported to an empty file" >&2
+            exit 1
+          fi
           sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/signing.pem"
           identity=$(openssl x509 -in "$RUNNER_TEMP/signing.pem" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')
+          if [[ -z "$identity" ]]; then
+            echo "Could not read the SHA-1 fingerprint of the Mend Code Signing certificate" >&2
+            exit 1
+          fi
           rm -f "$RUNNER_TEMP/signing.p12"
           echo "MEND_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
       - name: Package .app and .dmg
-        run: bash scripts/package-macos.sh arm64
+        run: |
+          bash scripts/package-macos.sh arm64
+          codesign -dv target/packaging/macos-arm64/Mend.app 2>&1 | grep -q 'Authority=Mend Code Signing'
       - uses: actions/upload-artifact@v7
         with:
           name: mend-macos-arm64
