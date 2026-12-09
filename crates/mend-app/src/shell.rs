@@ -166,7 +166,13 @@ impl Shell {
         let Some(overlay) = self.overlay.clone() else {
             return false;
         };
+        #[cfg(target_os = "macos")]
+        overlay::place(&overlay);
+        let hides = overlay::hides_to_release_keys(keys, self.keys);
         overlay.update(move |card, _| card.state = state);
+        if hides {
+            return self.hide();
+        }
         overlay.show();
         if keys {
             overlay.request_keys();
