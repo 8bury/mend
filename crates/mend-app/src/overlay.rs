@@ -112,11 +112,21 @@ pub fn spec() -> ConfiguredOverlay<Card> {
         });
     #[cfg(target_os = "windows")]
     let overlay = overlay.release_gpu_when_hidden();
-    overlay.on_key(key).on_availability(available)
+    overlay
+        .on_key(key)
+        .on_focus(focus)
+        .on_availability(available)
 }
 
 fn available(_card: &mut Card, availability: rune::Availability, _: &mut Tx) {
     eprintln!("mend: popup {availability:?}");
+}
+
+fn focus(card: &mut Card, focused: bool, _: &mut Tx) {
+    if focused || !KEEPS_KEYS_UNTIL_HIDDEN {
+        return;
+    }
+    let _ = card.press.send(Event::Unfocused);
 }
 
 #[cfg(target_os = "macos")]

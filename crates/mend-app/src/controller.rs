@@ -24,6 +24,7 @@ pub enum Event {
     Failed(String),
     Unavailable(String),
     Hidden,
+    Unfocused,
     Tick(u64),
 }
 
@@ -136,6 +137,7 @@ impl Controller {
             Event::Released => Vec::new(),
             Event::Tried(_) => Vec::new(),
             Event::Hidden => self.hidden(),
+            Event::Unfocused => self.unfocused(),
             Event::Tick(now) => self.tick(now),
         }
     }
@@ -428,6 +430,13 @@ impl Controller {
                 vec![Effect::Replace(self.session, text)]
             }
         }
+    }
+
+    fn unfocused(&mut self) -> Vec<Effect> {
+        if !matches!(self.phase, Phase::Reviewing | Phase::Refreshing { .. }) {
+            return Vec::new();
+        }
+        self.cancel()
     }
 
     fn tick(&mut self, now: u64) -> Vec<Effect> {
@@ -1236,6 +1245,68 @@ mod tests {
                 .iter()
                 .any(|issue| issue.choice.starts_with("applied:")),
             "{entry:#?}"
+        );
+    }
+
+    #[test]
+    fn the_review_cancels_when_the_panel_loses_the_keys() {
+        let mut wire = reading();
+        wire.send(Event::Trigger);
+        wire.settle();
+        assert!(wire.keys, "the review holds the keys");
+        wire.send(Event::Unfocused);
+        assert_eq!(wire.ui(), [Effect::Hide], "the card goes away");
+        wire.send(Event::Hidden);
+        wire.run();
+        assert_eq!(
+            wire.worker.input().cancelled,
+            [SPELLING.to_string()],
+            "the clipboard comes back"
+        );
+        let entries = recorded(&mut wire);
+        assert_eq!(entries.len(), 1, "{entries:#?}");
+        assert_eq!(entries[0].outcome, "canceled");
+    }
+
+    #[test]
+    fn a_check_and_a_card_ignore_the_panel_losing_the_keys() {
+        let mut controller = Controller::new();
+        controller.event(Event::Tick(0));
+        controller.event(Event::Trigger);
+        controller.event(Event::Captured(1, Ok(SPELLING.to_string())));
+        assert!(
+            controller.event(Event::Unfocused).is_empty(),
+            "a check that is already running still finishes"
+        );
+        let shown = controller.event(Event::Failed("the checker stopped".to_string()));
+        assert!(
+            matches!(
+                shown.last(),
+                Some(Effect::Show {
+                    state: State::Error(_),
+                    keys: false
+                })
+            ),
+            "{shown:?}"
+        );
+        assert!(
+            controller.event(Event::Unfocused).is_empty(),
+            "a card that takes no keys was never focused"
+        );
+    }
+
+    #[test]
+    fn adding_a_word_stops_when_the_panel_loses_the_keys() {
+        let mut wire = reading();
+        wire.send(Event::Trigger);
+        wire.settle();
+        wire.send(Event::Outcome(Outcome::AddWord("apreciate".to_string())));
+        assert!(wire.ui().is_empty(), "the review stays up while it looks");
+        wire.send(Event::Unfocused);
+        assert_eq!(
+            wire.ui(),
+            [Effect::Hide],
+            "the refresh gives up with the keys"
         );
     }
 
