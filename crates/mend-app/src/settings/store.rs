@@ -1,10 +1,11 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use mend_core::settings::{self, Loaded, Settings};
 use mend_core::user_words;
 
-use crate::login_item;
+use crate::login_item::{self, Login};
 
 pub trait Store: Send {
     fn report(&self) -> Loaded {
@@ -19,7 +20,7 @@ pub trait Store: Send {
     fn add_word(&self, word: &str) -> Result<bool, String>;
     fn remove_word(&self, word: &str) -> Result<bool, String>;
     fn login_supported(&self) -> bool;
-    fn login_enabled(&self) -> Result<bool, String>;
+    fn login(&self) -> Result<Login, String>;
     fn set_login(&self, on: bool) -> Result<(), String>;
     fn folder(&self) -> Option<PathBuf>;
 }
@@ -83,8 +84,8 @@ impl Store for Disk {
         login_item::supported()
     }
 
-    fn login_enabled(&self) -> Result<bool, String> {
-        login_item::enabled()
+    fn login(&self) -> Result<Login, String> {
+        login_item::login()
     }
 
     fn set_login(&self, on: bool) -> Result<(), String> {
@@ -96,11 +97,41 @@ impl Store for Disk {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct LoginSwitch(Arc<Mutex<Option<Login>>>);
+
+impl LoginSwitch {
+    pub fn on() -> Self {
+        LoginSwitch::of(Some(Login {
+            on: true,
+            note: None,
+        }))
+    }
+
+    pub fn unsupported() -> Self {
+        LoginSwitch::of(None)
+    }
+
+    fn of(login: Option<Login>) -> Self {
+        LoginSwitch(Arc::new(Mutex::new(login)))
+    }
+
+    pub fn set(&self, login: Option<Login>) {
+        if let Ok(mut slot) = self.0.lock() {
+            *slot = login;
+        }
+    }
+
+    pub fn get(&self) -> Option<Login> {
+        self.0.lock().ok().and_then(|slot| slot.clone())
+    }
+}
+
 pub struct Memory {
     loaded: RefCell<Loaded>,
     save_notes: RefCell<Vec<String>>,
     words: RefCell<Vec<String>>,
-    login: RefCell<Option<bool>>,
+    login: LoginSwitch,
     folder: Option<PathBuf>,
     fail_save: RefCell<Option<String>>,
     fail_login: RefCell<Option<String>>,
@@ -116,15 +147,19 @@ impl Memory {
             }),
             save_notes: RefCell::new(Vec::new()),
             words: RefCell::new(words),
-            login: RefCell::new(Some(true)),
+            login: LoginSwitch::on(),
             folder: Some(PathBuf::from("/home/user/.config/mend")),
             fail_save: RefCell::new(None),
             fail_login: RefCell::new(None),
         }
     }
 
+    pub fn login_switch(&self) -> LoginSwitch {
+        self.login.clone()
+    }
+
     pub fn without_login(mut self) -> Self {
-        self.login = RefCell::new(None);
+        self.login = LoginSwitch::unsupported();
         self
     }
 
@@ -205,12 +240,12 @@ impl Store for Memory {
     }
 
     fn login_supported(&self) -> bool {
-        self.login.borrow().is_some()
+        self.login.get().is_some()
     }
 
-    fn login_enabled(&self) -> Result<bool, String> {
+    fn login(&self) -> Result<Login, String> {
         self.login
-            .borrow()
+            .get()
             .ok_or_else(|| "launch at login is unavailable".to_string())
     }
 
@@ -218,7 +253,7 @@ impl Store for Memory {
         if let Some(message) = self.fail_login.borrow_mut().take() {
             return Err(message);
         }
-        *self.login.borrow_mut() = Some(on);
+        self.login.set(Some(Login { on, note: None }));
         Ok(())
     }
 
