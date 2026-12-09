@@ -966,7 +966,7 @@ pub fn window_spec(ui: Ui) -> WindowSpec<Ui> {
     let mut app = App::new(spec()).init(move || ui);
     #[cfg(target_os = "macos")]
     {
-        app = app.menu_item(quit_menu_item());
+        app = app.standard_menus().menu_item(quit_menu_item());
     }
     let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     if !desktop_floats_windows(&desktops) {
