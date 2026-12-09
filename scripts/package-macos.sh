@@ -157,16 +157,26 @@ if [[ -f LICENSE ]]; then
 fi
 install -m644 README.md "$app/Contents/Resources/README.md"
 
+# A stable identity keeps the Accessibility grant across updates: macOS ties the
+# grant to the signing certificate. Ad-hoc ("-") ties it to the binary's hash,
+# so every new build looks like a different app. Local builds stay ad-hoc.
+sign_id="${MEND_SIGN_IDENTITY:--}"
 for dylib in "$app"/Contents/Frameworks/*; do
   if [[ -f "$dylib" ]]; then
-    codesign --force --sign - "$dylib"
+    codesign --force --sign "$sign_id" "$dylib"
   fi
 done
-codesign --force --sign - "$app/Contents/MacOS/mend-app"
-codesign --force --sign - "$app/Contents/MacOS/mend"
-codesign --force --sign - "$app"
+codesign --force --sign "$sign_id" "$app/Contents/MacOS/mend-app"
+codesign --force --sign "$sign_id" "$app/Contents/MacOS/mend"
+codesign --force --sign "$sign_id" "$app"
 
 codesign --verify --deep --strict "$app"
+requirement=$(codesign --display --requirements - "$app" 2>&1)
+echo "$requirement"
+if [[ "$sign_id" != "-" ]] && grep -q cdhash <<<"$requirement"; then
+  echo "The designated requirement is pinned to the binary hash, not the certificate" >&2
+  exit 1
+fi
 test "$("$app/Contents/MacOS/mend" --version)" = "mend $version"
 
 cp -R "$app" "$dmg_stage/"
