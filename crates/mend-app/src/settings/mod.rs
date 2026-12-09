@@ -395,6 +395,7 @@ impl Ui {
                 "Mend keeps a shortcut".to_string(),
             ));
         };
+        refuse_typing_chord(next, cfg!(target_os = "macos"))?;
         let previous = self.keys.shortcut();
         self.keys.change(next).map_err(ShortcutError::Backend)?;
         self.shortcut_error = None;
@@ -703,9 +704,23 @@ fn shortcut_control(ui: &Ui, p: Paint) -> El {
     row
 }
 
+fn refuse_typing_chord(next: &Shortcut, macos: bool) -> Result<(), ShortcutError> {
+    if macos && shortcut::types_characters(next) {
+        return Err(ShortcutError::InvalidAccelerator(shortcut::typing_words(
+            next,
+        )));
+    }
+    Ok(())
+}
+
 fn shortcut_words(error: &ShortcutError, next: Option<&Shortcut>) -> String {
     match (next, error) {
         (None, _) => "Mend always keeps a shortcut. Record another one.".to_string(),
+        (Some(shortcut), ShortcutError::InvalidAccelerator(_))
+            if shortcut::types_characters(shortcut) =>
+        {
+            shortcut::typing_words(shortcut)
+        }
         (Some(shortcut), ShortcutError::Backend(message)) => backend_words(Some(shortcut), message),
         (_, other) => shortcut_error_message(other, next),
     }
@@ -2274,6 +2289,28 @@ mod tests {
         );
         let note = rt.state.note.clone().expect("the row says the save failed");
         assert!(note.contains("Could not save"), "{note}");
+    }
+
+    #[test]
+    fn an_option_only_chord_is_refused_only_on_macos() {
+        let chord = shortcut::parse("alt+e");
+        assert!(refuse_typing_chord(&chord, true).is_err());
+        assert!(
+            refuse_typing_chord(&chord, false).is_ok(),
+            "option is a normal modifier elsewhere"
+        );
+        assert!(refuse_typing_chord(&shortcut::parse("alt+super+e"), true).is_ok());
+        assert!(refuse_typing_chord(&shortcut::parse("ctrl+alt+m"), true).is_ok());
+    }
+
+    #[test]
+    fn an_option_only_chord_is_refused_with_what_to_add() {
+        let chord = shortcut::parse("alt+e");
+        let Err(error) = refuse_typing_chord(&chord, true) else {
+            panic!("an option only chord is refused")
+        };
+        let words = shortcut_words(&error, Some(&chord));
+        assert!(words.contains("Add ⌘ or ⌃"), "{words}");
     }
 
     fn login_ui(store: Memory) -> Ui {

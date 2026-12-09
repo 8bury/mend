@@ -78,6 +78,18 @@ pub fn chord(shortcut: &Shortcut) -> String {
     }
 }
 
+pub fn types_characters(shortcut: &Shortcut) -> bool {
+    let mods = shortcut.modifiers();
+    mods.alt && !mods.ctrl && !mods.logo
+}
+
+pub fn typing_words(shortcut: &Shortcut) -> String {
+    format!(
+        "{} types characters in other apps. Add ⌘ or ⌃.",
+        chord(shortcut)
+    )
+}
+
 pub trait Keys: Send + Sync {
     fn shortcut(&self) -> Shortcut;
     fn install(&self) -> Result<(), String>;
@@ -404,6 +416,24 @@ mod tests {
         } else {
             assert_eq!(chord, "Ctrl+Alt+M");
         }
+    }
+
+    #[test]
+    fn an_option_only_chord_types_characters() {
+        assert!(types_characters(&parse("alt+e")));
+        assert!(types_characters(&parse("alt+shift+e")));
+        assert!(!types_characters(&parse("alt+super+e")));
+        assert!(!types_characters(&parse("ctrl+alt+e")));
+        assert!(!types_characters(&parse("super+e")));
+        assert!(!types_characters(&parse("ctrl+shift+k")));
+        assert!(!types_characters(&parse("f9")));
+    }
+
+    #[test]
+    fn an_option_only_chord_says_what_to_add() {
+        let words = typing_words(&parse("alt+e"));
+        assert!(words.contains('E') || words.contains('e'), "{words}");
+        assert!(words.contains("Add"), "{words}");
     }
 
     fn start_of(state: &mut State, now: Instant) -> Start {
