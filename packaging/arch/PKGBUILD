@@ -1,6 +1,6 @@
 # Packages the binaries built by scripts/package.sh.
 pkgname=mend
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc='Local English spelling and grammar checking'
 arch=('x86_64')
