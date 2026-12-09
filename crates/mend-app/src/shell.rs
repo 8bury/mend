@@ -204,7 +204,6 @@ impl Shell {
     fn tick(&mut self) -> bool {
         self.install();
         self.refresh_tooltip();
-        #[cfg(target_os = "linux")]
         if self.note_popup() {
             self.refresh_menu();
         }
@@ -229,7 +228,6 @@ impl Shell {
         changed
     }
 
-    #[cfg(target_os = "linux")]
     fn note_popup(&mut self) -> bool {
         let wanted = self
             .overlay
@@ -348,14 +346,13 @@ fn tooltip(shortcut: &Shortcut) -> String {
     )
 }
 
-#[cfg(target_os = "linux")]
 fn popup_problem(availability: rune::Availability, failure: Option<String>) -> Option<String> {
     if availability != rune::Availability::Unavailable {
         return None;
     }
     Some(match failure {
         Some(reason) => format!("the review popup could not open: {reason}"),
-        None => "the review popup could not open: Mend cannot reach your display".to_string(),
+        None => "the review popup could not open: no window could be shown".to_string(),
     })
 }
 
@@ -745,7 +742,6 @@ mod tests {
         assert!(matches!(&items[6], TrayItem::Action { id, .. } if id == "quit"));
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_popup_that_could_not_open_says_why() {
         use rune::Availability;
@@ -758,8 +754,9 @@ mod tests {
         .expect("an unavailable popup is a problem");
         assert!(refused.contains("no layer-shell"), "{refused}");
         let silent = popup_problem(Availability::Unavailable, None).expect("a problem");
-        assert!(silent.contains("display"), "{silent}");
+        assert!(silent.contains("window"), "{silent}");
     }
+
 
     #[test]
     fn the_tray_icon_draws_the_highlight_and_caret_mark() {
