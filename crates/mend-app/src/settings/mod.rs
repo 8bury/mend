@@ -275,8 +275,6 @@ impl Ui {
         self.pane = pane;
         self.words_changed();
         self.refresh_login();
-        #[cfg(target_os = "macos")]
-        drop_builtin_quit();
     }
 
     pub fn tone(&self) -> Tone {
@@ -833,8 +831,6 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
 }
 
 fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
-    #[cfg(target_os = "macos")]
-    drop_builtin_quit();
     let mut changed = false;
     if !ui.installed {
         ui.installed = true;
@@ -1023,67 +1019,7 @@ fn quit_menu_item() -> rune::MenuItem<Ui> {
     let cmd_q: Shortcut = QUIT_CHORD.parse().expect("the quit chord parses");
     rune::MenuItem::new("Quit Mend", quit_mend)
         .id("quit")
-        .after("terminate:")
         .key_equivalent(cmd_q)
-}
-
-#[cfg(target_os = "macos")]
-fn drop_builtin_quit() {
-    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if DONE.load(Ordering::Relaxed) {
-        return;
-    }
-    if remove_builtin_quit() {
-        DONE.store(true, Ordering::Relaxed);
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn remove_builtin_quit() -> bool {
-    use objc2::runtime::{AnyObject, Sel};
-    use objc2::{class, msg_send, sel};
-    objc2::rc::autoreleasepool(|_| unsafe {
-        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-        if app.is_null() {
-            return false;
-        }
-        let root: *mut AnyObject = msg_send![app, mainMenu];
-        if root.is_null() {
-            return false;
-        }
-        let tops: isize = msg_send![root, numberOfItems];
-        for top in 0..tops {
-            let entry: *mut AnyObject = msg_send![root, itemAtIndex: top];
-            if entry.is_null() {
-                continue;
-            }
-            let menu: *mut AnyObject = msg_send![entry, submenu];
-            if menu.is_null() {
-                continue;
-            }
-            let count: isize = msg_send![menu, numberOfItems];
-            let mut found: Option<*mut AnyObject> = None;
-            for index in 0..count {
-                let item: *mut AnyObject = msg_send![menu, itemAtIndex: index];
-                if item.is_null() {
-                    continue;
-                }
-                let action: Option<Sel> = msg_send![item, action];
-                if action != Some(sel!(terminate:)) {
-                    continue;
-                }
-                let target: *mut AnyObject = msg_send![item, target];
-                if target.is_null() {
-                    found = Some(item);
-                    break;
-                }
-            }
-            if let Some(item) = found {
-                let _: () = msg_send![menu, removeItem: item];
-            }
-        }
-        true
-    })
 }
 
 #[cfg(test)]
