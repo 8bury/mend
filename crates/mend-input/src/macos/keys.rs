@@ -139,7 +139,7 @@ pub(crate) fn trusted() -> bool {
 }
 
 pub(crate) fn prompt_for_trust() {
-    if PROMPTED.swap(true, Ordering::Relaxed) || trusted() {
+    if trusted() || !claim(&PROMPTED) {
         return;
     }
     unsafe {
@@ -166,10 +166,14 @@ pub(crate) fn posts_events() -> bool {
 }
 
 pub(crate) fn prompt_for_post_event(split: bool) {
-    if !split || posts_events() || POST_EVENT_PROMPTED.swap(true, Ordering::Relaxed) {
+    if !split || posts_events() || !claim(&POST_EVENT_PROMPTED) {
         return;
     }
     CGRequestPostEventAccess();
+}
+
+fn claim(prompted: &AtomicBool) -> bool {
+    !prompted.swap(true, Ordering::Relaxed)
 }
 
 pub(crate) fn operating_system_version() -> (usize, usize) {
@@ -540,6 +544,15 @@ mod tests {
             None,
             "a shortcut without an ANSI key code has no fallback"
         );
+    }
+
+    #[test]
+    fn a_grant_is_asked_for_once_per_process() {
+        let prompted = AtomicBool::new(false);
+
+        assert!(claim(&prompted), "the first caller asks");
+        assert!(!claim(&prompted), "a second tick does not ask again");
+        assert!(!claim(&prompted));
     }
 
     #[test]

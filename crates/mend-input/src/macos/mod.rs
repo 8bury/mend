@@ -49,15 +49,22 @@ pub fn keep(text: &str) -> Result<(), Error> {
 }
 
 pub fn problems() -> Vec<String> {
-    if keys::trusted() {
-        return Vec::new();
-    }
-    keys::prompt_for_trust();
-    vec![message(Grant::Read, keys::operating_system_version())]
+    let version = keys::operating_system_version();
+    pending_grants(version)
+        .into_iter()
+        .map(|grant| message(grant, version))
+        .collect()
 }
 
 fn require_grants() -> Result<(), Error> {
     let version = keys::operating_system_version();
+    match pending_grants(version).first() {
+        Some(&grant) => Err(Error::Failed(message(grant, version))),
+        None => Ok(()),
+    }
+}
+
+fn pending_grants(version: (usize, usize)) -> Vec<Grant> {
     let split = accessibility_split(version);
     let missing = missing_grants(keys::trusted(), split, keys::posts_events());
     if missing.contains(&Grant::Read) {
@@ -66,10 +73,7 @@ fn require_grants() -> Result<(), Error> {
     if missing.contains(&Grant::Keystroke) {
         keys::prompt_for_post_event(split);
     }
-    match missing.first() {
-        Some(&grant) => Err(Error::Failed(message(grant, version))),
-        None => Ok(()),
-    }
+    missing
 }
 
 fn missing_grants(trusted: bool, split: bool, posts_events: bool) -> Vec<Grant> {
