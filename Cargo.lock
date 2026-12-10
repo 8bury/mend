@@ -3977,7 +3977,7 @@ dependencies = [
 
 [[package]]
 name = "mend-app"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dirs",
  "mend-core",
@@ -3992,7 +3992,7 @@ dependencies = [
 
 [[package]]
 name = "mend-cli"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "clap",
  "mend-core",
@@ -4000,7 +4000,7 @@ dependencies = [
 
 [[package]]
 name = "mend-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dirs",
  "harper-core",
@@ -4014,7 +4014,7 @@ dependencies = [
 
 [[package]]
 name = "mend-input"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "dirs",
  "libc",
@@ -4274,7 +4274,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "no-comments"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "ra-ap-rustc_lexer",
 ]
