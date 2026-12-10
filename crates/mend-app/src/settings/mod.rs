@@ -29,6 +29,7 @@ use layout::{NAV_GAP, Paint, ROW_H_COMPACT, SIDEBAR_W};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TRY_DELAY: f64 = 0.18;
+const LOGIN_TICK: f64 = 2.0;
 const KEY_TICK: Duration = Duration::from_millis(400);
 const DOWNLOAD_TICK: Duration = Duration::from_millis(80);
 
@@ -139,6 +140,7 @@ pub struct Ui {
     pub shortcut_error: Option<String>,
     pub login_supported: bool,
     pub login_on: bool,
+    pub login_note: Option<String>,
     pub login_error: Option<String>,
     pub note: Option<String>,
     pub word_error: Option<String>,
@@ -151,6 +153,7 @@ pub struct Ui {
     pub asked: String,
     pub picker: PickerState,
     due: Option<(String, f64)>,
+    login_clock: f64,
     persisted: Saved,
     download_pick: Option<ModelId>,
     installed: bool,
@@ -176,14 +179,6 @@ impl Ui {
         let words = store.words();
         let persisted = saved.clone();
         let login_supported = store.login_supported();
-        let (login_on, login_error) = if login_supported {
-            match store.login_enabled() {
-                Ok(on) => (on, None),
-                Err(message) => (false, Some(message)),
-            }
-        } else {
-            (false, None)
-        };
         let mut llm_url_edit = TextEdit::default();
         if let Some(url) = &saved.llm_url {
             llm_url_edit.replace_text(url.clone());
@@ -192,7 +187,7 @@ impl Ui {
         if let Some(name) = &saved.llm_model {
             llm_model_edit.replace_text(name.clone());
         }
-        Ui {
+        let mut ui = Ui {
             pane: Pane::General,
             owner,
             dark: None,
@@ -205,8 +200,9 @@ impl Ui {
             recorder: ShortcutRecorderState::new(Some(keys.shortcut())),
             shortcut_error: None,
             login_supported,
-            login_on,
-            login_error,
+            login_on: false,
+            login_note: None,
+            login_error: None,
             note: None,
             word_error: None,
             word_edit: TextEdit::default(),
@@ -218,6 +214,7 @@ impl Ui {
             asked: String::new(),
             picker: PickerState::default(),
             due: None,
+            login_clock: 0.0,
             persisted,
             download_pick: None,
             installed: false,
@@ -225,7 +222,23 @@ impl Ui {
             keys,
             link,
             quit: None,
+        };
+        ui.refresh_login();
+        ui
+    }
+
+    fn refresh_login(&mut self) -> bool {
+        let (on, note, error) = match self.store.login() {
+            Ok(login) => (login.on, login.note, None),
+            Err(message) => (false, None, Some(message)),
+        };
+        let changed = self.login_on != on || self.login_note != note || self.login_error != error;
+        if changed {
+            self.login_on = on;
+            self.login_note = note;
+            self.login_error = error;
         }
+        changed
     }
 
     pub fn on_quit(&mut self, ask: impl Fn() + Send + Sync + 'static) {
@@ -261,6 +274,7 @@ impl Ui {
     pub fn show(&mut self, pane: Pane) {
         self.pane = pane;
         self.words_changed();
+        self.refresh_login();
     }
 
     pub fn tone(&self) -> Tone {
@@ -338,8 +352,7 @@ impl Ui {
     pub fn toggle_login(&mut self, on: bool) {
         match self.store.set_login(on) {
             Ok(()) => {
-                self.login_on = on;
-                self.login_error = None;
+                self.refresh_login();
             }
             Err(message) => self.login_error = Some(message),
         }
@@ -380,6 +393,7 @@ impl Ui {
                 "Mend keeps a shortcut".to_string(),
             ));
         };
+        refuse_typing_chord(next, cfg!(target_os = "macos"))?;
         let previous = self.keys.shortcut();
         self.keys.change(next).map_err(ShortcutError::Backend)?;
         self.shortcut_error = None;
@@ -688,9 +702,23 @@ fn shortcut_control(ui: &Ui, p: Paint) -> El {
     row
 }
 
+fn refuse_typing_chord(next: &Shortcut, macos: bool) -> Result<(), ShortcutError> {
+    if macos && shortcut::types_characters(next) {
+        return Err(ShortcutError::InvalidAccelerator(shortcut::typing_words(
+            next,
+        )));
+    }
+    Ok(())
+}
+
 fn shortcut_words(error: &ShortcutError, next: Option<&Shortcut>) -> String {
     match (next, error) {
         (None, _) => "Mend always keeps a shortcut. Record another one.".to_string(),
+        (Some(shortcut), ShortcutError::InvalidAccelerator(_))
+            if shortcut::types_characters(shortcut) =>
+        {
+            shortcut::typing_words(shortcut)
+        }
         (Some(shortcut), ShortcutError::Backend(message)) => backend_words(Some(shortcut), message),
         (_, other) => shortcut_error_message(other, next),
     }
@@ -814,6 +842,10 @@ fn poll(ui: &mut Ui, clock: f64, tx: &mut Tx) -> bool {
     }
     if ui.shortcut_error.is_none() && !ui.keys.resolved() {
         tx.wake_after(KEY_TICK);
+    }
+    if ui.login_supported && clock - ui.login_clock >= LOGIN_TICK {
+        ui.login_clock = clock;
+        changed |= ui.refresh_login();
     }
     if let Some(attempt) = ui.link.take() {
         ui.adopt(attempt);
@@ -966,7 +998,7 @@ pub fn window_spec(ui: Ui) -> WindowSpec<Ui> {
     let mut app = App::new(spec()).init(move || ui);
     #[cfg(target_os = "macos")]
     {
-        app = app.menu_item(quit_menu_item());
+        app = app.standard_menus().menu_item(quit_menu_item());
     }
     let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     if !desktop_floats_windows(&desktops) {
@@ -2193,6 +2225,109 @@ mod tests {
         );
         let note = rt.state.note.clone().expect("the row says the save failed");
         assert!(note.contains("Could not save"), "{note}");
+    }
+
+    #[test]
+    fn an_option_only_chord_is_refused_only_on_macos() {
+        let chord = shortcut::parse("alt+e");
+        assert!(refuse_typing_chord(&chord, true).is_err());
+        assert!(
+            refuse_typing_chord(&chord, false).is_ok(),
+            "option is a normal modifier elsewhere"
+        );
+        assert!(refuse_typing_chord(&shortcut::parse("alt+super+e"), true).is_ok());
+        assert!(refuse_typing_chord(&shortcut::parse("ctrl+alt+m"), true).is_ok());
+    }
+
+    #[test]
+    fn an_option_only_chord_is_refused_with_what_to_add() {
+        let chord = shortcut::parse("alt+e");
+        let Err(error) = refuse_typing_chord(&chord, true) else {
+            panic!("an option only chord is refused")
+        };
+        let words = shortcut_words(&error, Some(&chord));
+        assert!(words.contains("Add ⌘ or ⌃"), "{words}");
+    }
+
+    fn login_ui(store: Memory) -> Ui {
+        Ui::new(
+            Box::new(store),
+            Arc::new(shortcut::Fixed::default()),
+            TryLink::detached(),
+            Vec::new(),
+            Owner::App,
+        )
+    }
+
+    fn approval() -> crate::login_item::Login {
+        crate::login_item::Login {
+            on: true,
+            note: Some("Approve Mend in System Settings > General > Login Items.".to_string()),
+        }
+    }
+
+    #[test]
+    fn a_login_item_waiting_for_approval_shows_on_with_a_note() {
+        let store = Memory::default();
+        store.login_switch().set(Some(approval()));
+        let state = login_ui(store);
+        assert!(state.login_on, "macOS kept the registration");
+        assert!(state.login_error.is_none(), "waiting is not an error");
+        assert!(state.login_note.is_some(), "the row says what to approve");
+        let rt = frame(state);
+        assert!(rt.find("login-switch").is_some());
+        assert!(alert(&rt, "login").is_none(), "the row shows no error");
+    }
+
+    #[test]
+    fn turning_off_an_item_waiting_for_approval_unregisters_it() {
+        let store = Memory::default();
+        let switch = store.login_switch();
+        switch.set(Some(approval()));
+        let mut state = login_ui(store);
+        assert!(state.login_on);
+        state.toggle_login(false);
+        assert!(!state.login_on, "the switch follows macOS");
+        assert!(state.login_note.is_none());
+        assert_eq!(
+            switch.get(),
+            Some(crate::login_item::Login {
+                on: false,
+                note: None
+            })
+        );
+    }
+
+    #[test]
+    fn opening_the_settings_window_rereads_the_login_item() {
+        let store = Memory::default();
+        let switch = store.login_switch();
+        let mut state = login_ui(store);
+        assert!(state.login_on);
+        switch.set(Some(crate::login_item::Login {
+            on: false,
+            note: None,
+        }));
+        state.show(Pane::General);
+        assert!(!state.login_on, "the row follows System Settings");
+        switch.set(Some(approval()));
+        state.show(Pane::General);
+        assert!(state.login_on);
+        assert!(state.login_note.is_some(), "and says what to approve");
+    }
+
+    #[test]
+    fn a_later_frame_picks_up_a_login_change_made_meanwhile() {
+        let store = Memory::default();
+        let switch = store.login_switch();
+        let mut rt = frame(login_ui(store));
+        assert!(rt.state.login_on);
+        switch.set(Some(crate::login_item::Login {
+            on: false,
+            note: None,
+        }));
+        rt.frame(LOGIN_TICK);
+        assert!(!rt.state.login_on, "a later frame rereads the login item");
     }
 
     #[test]

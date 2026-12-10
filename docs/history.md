@@ -16,8 +16,11 @@ Add the hidden key to your settings file, next to the other keys:
 keep_history = true
 ```
 
-The settings file lives at `$XDG_CONFIG_HOME/mend/settings.toml`, usually
-`~/.config/mend/settings.toml`; `mend settings show` prints the path it read as its `file:` line.
+The settings file lives at `mend/settings.toml` inside the platform config directory:
+`$XDG_CONFIG_HOME/mend/settings.toml`, usually `~/.config/mend/settings.toml` on Linux,
+`~/Library/Application Support/mend/settings.toml` on macOS, and `%APPDATA%\mend\settings.toml` on
+Windows. `mend settings show` prints the path it read as its `file:` line, which is the quickest way
+to find it.
 
 `keep_history` is deliberately hidden from the settings window and from the `settings set` help, and
 `mend settings set keep_history true` is rejected; editing the file is the only way in. `mend

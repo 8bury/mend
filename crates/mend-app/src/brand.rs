@@ -42,3 +42,38 @@ fn sd_rounded_box(px: f32, py: f32, bx: f32, by: f32, r: f32) -> f32 {
     let inside = qx.max(qy).min(0.0);
     outside + inside - r
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_keeps_its_area_at_every_size() {
+        let covered = |size: u32| {
+            let pixels = tray_pixels(size, 255);
+            let ink: u32 = pixels.chunks(4).map(|pixel| u32::from(pixel[3])).sum();
+            ink as f32 / (255 * size * size) as f32
+        };
+        let reference = covered(32);
+        for size in [22, 44, 64] {
+            let share = covered(size);
+            assert!(
+                (share - reference).abs() < 0.01,
+                "{size} px covers {share} of the bar against {reference}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_retina_icon_keeps_the_mark_centred_and_clear_of_the_corners() {
+        let pixels = tray_pixels(44, 255);
+        assert_eq!(pixels.len(), 44 * 44 * 4);
+        let alpha = |x: u32, y: u32| pixels[((y * 44 + x) * 4 + 3) as usize];
+        assert_eq!(alpha(0, 0), 0, "the corner stays clear");
+        assert_eq!(alpha(43, 43), 0, "the far corner stays clear");
+        assert_eq!(alpha(7, 2), 0, "above the mark stays clear");
+        assert!(alpha(7, 22) > 200, "the left highlight block is solid");
+        assert!(alpha(13, 22) > 200, "the caret sits in the channel");
+        assert!(alpha(27, 22) > 200, "the right highlight block is solid");
+    }
+}

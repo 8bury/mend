@@ -222,7 +222,7 @@ fn refilled<J: ClipboardJob>(job: &mut J, timing: Timing) -> Result<bool, Error>
         .is_some_and(|text| !text.trim().is_empty()))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn refresh_snapshot<J: ClipboardJob>(
     job: &mut J,
     original: &str,
@@ -248,7 +248,7 @@ fn replace_selection<J: ClipboardJob>(
     snapshot: &mut Option<J::Snapshot>,
     timing: Timing,
 ) -> Result<(), Error> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     refresh_snapshot(job, original, snapshot);
     let recopied = match job.generation()? {
         Some(generation) => {
@@ -419,6 +419,7 @@ mod tests {
         fresh: VecDeque<Option<String>>,
         begins: usize,
         reads: usize,
+        events: Vec<&'static str>,
     }
 
     impl Fake {
@@ -447,6 +448,7 @@ mod tests {
                 fresh: VecDeque::new(),
                 begins: 0,
                 reads: 0,
+                events: Vec::new(),
             }
         }
 
@@ -455,7 +457,7 @@ mod tests {
             self
         }
 
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         fn freshened(mut self, snapshots: &[Option<&str>]) -> Self {
             self.fresh = snapshots
                 .iter()
@@ -490,6 +492,7 @@ mod tests {
 
         fn begin(&mut self) -> Result<Option<Self::Snapshot>, Error> {
             self.begins += 1;
+            self.events.push("snapshot");
             if self.begins > 1
                 && let Some(fresh) = self.fresh.pop_front()
             {
@@ -526,6 +529,7 @@ mod tests {
 
         fn copy_selection(&mut self) -> Result<(), Error> {
             self.copy_calls += 1;
+            self.events.push("copy");
             if let Some(text) = self.copies.pop_front().flatten() {
                 self.clipboard = Some(text);
                 self.changes += 1;
@@ -538,6 +542,7 @@ mod tests {
 
         fn clipboard_text(&mut self) -> Result<Option<String>, Error> {
             self.reads += 1;
+            self.events.push("read");
             if self.read_fails {
                 return Err(Error::Failed("the test clipboard cannot be read".into()));
             }
@@ -694,7 +699,7 @@ mod tests {
         assert_eq!(fake.restored, [original()]);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_clipboard_the_user_replaced_during_the_review_comes_back_as_it_is_now() {
         let mut fake = Fake::new()
@@ -715,7 +720,37 @@ mod tests {
         assert!(fake.fresh.is_empty(), "the stale snapshot is replaced once");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_newer_clipboard_is_saved_before_the_verification_copy_replaces_it() {
+        let mut fake = Fake::new()
+            .copies(&[Some("teh cat"), Some("teh cat")])
+            .freshened(&[Some("copied while the review was open")]);
+        capture_job(&mut fake, timing()).unwrap();
+        fake.clipboard = Some("copied while the review was open".to_owned());
+        fake.events.clear();
+
+        let result = replace_job(&mut fake, "teh cat", "the cat", Some(original()), timing());
+
+        assert!(result.is_ok(), "{result:?}");
+        let saved = fake
+            .events
+            .iter()
+            .position(|event| *event == "snapshot")
+            .expect("the clipboard is saved again");
+        let recopied = fake
+            .events
+            .iter()
+            .position(|event| *event == "copy")
+            .expect("the selection is copied again");
+        assert!(
+            saved < recopied,
+            "the copy the user made during the review is saved before the verification chord: {:?}",
+            fake.events
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_replacement_that_lost_the_selection_puts_the_newer_clipboard_back() {
         let mut fake = Fake::new()
@@ -735,7 +770,7 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn an_unchanged_clipboard_keeps_the_snapshot_taken_at_capture() {
         let mut fake = Fake::new()
@@ -750,7 +785,7 @@ mod tests {
         assert_eq!(fake.fresh.len(), 1, "the capture snapshot is still the one");
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_clipboard_that_cannot_be_read_at_paste_time_keeps_the_capture_snapshot() {
         let mut fake = Fake::new()
@@ -769,7 +804,7 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn an_empty_clipboard_at_paste_time_is_snapshotted_afresh() {
         let mut fake = Fake::new()
@@ -784,7 +819,7 @@ mod tests {
         assert_eq!(fake.pasted_original, Some(String::new()));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_review_that_could_not_snapshot_still_puts_the_users_new_copy_back() {
         let mut fake = Fake::new()
@@ -807,7 +842,7 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn a_review_that_could_not_snapshot_leaves_an_unchanged_clipboard_to_the_paste() {
         let mut fake = Fake::new()

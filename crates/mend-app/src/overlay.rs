@@ -112,11 +112,76 @@ pub fn spec() -> ConfiguredOverlay<Card> {
         });
     #[cfg(target_os = "windows")]
     let overlay = overlay.release_gpu_when_hidden();
-    overlay.on_key(key).on_availability(available)
+    overlay
+        .on_key(key)
+        .on_focus(focus)
+        .on_availability(available)
 }
 
 fn available(_card: &mut Card, availability: rune::Availability, _: &mut Tx) {
     eprintln!("mend: popup {availability:?}");
+}
+
+fn focus(card: &mut Card, focused: bool, _: &mut Tx) {
+    if focused || !KEEPS_KEYS_UNTIL_HIDDEN {
+        return;
+    }
+    let _ = card.press.send(Event::Unfocused);
+}
+
+#[cfg(target_os = "macos")]
+pub fn place(overlay: &rune::OverlayHandle<Card>) {
+    overlay.set_placement(Some(OverlayPlacement::Edge {
+        edge: ScreenEdge::Bottom,
+        margin: bottom_margin(),
+        align: Align::Center,
+        inset: 0.0,
+    }));
+}
+
+#[cfg(target_os = "macos")]
+fn bottom_margin() -> f32 {
+    let dock = rune::displays()
+        .iter()
+        .map(|display| {
+            dock_height(
+                (display.position, display.size),
+                display.work_area(),
+                display.scale,
+            )
+        })
+        .fold(0.0, f32::max);
+    margin(dock)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn margin(dock: f32) -> f32 {
+    MARGIN + dock.max(0.0)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn dock_height(
+    screen: ((i32, i32), (u32, u32)),
+    work: ((i32, i32), (u32, u32)),
+    scale: f64,
+) -> f32 {
+    let bottom = f64::from(screen.0.1) + f64::from(screen.1.1);
+    let usable = f64::from(work.0.1) + f64::from(work.1.1);
+    let gap = (bottom - usable).max(0.0);
+    if !scale.is_finite() || scale <= 0.0 {
+        return 0.0;
+    }
+    (gap / scale) as f32
+}
+
+const KEEPS_KEYS_UNTIL_HIDDEN: bool = cfg!(target_os = "macos");
+
+pub fn hides_to_release_keys(keys: bool, held: bool) -> bool {
+    needs_hide(keys, held, KEEPS_KEYS_UNTIL_HIDDEN)
+}
+
+fn needs_hide(keys: bool, held: bool, keeps_until_hidden: bool) -> bool {
+    !keys && held && keeps_until_hidden
 }
 
 #[cfg(test)]
@@ -331,5 +396,55 @@ Thanks for the help, I apreciate your patience with me.";
             "the card ends inside the window: {} {HEIGHT}",
             top + height
         );
+    }
+
+    #[test]
+    fn the_dock_height_is_the_gap_between_the_screen_and_its_work_area() {
+        let screen = ((0, 0), (3024, 1964));
+        let docked = ((0, 76), (3024, 1748));
+        assert_eq!(dock_height(screen, docked, 2.0), 70.0);
+        assert_eq!(
+            dock_height(screen, ((140, 76), (2884, 1888)), 2.0),
+            0.0,
+            "a dock on the left leaves the bottom free"
+        );
+        assert_eq!(
+            dock_height(screen, screen, 2.0),
+            0.0,
+            "a dock that hides away reserves nothing"
+        );
+        assert_eq!(
+            dock_height(screen, ((0, 76), (3024, 1964)), 2.0),
+            0.0,
+            "a menu bar is room at the top, not at the bottom"
+        );
+        assert_eq!(
+            dock_height(screen, docked, 0.0),
+            0.0,
+            "a scale the system does not report"
+        );
+        assert_eq!(
+            dock_height(screen, docked, f64::NAN),
+            0.0,
+            "and a scale nobody reported at all"
+        );
+    }
+
+    #[test]
+    fn the_card_clears_the_dock_under_it() {
+        assert_eq!(margin(0.0), MARGIN);
+        assert_eq!(margin(70.0), MARGIN + 70.0);
+        assert_eq!(margin(-4.0), MARGIN, "a work area past the screen edge");
+    }
+
+    #[test]
+    fn a_card_that_takes_no_keys_hides_the_overlay_to_give_them_back() {
+        assert!(needs_hide(false, true, true));
+        assert!(
+            !needs_hide(false, true, false),
+            "wayland releases them where they are"
+        );
+        assert!(!needs_hide(true, true, true), "a review keeps the keys");
+        assert!(!needs_hide(false, false, true), "nothing to give back");
     }
 }

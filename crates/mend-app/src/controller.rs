@@ -24,6 +24,7 @@ pub enum Event {
     Failed(String),
     Unavailable(String),
     Hidden,
+    Unfocused,
     Tick(u64),
 }
 
@@ -70,6 +71,7 @@ enum Phase {
     Card {
         until: u64,
         step: Step,
+        state: State,
     },
     Reviewing,
     Refreshing {
@@ -135,6 +137,7 @@ impl Controller {
             Event::Released => Vec::new(),
             Event::Tried(_) => Vec::new(),
             Event::Hidden => self.hidden(),
+            Event::Unfocused => self.unfocused(),
             Event::Tick(now) => self.tick(now),
         }
     }
@@ -338,29 +341,24 @@ impl Controller {
     fn clean(&mut self) -> Vec<Effect> {
         let mut effects = self.recorded(history::NO_ISSUES, None, history::PENDING);
         self.issues.clear();
-        self.phase = Phase::Card {
-            until: self.clock + CLEAN_CARD_MS,
-            step: Step::Restore,
-        };
-        effects.push(Effect::Show {
-            state: State::NoIssues,
-            keys: false,
-        });
+        effects.extend(self.card(State::NoIssues, CLEAN_CARD_MS));
         effects
     }
 
     fn error(&mut self, message: String) -> Vec<Effect> {
         let mut effects = self.recorded(history::ERROR, None, history::PENDING);
         self.issues.clear();
-        self.phase = Phase::Card {
-            until: self.clock + ERROR_CARD_MS,
-            step: Step::Restore,
-        };
-        effects.push(Effect::Show {
-            state: State::Error(message),
-            keys: false,
-        });
+        effects.extend(self.card(State::Error(message), ERROR_CARD_MS));
         effects
+    }
+
+    fn card(&mut self, state: State, life: u64) -> Vec<Effect> {
+        self.phase = Phase::Card {
+            until: self.clock + life,
+            step: Step::Restore,
+            state: state.clone(),
+        };
+        vec![Effect::Show { state, keys: false }]
     }
 
     fn recorded(&mut self, outcome: &str, output: Option<String>, fallback: &str) -> Vec<Effect> {
@@ -420,8 +418,9 @@ impl Controller {
     }
 
     fn hidden(&mut self) -> Vec<Effect> {
-        let step = match &self.phase {
-            Phase::Hiding { step, .. } => step.clone(),
+        let step = match self.phase.clone() {
+            Phase::Card { state, .. } => return vec![Effect::Show { state, keys: false }],
+            Phase::Hiding { step, .. } => step,
             _ => return Vec::new(),
         };
         match step {
@@ -431,6 +430,13 @@ impl Controller {
                 vec![Effect::Replace(self.session, text)]
             }
         }
+    }
+
+    fn unfocused(&mut self) -> Vec<Effect> {
+        if !matches!(self.phase, Phase::Reviewing | Phase::Refreshing { .. }) {
+            return Vec::new();
+        }
+        self.cancel()
     }
 
     fn tick(&mut self, now: u64) -> Vec<Effect> {
@@ -470,7 +476,7 @@ impl Controller {
                 }
                 Vec::new()
             }
-            Phase::Card { until, step } => {
+            Phase::Card { until, step, .. } => {
                 if clock >= until {
                     self.phase = Phase::Hiding { since: clock, step };
                     return vec![Effect::Hide];
@@ -1243,6 +1249,68 @@ mod tests {
     }
 
     #[test]
+    fn the_review_cancels_when_the_panel_loses_the_keys() {
+        let mut wire = reading();
+        wire.send(Event::Trigger);
+        wire.settle();
+        assert!(wire.keys, "the review holds the keys");
+        wire.send(Event::Unfocused);
+        assert_eq!(wire.ui(), [Effect::Hide], "the card goes away");
+        wire.send(Event::Hidden);
+        wire.run();
+        assert_eq!(
+            wire.worker.input().cancelled,
+            [SPELLING.to_string()],
+            "the clipboard comes back"
+        );
+        let entries = recorded(&mut wire);
+        assert_eq!(entries.len(), 1, "{entries:#?}");
+        assert_eq!(entries[0].outcome, "canceled");
+    }
+
+    #[test]
+    fn a_check_and_a_card_ignore_the_panel_losing_the_keys() {
+        let mut controller = Controller::new();
+        controller.event(Event::Tick(0));
+        controller.event(Event::Trigger);
+        controller.event(Event::Captured(1, Ok(SPELLING.to_string())));
+        assert!(
+            controller.event(Event::Unfocused).is_empty(),
+            "a check that is already running still finishes"
+        );
+        let shown = controller.event(Event::Failed("the checker stopped".to_string()));
+        assert!(
+            matches!(
+                shown.last(),
+                Some(Effect::Show {
+                    state: State::Error(_),
+                    keys: false
+                })
+            ),
+            "{shown:?}"
+        );
+        assert!(
+            controller.event(Event::Unfocused).is_empty(),
+            "a card that takes no keys was never focused"
+        );
+    }
+
+    #[test]
+    fn adding_a_word_stops_when_the_panel_loses_the_keys() {
+        let mut wire = reading();
+        wire.send(Event::Trigger);
+        wire.settle();
+        wire.send(Event::Outcome(Outcome::AddWord("apreciate".to_string())));
+        assert!(wire.ui().is_empty(), "the review stays up while it looks");
+        wire.send(Event::Unfocused);
+        assert_eq!(
+            wire.ui(),
+            [Effect::Hide],
+            "the refresh gives up with the keys"
+        );
+    }
+
+    #[test]
     fn escape_writes_a_canceled_entry_that_kept_the_text() {
         let mut wire = reading();
         wire.send(Event::Trigger);
@@ -1417,5 +1485,32 @@ mod tests {
         );
         assert!(controller.event(Event::Tick(5_000)).is_empty());
         assert!(!controller.busy());
+    }
+
+    #[test]
+    fn a_card_hidden_to_release_the_keys_comes_back_without_them() {
+        let mut controller = Controller::new();
+        let message = "the checker stopped".to_string();
+        controller.event(Event::Tick(CLEAN_CARD_MS));
+        assert_eq!(
+            controller.event(Event::Failed(message.clone())),
+            [Effect::Show {
+                state: State::Error(message.clone()),
+                keys: false
+            }]
+        );
+        assert_eq!(
+            controller.event(Event::Hidden),
+            [Effect::Show {
+                state: State::Error(message),
+                keys: false
+            }],
+            "the card returns after the hide that gave the keys back"
+        );
+        assert_eq!(
+            controller.event(Event::Tick(CLEAN_CARD_MS + ERROR_CARD_MS)),
+            [Effect::Hide],
+            "and it still goes away when its time is up"
+        );
     }
 }
