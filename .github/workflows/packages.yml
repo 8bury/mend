@@ -263,7 +263,7 @@ jobs:
       - name: Package .app and .dmg
         run: |
           bash scripts/package-macos.sh arm64
-          codesign -dv target/packaging/macos-arm64/Mend.app 2>&1 | grep -q 'Authority=Mend Code Signing'
+          codesign -dvv target/packaging/macos-arm64/Mend.app 2>&1 | grep -q 'Authority=Mend Code Signing'
       - uses: actions/upload-artifact@v7
         with:
           name: mend-macos-arm64
